@@ -65,12 +65,36 @@ type Config struct {
 
 // Progress is what the page shows during a run.
 type Progress struct {
-	Phase    string `json:"phase"` // scanning, publishing, done
+	Phase    string `json:"phase"` // counting, scanning, publishing, done
 	Files    int64  `json:"files"`
 	Bytes    int64  `json:"bytes"`
 	Uploaded int64  `json:"uploaded"`
 	Skipped  int64  `json:"skipped"`
 	Current  string `json:"current,omitempty"`
+	// What the count before the run found: the files and bytes of the
+	// set, and Work, the bytes of its new and changed files. The first
+	// two grow while Phase is counting; all are final, and mean
+	// something, once Counted is true. Counted stays false when the count
+	// was interrupted or took too long, and the run then has no bar. Work
+	// grows during the run by what the count could not foresee: a file
+	// whose object the servers lost is stored again.
+	TotalFiles int64 `json:"total_files,omitempty"`
+	TotalBytes int64 `json:"total_bytes,omitempty"`
+	Work       int64 `json:"work,omitempty"`
+	Counted    bool  `json:"counted,omitempty"`
+	// Done is how much of Work the run has dealt with: sent, found
+	// already stored, or given up on.
+	Done int64 `json:"done,omitempty"`
+	// Percent is how far the run has come once Counted is true: it never
+	// goes back, and it is 100 only when Phase is done. It weighs
+	// everything the run does and not Done over Work alone: see plan.go.
+	// SecondsLeft is the estimate for the rest, zero when there is none.
+	Percent     int   `json:"percent,omitempty"`
+	SecondsLeft int64 `json:"seconds_left,omitempty"`
+
+	// The weight behind the run and the weight the count found ahead of
+	// it, in the unit plan.go describes.
+	behind, ahead int64
 }
 
 // Result is a finished run.
@@ -96,6 +120,10 @@ type run struct {
 	prog         Progress
 	reasons      map[string]int64
 	lastSnapshot time.Time // when the last published snapshot started; zero before the first
+	changed      int64     // new and changed files met so far: a directory's object is new when this moved below it
+	owed         int64     // of the file in hand: the weight the count saw ahead for it that is not behind the run yet
+	reported     time.Time // the last report, on the clock that paces them
+	estimate     estimator
 }
 
 // Run performs one backup of the set and publishes the root. When ctx
@@ -120,7 +148,6 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	r := &run{cfg: cfg, log: cfg.Log.With("component", "backup", "set", cfg.Set.Name), start: cfg.Now(), reasons: map[string]int64{}}
 	r.id = r.start.UTC().Format(time.RFC3339)
 	r.excludes = append(append([]string{}, DefaultExcludes...), cfg.Set.Excludes...)
-	r.prog.Phase = "scanning"
 
 	// The current index, from this device's root; empty on the first run.
 	index, err := r.currentIndex(ctx)
@@ -140,6 +167,13 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	if rows, err := cfg.DB.OldestConfirmed(r.start.Add(-confirmEvery), confirmCycle, confirmMost); err == nil {
 		r.confirm = rows
 	}
+
+	// The count first, so the run can say how far it is: see plan.go.
+	r.prog.Phase = "counting"
+	r.report()
+	r.count(ctx)
+	r.prog.Phase = "scanning"
+	r.report()
 
 	var tops []snapshot.Entry
 	partial := false
@@ -197,10 +231,82 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	return &Result{Snapshot: snap, RootVersion: version, Reasons: r.reasons}, nil
 }
 
+// clock paces the reports and the estimate. It is not cfg.Now, which
+// dates what the run records and which a test holds still.
+var clock = time.Now
+
+// report tells the caller where the run is: how far, once the files are
+// counted, and for how long still while they are being stored. The count
+// is taken before the run and the folders change meanwhile, so what is
+// ahead is never less than what is behind; the percentage never goes back
+// when more work is found, and says 100 only when the run is done.
 func (r *run) report() {
+	now := clock()
+	r.reported = now
+	r.prog.SecondsLeft = 0
+	if r.prog.Counted {
+		total := max(r.prog.ahead, r.prog.behind)
+		switch {
+		case r.prog.Phase == "done":
+			r.prog.Percent = 100
+		case total > 0:
+			r.prog.Percent = max(r.prog.Percent, min(int(r.prog.behind*100/total), 99))
+		}
+		if r.prog.Phase == "scanning" {
+			r.estimate.observe(now, r.prog.behind)
+			r.prog.SecondsLeft = int64(r.estimate.left(now, r.prog.behind, total) / time.Second)
+		}
+	}
 	if r.cfg.Progress != nil {
 		r.cfg.Progress(r.prog)
 	}
+}
+
+// tick reports when the last report is a second old: the walk and an
+// upload call it as often as they like.
+func (r *run) tick() {
+	if clock().Sub(r.reported) >= time.Second {
+		r.report()
+	}
+}
+
+// pay moves the bar by work done on the file in hand, by no more than the
+// file still owes: what a file adds to the weight behind the run is what
+// the count saw ahead for it, and work found on the way is added to both.
+func (r *run) pay(units int64) {
+	units = max(0, min(units, r.owed))
+	r.owed -= units
+	r.prog.behind += units
+	r.tick()
+}
+
+// settle puts what the file in hand still owes behind the run: it is
+// done with, stored or given up on.
+func (r *run) settle() {
+	r.prog.behind += r.owed
+	r.owed = 0
+	r.tick()
+}
+
+// found adds work the count did not see coming to what is ahead, and to
+// what the file in hand owes.
+func (r *run) found(units int64) {
+	r.prog.ahead += units
+	r.owed += units
+}
+
+// metered tells how many bytes were read through it.
+type metered struct {
+	r    io.Reader
+	read func(n int64)
+}
+
+func (m *metered) Read(p []byte) (int, error) {
+	n, err := m.r.Read(p)
+	if n > 0 {
+		m.read(int64(n))
+	}
+	return n, err
 }
 
 func (r *run) skip(reason string) {
@@ -269,6 +375,7 @@ func (r *run) scanDir(ctx context.Context, root, dir string) (*snapshot.Entry, e
 	if err != nil {
 		return nil, err
 	}
+	changed := r.changed
 	var entries []snapshot.Entry
 	var files, bytesBelow int64
 	for _, it := range items {
@@ -335,6 +442,12 @@ func (r *run) scanDir(ctx context.Context, root, dir string) (*snapshot.Entry, e
 	}
 	d := snapshot.NewDirectory(entries)
 	capStr, err := r.putDirectory(context.WithoutCancel(ctx), d)
+	// The directory's object is behind the run where the count saw it
+	// ahead: on the first run, and when something below changed.
+	if r.lastSnapshot.IsZero() || r.changed != changed {
+		r.prog.behind += objectWeight
+		r.tick()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -361,6 +474,8 @@ func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
 	e := &snapshot.Entry{Kind: snapshot.KindFile, Size: fi.Size(), Mtime: fi.ModTime().UnixNano(), Mode: uint32(fi.Mode().Perm())}
 	r.prog.Files++
 	r.prog.Bytes += fi.Size()
+	r.prog.behind += fileWeight
+	r.tick()
 	if fi.Size() < snapshot.InlineMax {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -370,19 +485,37 @@ func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
 		return e, nil
 	}
 	row, _ := r.cfg.DB.LookupScan(p)
+	// What the count took this file for, and so what it saw ahead for it
+	// beside the look just taken: that is paid off as the file is asked
+	// about, read and sent, and settled when the file is done with, stored
+	// or given up on. This is for the bar and decides nothing below.
+	kind := r.kind(p, fi.Size(), key, row, dataless(fi))
+	if kind == kindChanged {
+		r.changed++
+	}
+	r.owed = weight(kind, fi.Size(), row) - fileWeight
+	defer r.settle()
 	if row != nil && row.Key == key && !r.rehash[p] && r.stillStored(ctx, row) {
 		e.Cap, e.Chunks = row.Cap, row.Chunks
 		row.LastSeen = now
 		_ = r.cfg.DB.RememberScan(*row)
 		return e, nil
 	}
+	// From here the file is read. The bytes of a new or changed file are
+	// dealt with when it is done with, however that ends.
+	if kind == kindChanged {
+		done := r.prog.Done
+		defer func() { r.prog.Done = done + fi.Size() }()
+	}
 	f, err := os.Open(p)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	// A file is read twice at most, here and section by section when it is
+	// chunked: each reading pays half of what reading it weighs.
 	h := blake3.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, &metered{r: f, read: func(n int64) { r.pay(n / (2 * hashShare)) }}); err != nil {
 		return nil, err
 	}
 	var hash object.Hash
@@ -392,7 +525,7 @@ func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
 	}
 	newRow := localdb.ScanRow{Path: p, Key: key, Hash: hash, Size: fi.Size(), LastSeen: now, LastHashed: now, LastConfirmed: now}
 	if fi.Size() <= snapshot.ChunkSize {
-		capStr, err := r.storeSection(ctx, f, 0, fi.Size(), row, hash)
+		capStr, err := r.storeSection(ctx, f, 0, fi.Size(), row, hash, kind == kindChanged)
 		if err != nil {
 			return nil, err
 		}
@@ -400,7 +533,7 @@ func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
 	} else {
 		for off := int64(0); off < fi.Size(); off += snapshot.ChunkSize {
 			n := min(int64(snapshot.ChunkSize), fi.Size()-off)
-			capStr, err := r.storeSection(ctx, f, off, n, nil, object.Hash{})
+			capStr, err := r.storeSection(ctx, f, off, n, nil, object.Hash{}, kind == kindChanged)
 			if err != nil {
 				return nil, err
 			}
@@ -448,6 +581,7 @@ func (r *run) stillStored(ctx context.Context, row *localdb.ScanRow) bool {
 			return false
 		}
 		h, err := r.cfg.Engine.Check(ctx, rc)
+		r.pay(probeWeight) // the count saw one question ahead for each object
 		answered := err == nil && h != nil && settled(h)
 		if !away && !answered {
 			// Too few servers answered: the file keeps its turn.
@@ -486,8 +620,11 @@ func settled(h *engine.Health) bool {
 }
 
 // storeSection stores a file's bytes, or a chunk, as one object: asked
-// of the engine by hash first, uploaded only when missing.
-func (r *run) storeSection(ctx context.Context, f *os.File, off, n int64, prev *localdb.ScanRow, known object.Hash) (string, error) {
+// of the engine by hash first, uploaded only when missing. foreseen says
+// the count took the file for new or changed, so the section's bytes and
+// its object are in what it found ahead; a section of a file it took for
+// unchanged is added to that when it has to be sent after all.
+func (r *run) storeSection(ctx context.Context, f *os.File, off, n int64, prev *localdb.ScanRow, known object.Hash, foreseen bool) (string, error) {
 	sec := io.NewSectionReader(f, off, n)
 	hash := known
 	if hash == (object.Hash{}) {
@@ -497,13 +634,35 @@ func (r *run) storeSection(ctx context.Context, f *os.File, off, n int64, prev *
 		}
 		copy(hash[:], h.Sum(nil))
 	}
+	done := r.prog.Done
 	if rc, ok, err := r.cfg.Engine.Has(ctx, hash, n); err == nil && ok {
+		// Already stored: read, and dealt with without being sent.
+		r.pay(n / (2 * hashShare))
+		if foreseen {
+			r.prog.Done = done + n
+			r.pay(n + objectWeight)
+		}
 		return rc.String(), nil
 	}
 	if _, err := sec.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	rc, err := r.cfg.Engine.Put(ctx, sec, n)
+	if !foreseen && r.prog.Counted {
+		r.found(n + objectWeight)
+		r.prog.Work += n
+	}
+	// The bar moves while the object is sent, not only once it is stored;
+	// stored or refused, the section is behind the run afterwards.
+	told := int64(0)
+	rc, err := r.cfg.Engine.Put(engine.WithSendProgress(ctx, func(sent, _ int64) {
+		if sent = min(sent, n); sent > told {
+			r.prog.Done = done + sent
+			r.pay(sent - told)
+			told = sent
+		}
+	}), sec, n)
+	r.prog.Done = done + n
+	r.pay(n - told + objectWeight + n/(2*hashShare))
 	if err != nil {
 		return "", err
 	}

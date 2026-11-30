@@ -17,6 +17,27 @@ import (
 // `backup` and `restore` are thin clients of the running agent's API, as
 // the RFC's CLI section says: the agent does the work, the commands ask.
 
+// runningLine is a run in progress as `backup list` prints it: how far it
+// is once the run has counted its files, and what a run without a count
+// always said otherwise.
+func runningLine(p *backup.Progress) string {
+	switch {
+	case p.Phase == "counting":
+		return fmt.Sprintf("running: counting, %d files so far", p.TotalFiles)
+	case !p.Counted:
+		return fmt.Sprintf("running: %s, %d files, %d bytes sent", p.Phase, p.Files, p.Uploaded)
+	}
+	line := fmt.Sprintf("running: %s, %d%%, %d of %d files", p.Phase, p.Percent, p.Files, max(p.TotalFiles, p.Files))
+	if p.Work > 0 {
+		line += fmt.Sprintf(", %d of %d bytes", min(p.Done, p.Work), p.Work)
+	}
+	line += fmt.Sprintf(", %d bytes sent", p.Uploaded)
+	if left := api.TimeLeft(p.SecondsLeft); left != "" {
+		line += ", " + strings.ToLower(left[:1]) + left[1:]
+	}
+	return line
+}
+
 // parseInterspersed parses flags that come before or after positional
 // arguments, which is how people type `restore start DEV SNAP --to DIR`.
 func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
@@ -117,7 +138,7 @@ func runBackup(args []string) error {
 			}
 			switch {
 			case rs.Running && rs.Progress != nil:
-				fmt.Printf("  running: %s, %d files, %d bytes sent\n", rs.Progress.Phase, rs.Progress.Files, rs.Progress.Uploaded)
+				fmt.Printf("  %s\n", runningLine(rs.Progress))
 			case rs.LastErr != "":
 				fmt.Printf("  last run %s failed: %s\n", rs.LastAt.Format(time.RFC3339), rs.LastErr)
 			case rs.Last != nil:

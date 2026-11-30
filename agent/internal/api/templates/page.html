@@ -40,13 +40,15 @@
 </body>
 </html>{{end}}
 
+{{define "runbar"}}{{if .Known}}<progress aria-label="{{.Label}}" value="{{.Percent}}" max="100">{{.Percent}}%</progress>{{else}}<progress aria-label="{{.Label}}"></progress>{{end}}{{end}}
+
 {{define "overview"}}
 <section id="hero" data-live class="hero hero-{{.Overview.State}}">
   <span class="hero-icon" aria-hidden="true">{{if eq .Overview.State "protected"}}{{template "icon-check"}}{{else if eq .Overview.State "attention"}}{{template "icon-alert"}}{{else if eq .Overview.State "running"}}{{template "icon-sync"}}{{else}}{{template "icon-dot"}}{{end}}</span>
   <div class="grow">
     <h1>{{.Overview.Title}}</h1>
     <p class="muted">{{.Overview.Sub}}</p>
-    {{if eq .Overview.State "running"}}<progress aria-label="{{.T "hero.running.title"}}"></progress>{{end}}
+    {{if eq .Overview.State "running"}}{{template "runbar" .Overview.Bar}}<p class="muted">{{.Overview.Bar.Text}}</p>{{end}}
   </div>
   {{if .Jobs}}{{if .Jobs.Sets}}<form method="post" action="action/backup-run">{{template "csrf" .}}<button class="btn primary">{{.T "action.backup"}}</button></form>{{else}}<a class="btn primary" href="backups">{{.T "action.choose"}}</a>{{end}}{{end}}
 </section>
@@ -100,7 +102,7 @@
   </div>
   <div id="run-{{$i}}" data-live class="stack">
     {{with .Run}}
-    {{if .Running}}<progress aria-label="{{$.T "hero.running.title"}}"></progress><p class="muted">{{with .Progress}}{{$.T "run.progress" .Files ($.Bytes .Uploaded)}}{{else}}{{$.T "run.starting"}}{{end}}</p>{{end}}
+    {{if .Running}}{{with $.Bar .Progress}}{{template "runbar" .}}<p class="muted">{{.Text}}</p>{{end}}{{end}}
     {{range .Needs}}<p class="bad">{{.}}</p>{{end}}
     {{if .LastErr}}<p class="bad">{{.LastErr}}</p>{{end}}
     <dl class="facts">
@@ -376,7 +378,7 @@
   <div class="grow">
     <h2>{{.Overview.Title}}</h2>
     <p class="muted">{{.Overview.Sub}}</p>
-    {{if eq .Overview.State "running"}}<progress aria-label="{{$.T "hero.running.title"}}"></progress>{{end}}
+    {{if eq .Overview.State "running"}}{{template "runbar" .Overview.Bar}}<p class="muted">{{.Overview.Bar.Text}}</p>{{end}}
   </div>
 </section>
 
@@ -401,7 +403,7 @@
   <div><h2>{{.Name}}</h2>{{range .Folders}}<code class="path">{{.}}</code>{{end}}</div>
   <div id="remote-run-{{$i}}" data-live class="stack">
     {{with .Run}}
-    {{if .Running}}<progress aria-label="{{$.T "hero.running.title"}}"></progress><p class="muted">{{with .Progress}}{{$.T "run.progress" .Files ($.Bytes .Uploaded)}}{{else}}{{$.T "run.starting"}}{{end}}</p>{{end}}
+    {{if .Running}}{{with $.Bar .Progress}}{{template "runbar" .}}<p class="muted">{{.Text}}</p>{{end}}{{end}}
     {{range .Needs}}<p class="bad">{{.}}</p>{{end}}
     {{if .LastErr}}<p class="bad">{{.LastErr}}</p>{{end}}
     <dl class="facts">

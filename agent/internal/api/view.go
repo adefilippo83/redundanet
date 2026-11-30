@@ -71,6 +71,7 @@ type overviewData struct {
 	Files      int64
 	Bytes      int64
 	Activity   []activity
+	Bar        runBar // the run in progress, when State is running
 }
 
 // setView is a backup set with its run, found by name.
@@ -253,6 +254,9 @@ func buildOverview(s Snapshot, online string, l tr) overviewData {
 			add(issue{Kind: "bad", Title: l.T("issue.full.title"), Text: l.T("issue.full.text", b.AllowedGB)})
 		}
 		for _, r := range j.Runs {
+			if r.Running && !running {
+				o.Bar = l.Bar(r.Progress) // one set runs at a time
+			}
 			running = running || r.Running
 			for _, need := range r.Needs {
 				add(issue{Kind: "bad", Title: l.T("issue.unreadable.title", r.Set), Text: need})
