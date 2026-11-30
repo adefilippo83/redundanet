@@ -23,6 +23,12 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    groups:
+      # CodeQL refuses to run with its steps on different versions, so
+      # init and analyze move in one pull request, never one each.
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
     labels:
       - dependencies
       - github-actions

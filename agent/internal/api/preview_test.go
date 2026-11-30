@@ -65,7 +65,14 @@ func TestPreview(t *testing.T) {
 			JoinURL: "https://redundanet.com/join.html?mode=device&devicename=pi-attic", JoinDevice: "pi-attic"}
 		switch state {
 		case "running":
-			j.Runs[0].Running, j.Runs[0].Progress = true, &backup.Progress{Phase: "publishing", Files: 1200 + int64(time.Since(now).Seconds())*37, Uploaded: 48_000_000 + int64(time.Since(now).Seconds())*2_000_000}
+			// A run that takes ten minutes, over and over.
+			const work, files = 3_400_000_000, 3204
+			at := int64(time.Since(now).Seconds()) % 600
+			j.Runs[0].Running, j.Runs[0].Progress = true, &backup.Progress{Phase: "scanning", Counted: true, Percent: int(at / 6), SecondsLeft: 600 - at,
+				Files: files * at / 600, TotalFiles: files, TotalBytes: 18_400_000_000, Work: work, Done: work * at / 600, Uploaded: work * at / 600}
+			if at < 8 {
+				j.Runs[0].Progress = &backup.Progress{Phase: "counting", TotalFiles: files * at / 8}
+			}
 		case "attention":
 			j.Runs[0].Needs = []string{"/Users/sample/Documents: macOS denies the service access to this folder: grant Full Disk Access to RedundaNet in System Settings, Privacy & Security"}
 			j.Runs[1].LastErr = "snapshot: no share could be stored: 1 of 3 storage devices answered"

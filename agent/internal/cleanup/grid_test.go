@@ -180,6 +180,54 @@ func newGrid(t *testing.T) (*grid, *engine.Native, *member, *localdb.DB) {
 	return g, e, laptop, db
 }
 
+// A run over the native engine and real stores, which this package's grid
+// is the place for: the files are counted, the bar never goes back, and
+// at the end everything that was to be stored is dealt with. That the bar
+// moves inside an object is the engine's contract test and the backup's
+// own tests on the fake.
+func TestBackupProgressOnTheGrid(t *testing.T) {
+	g, e, laptop, db := newGrid(t)
+	ctx, cancel := context.WithTimeout(g.ctx, 2*time.Minute)
+	defer cancel()
+	src := t.TempDir()
+	const small, large = 5000, 3*object.DefaultSegmentSize + 123
+	for name, n := range map[string]int{"small.bin": small, "large.bin": large} {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = byte(i*31 + n)
+		}
+		if err := os.WriteFile(filepath.Join(src, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func() []backup.Progress {
+		t.Helper()
+		var seen []backup.Progress
+		if _, err := backup.Run(ctx, backup.Config{Engine: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Set: backup.Set{Name: "home", Folders: []string{src}},
+			Now: g.clock, Log: g.log, Progress: func(p backup.Progress) { seen = append(seen, p) }}); err != nil {
+			t.Fatal(err)
+		}
+		last := 0
+		for _, p := range seen {
+			if p.Percent < last || (p.Percent == 100) != (p.Phase == "done") || p.Done > p.Work {
+				t.Fatalf("the bar: %d%% after %d%%, %+v", p.Percent, last, p)
+			}
+			last = p.Percent
+		}
+		return seen
+	}
+	seen := run()
+	if end := seen[len(seen)-1]; !end.Counted || end.TotalFiles != 2 || end.TotalBytes != small+large || end.Work != small+large || end.Done != end.Work || end.Uploaded < small+large {
+		t.Fatalf("the first run: %+v", end)
+	}
+	// The day after nothing is new: no work, and the bar still ends.
+	g.advance(24 * time.Hour)
+	seen = run()
+	if end := seen[len(seen)-1]; !end.Counted || end.TotalFiles != 2 || end.Work != 0 || end.Done != 0 {
+		t.Fatalf("the second run: %+v", end)
+	}
+}
+
 func TestCleanupOnTheGrid(t *testing.T) {
 	g, e, laptop, db := newGrid(t)
 	ctx, cancel := context.WithTimeout(g.ctx, 2*time.Minute)
