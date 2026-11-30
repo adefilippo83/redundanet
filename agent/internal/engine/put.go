@@ -104,6 +104,10 @@ func (e *Native) send(ctx context.Context, enc *object.Encoded, sd *object.Signe
 		}
 	}
 	bad := map[identity.Key]bool{}
+	// The caller's progress follows the first pass that sends anything:
+	// the second sends again what a server refused, and a bar does not go
+	// back for it.
+	report, size, segments := sendProgress(ctx), int64(enc.Geometry().Size), int64(enc.Geometry().Segments())
 	for pass := 0; pass < 2 && len(missing) > 0; pass++ {
 		assignment := plan(sd.Descriptor.StorageIndex, n, missing, servers, held, bad)
 		if len(assignment) == 0 {
@@ -123,7 +127,18 @@ func (e *Native) send(ctx context.Context, enc *object.Encoded, sd *object.Signe
 		}
 		if len(streams) > 0 {
 			failed := map[int]bool{}
+			// Progress is the segments handed to every stream, of the
+			// object's: a write returns once the stream has taken the block,
+			// so this is what has left the device, to within its buffers.
+			tell, last := report, -1
+			report = nil
 			_ = enc.Shares(ctx, func(share, segment int, b []byte) error {
+				if tell != nil && segment != last {
+					if last >= 0 {
+						tell(size*int64(segment)/segments, size)
+					}
+					last = segment
+				}
 				ps, ok := streams[share]
 				if !ok || failed[share] {
 					return nil

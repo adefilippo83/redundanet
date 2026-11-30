@@ -220,12 +220,26 @@ func contract(t *testing.T, e Engine, member identity.Key, other identity.Key) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	data := pattern(2*object.DefaultSegmentSize+777, 1)
-	rc, err := e.Put(ctx, bytes.NewReader(data), int64(len(data)))
+	// Progress: told while the object is sent, on this goroutine, never
+	// backwards, never the whole before Put returns, never after it.
+	var sent []int64
+	returned := false
+	watch := WithSendProgress(ctx, func(n, total int64) {
+		if returned || total != int64(len(data)) || n <= 0 || n >= total || (len(sent) > 0 && n < sent[len(sent)-1]) {
+			t.Errorf("progress %d of %d after %v, returned %v", n, total, sent, returned)
+		}
+		sent = append(sent, n)
+	})
+	rc, err := e.Put(watch, bytes.NewReader(data), int64(len(data)))
+	returned = true
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rc.Size != uint64(len(data)) {
 		t.Fatalf("cap size %d", rc.Size)
+	}
+	if len(sent) == 0 {
+		t.Fatal("no progress was told for an object of three segments")
 	}
 	var out bytes.Buffer
 	if err := e.Get(ctx, rc, &out, nil); err != nil || !bytes.Equal(out.Bytes(), data) {
@@ -246,9 +260,11 @@ func contract(t *testing.T, e Engine, member identity.Key, other identity.Key) {
 	if err != nil || !h.Readable || !h.Placed || len(h.Shares) != 4 {
 		t.Fatalf("check: %+v %v", h, err)
 	}
-	again, err := e.Put(ctx, bytes.NewReader(data), int64(len(data)))
-	if err != nil || again != rc {
-		t.Fatalf("second put: %v", err)
+	// An object the servers hold is not sent, and no progress is told.
+	returned, told := false, len(sent)
+	again, err := e.Put(watch, bytes.NewReader(data), int64(len(data)))
+	if err != nil || again != rc || len(sent) != told {
+		t.Fatalf("second put: %v, progress told %d times", err, len(sent)-told)
 	}
 	if _, err := e.Put(ctx, bytes.NewReader(data[:10]), int64(len(data))); !errors.Is(err, ErrSize) {
 		t.Fatalf("short reader: %v", err)
