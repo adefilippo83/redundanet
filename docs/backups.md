@@ -18,7 +18,7 @@ On macOS, `backup add` probes each folder as the service and refuses one the sys
 
 ## Schedule
 
-Each set runs daily, the first time two minutes after the agent starts. `redundanet backup run [NAME]` starts a run now; `backup list` follows it. The interval is `every` in `backup.yaml` ([configuration.md](configuration.md)). One run at a time.
+Each set runs daily, the first time two minutes after the agent starts. `redundanet backup run [NAME]` starts a run now; `backup list` follows it, with how far it is and the time left. The interval is `every` in `backup.yaml` ([configuration.md](configuration.md)). One run at a time.
 
 ## Settings
 
@@ -53,6 +53,23 @@ Caps apply at once, survive restarts, and show in `backup list` and on the local
 The agent walks the folders, honouring the excludes. A file it has seen (same path, size, modification time, change time and file id) costs nothing; a changed or new file is hashed, and content the member already stored on any device costs no upload. Whether it is stored is not taken on a server's word: a server must produce the object's descriptor, signed by one of the member's devices, and each server is believed for no more shares than placement gives one server; where that does not add up to enough shares, the file is uploaded. Each run also re-hashes a rolling share of unchanged files, so a file that defeats every timestamp is still caught. And each run asks the storage servers again about the unchanged files they have not answered for in two weeks, a fourteenth of the known files at a time: a file whose object has fewer shares left than a restore needs is hashed and uploaded again. That is concluded with a storage server away, as long as no more are away than the encoding spares shares (one on a 2-of-3 network, two on a 2-of-4 network with four servers or more); with more away, nothing is concluded and the file is asked about in the next run. Every object is encrypted on the device, erasure coded and sent as shares to storage servers across members. The run ends by publishing a signed root that names the new snapshot. It starts by reading the device's current root, and it does not start on an unsure reading: when too few storage servers answer to be certain of the newest root, or when they return an older root than the device itself last confirmed, the run stops with that reason and the next one tries again. Building on an older root would publish a snapshot list without the snapshots made since. The weekly cleanup applies the same rule.
 
 A run that is interrupted still publishes what it had as a partial snapshot, marked as such, and continues next time.
+
+## Progress of a run
+
+Before it stores anything, a run counts: it walks the set once, reading names, sizes and its own record of the files it has seen, and no file's contents. The page says `Counting files` meanwhile. The count takes seconds on most folders and a few minutes on a very large one. A count that takes more than ten minutes, as on a folder that sits on a slow network share, is given up and the run goes on without it.
+
+After the count, the local page and `redundanet backup list` say how far the run is:
+
+- the percentage, which on the page is also the bar;
+- the bytes dealt with, of the bytes of the new and changed files, when there are any;
+- the files checked, of the files in the set;
+- the time left, once the run has been at work for half a minute.
+
+The percentage follows the work of the run and not the bytes on disk, because a daily run over a large folder would otherwise show 99% at once and stay there for as long as its one new file takes. Everything a run does is weighed by about the time it takes: looking at an unchanged file weighs next to nothing, asking the storage servers about a file whose turn it is weighs more, reading a file again in the rolling re-hash weighs a small part of its bytes, and a new or changed file weighs its bytes and a fixed part for every object it is stored as, so that a thousand small files do not pass as nothing beside one large file. The bar moves while a large file is being sent, megabyte by megabyte, and not only once it is stored. It never goes back, and it stays under 100% until the root is published. Content that is stored already is dealt with at once, so the bar can jump forward.
+
+The time left is an estimate from the pace of the last part of the run (its last quarter, at least two minutes and at most thirty). It is worded to the minute under an hour and to five minutes above, and it is not shown while nothing moves.
+
+The count is taken before the run, and folders change while a run goes on. A file that has to be stored after all, because the storage servers lost its object, is added to the bytes shown when the run finds it. A run whose count was given up or interrupted shows the files checked and the bytes sent, and a bar that only says the run is going. Progress is not reported to the hub, and the status page does not show it.
 
 ## Skipped files
 
@@ -99,8 +116,8 @@ When the manifest declares a k-of-n transition, each device converts the objects
 
 `redundanet open` opens the local page on `127.0.0.1:4470` in the browser through a one-time link that works for two minutes. It is never on the LAN; a headless node is reached over an SSH tunnel. It has six views:
 
-- **Overview**: one sentence on how the backup stands (protected, backing up, needs attention, first backup still to run, nothing backed up yet), then what needs you, each with its button or link: a folder the system does not let the agent read, a failed backup, a failed restore test, a used-up allocation, no connection to a hub, a membership not signed yet, an update to install or one that failed. Below that, the last backup, the last restore test, your space against your allocation, how the network spreads a file (the manifest's k-of-n), and recent activity.
-- **Backups**: one card per set with its folders, its last run and its progress, `Back up now`, its exclusions, and `Remove this folder`; a form that adds a folder under a new name (the form never replaces a set, `redundanet backup add` does); the restore tests with `Run a test now`.
+- **Overview**: one sentence on how the backup stands (protected, backing up, needs attention, first backup still to run, nothing backed up yet), with the bar and the time left while a backup runs, then what needs you, each with its button or link: a folder the system does not let the agent read, a failed backup, a failed restore test, a used-up allocation, no connection to a hub, a membership not signed yet, an update to install or one that failed. Below that, the last backup, the last restore test, your space against your allocation, how the network spreads a file (the manifest's k-of-n), and recent activity.
+- **Backups**: one card per set with its folders, its last run and, while it runs, its bar ([Progress of a run](#progress-of-a-run)), `Back up now`, its exclusions, and `Remove this folder`; a form that adds a folder under a new name (the form never replaces a set, `redundanet backup add` does); the restore tests with `Run a test now`.
 - **Restore**: the versions of each of your devices, newest first; a version opens as its folders, link by link down to the folder or the file you want; the form at the end takes the folder to put it in, as a full path, and an option to replace files that exist there. The folder or file keeps its name inside that folder. The view shows the restore running, then its outcome with every exception. It is `redundanet restore list`, `browse` and `start` behind links, and reads only the directory shown.
 - **Devices and network**: the devices paired from this one, with how each is reached now, and the link to the join form for a paired storage node the manifest does not list yet; a form that pairs a new device from the code it shows and your twelve words, the same as `redundanet device pair` (the words must be this member's, certify the new device and are kept nowhere); this device's keys and roles, the member list's revision, the hubs and the connections to other devices.
 - **Settings**: schedule, versions to keep, bandwidth caps, update channel, `Check now`.

@@ -68,7 +68,7 @@ func (f *Fake) capOf(data []byte) (object.Hash, object.ReadCap) {
 }
 
 // Put stores the bytes; a repeat is a no-op.
-func (f *Fake) Put(_ context.Context, r io.Reader, size int64) (object.ReadCap, error) {
+func (f *Fake) Put(ctx context.Context, r io.Reader, size int64) (object.ReadCap, error) {
 	data, err := io.ReadAll(io.LimitReader(r, size))
 	if err != nil {
 		return object.ReadCap{}, err
@@ -77,6 +77,16 @@ func (f *Fake) Put(_ context.Context, r io.Reader, size int64) (object.ReadCap, 
 		return object.ReadCap{}, ErrSize
 	}
 	ph, rc := f.capOf(data)
+	f.mu.Lock()
+	_, held := f.objects[ph]
+	held = held && !f.tombstone[ph]
+	f.mu.Unlock()
+	// As the native engine does: progress on the caller's goroutine for an
+	// object that is sent, before it is stored, and none for one already
+	// held. The lock is not held across the call.
+	if report := sendProgress(ctx); report != nil && !held && size > 1 {
+		report(size/2, size)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.objects[ph]; !ok || f.tombstone[ph] {
