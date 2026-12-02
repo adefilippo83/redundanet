@@ -202,9 +202,27 @@ type StorageDevice struct {
 // The raw shapes decode the YAML; the exported types above are built from
 // them with the keys parsed and the v2 keys set aside.
 
+// revision is a manifest's revision as the file writes it: a whole number
+// that fits 64 bits. A number too large for that reads in YAML as a
+// fraction, which converted to another number, and not the same one on
+// every machine; it is refused, as is any other fraction.
+type revision uint64
+
+func (r *revision) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!int" {
+		return errors.New("`revision` must be a whole number that fits 64 bits")
+	}
+	var v uint64
+	if err := node.Decode(&v); err != nil {
+		return errors.New("`revision` must be a whole number that fits 64 bits")
+	}
+	*r = revision(v)
+	return nil
+}
+
 type rawFile struct {
 	Schema      *int            `yaml:"schema"`
-	Revision    *uint64         `yaml:"revision"`
+	Revision    *revision       `yaml:"revision"`
 	Network     *rawNetwork     `yaml:"network"`
 	Operators   []rawOperator   `yaml:"operators"`
 	Hubs        []rawHub        `yaml:"hubs"`
@@ -305,7 +323,7 @@ func Parse(data []byte) (*Manifest, error) {
 	if err := unknownKeys("network.", raw.Network.Rest, v2NetworkKeys); err != nil {
 		return nil, err
 	}
-	m := &Manifest{Schema: *raw.Schema, Revision: *raw.Revision}
+	m := &Manifest{Schema: *raw.Schema, Revision: uint64(*raw.Revision)}
 	n := raw.Network
 	m.Network = Network{
 		Name:                n.Name,
@@ -433,6 +451,16 @@ var (
 	dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
+// isDate says whether a text is a day of the calendar written YYYY-MM-DD.
+// The shape alone is not enough: 2027-13-45 has it and is no day.
+func isDate(s string) bool {
+	if !dateRe.MatchString(s) {
+		return false
+	}
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
+}
+
 // Validate applies the rules of the RFC's Membership section. Errors make
 // the manifest unusable; warnings are capacity and policy nudges.
 func (m *Manifest) Validate() Problems {
@@ -454,7 +482,7 @@ func (m *Manifest) Validate() Problems {
 		if t.To != n.Encoding {
 			ps.errorf("network.encoding_transition.to must equal network.encoding")
 		}
-		if !dateRe.MatchString(t.Deadline) {
+		if !isDate(t.Deadline) {
 			ps.errorf("network.encoding_transition.deadline must be a date (YYYY-MM-DD)")
 		} else if d, err := t.DeadlineTime(); err == nil && !time.Now().Before(d) {
 			ps.warnf("network.encoding_transition.deadline %s has passed: shares under %d-of-%d count again; remove the transition once every member has converted", t.Deadline, t.From.K, t.From.N)
@@ -544,13 +572,13 @@ func (m *Manifest) Validate() Problems {
 				ps.errorf("members: %q is active but has leaving_since", mem.Name)
 			}
 		case StatusLeaving:
-			if !dateRe.MatchString(mem.LeavingSince) {
+			if !isDate(mem.LeavingSince) {
 				ps.errorf("members: %q is leaving without a leaving_since date", mem.Name)
 			}
 		default:
 			ps.errorf("members: %q: status must be active or leaving, got %q", mem.Name, mem.Status)
 		}
-		if mem.Joined != "" && !dateRe.MatchString(mem.Joined) {
+		if mem.Joined != "" && !isDate(mem.Joined) {
 			ps.errorf("members: %q: joined must be a date (YYYY-MM-DD)", mem.Name)
 		}
 		if mem.ContributionGB < 0 {
@@ -559,6 +587,8 @@ func (m *Manifest) Validate() Problems {
 		if mem.ContributionGB == 0 {
 			if mem.AllocationGB == nil || mem.Sponsor == nil {
 				ps.errorf("members: %q contributes nothing and needs allocation_gb and a sponsor", mem.Name)
+			} else if *mem.AllocationGB < 0 || mem.Sponsor.GB < 0 {
+				ps.errorf("members: %q: allocation_gb and the sponsor's gb cannot be negative", mem.Name)
 			} else if mem.Sponsor.GB < *mem.AllocationGB {
 				ps.errorf("members: %q: the sponsor covers %d GB of a %d GB allocation", mem.Name, mem.Sponsor.GB, *mem.AllocationGB)
 			}
@@ -570,8 +600,14 @@ func (m *Manifest) Validate() Problems {
 		}
 	}
 	for _, mem := range m.Members {
-		if mem.Sponsor != nil && mem.Sponsor.Member != "reserve" && members[mem.Sponsor.Member] == nil {
-			ps.errorf("members: %q: sponsor %q is not a member", mem.Name, mem.Sponsor.Member)
+		if mem.Sponsor != nil && mem.Sponsor.Member != "reserve" {
+			// A sponsor pays out of what they contribute: a member who
+			// contributes nothing has nothing to pay with.
+			if sponsor := members[mem.Sponsor.Member]; sponsor == nil {
+				ps.errorf("members: %q: sponsor %q is not a member", mem.Name, mem.Sponsor.Member)
+			} else if sponsor.ContributionGB <= 0 {
+				ps.errorf("members: %q: sponsor %q contributes no storage", mem.Name, mem.Sponsor.Member)
+			}
 		}
 		for _, v := range mem.VouchedBy {
 			inviter := members[v.Member]
