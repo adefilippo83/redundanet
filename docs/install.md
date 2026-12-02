@@ -83,6 +83,22 @@ Each stable release carries a ready-to-boot image, `redundanet-rpi-<version>-arm
 
 An older Pi, or any Pi on a 32-bit system, is a Linux storage node too: the same line picks the `linux-arm` release, built for ARMv7 (Raspberry Pi 2 and later; a 32-bit system on a Pi 3 or 4 counts, whatever kernel it runs). There is no 32-bit image. This build's tests run under emulation, not on a board, and encryption and encoding have no hand-tuned code on 32-bit ARM, so expect backups and repair to be slower. ARMv6 (Raspberry Pi 1 and the first Zero) has no release, and the installer says so.
 
+## Another network, with an invite
+
+The one line above joins the community network, which is built into the agent. To join another network you need an invite from its administrator: one line of text that starts with `rn3:inv:`. On macOS and Linux:
+
+```
+curl -fsSL https://redundanet.com/install.sh | sh -s -- --invite rn3:inv:...
+```
+
+On Windows, in PowerShell:
+
+```
+$env:REDUNDANET_INVITE = "rn3:inv:..."; irm https://redundanet.com/install.ps1 | iex
+```
+
+The script installs the same way and then runs `redundanet setup --invite` in the terminal: it makes your identity (the phrase is shown once), joins that network, installs the service for it, and sends your request to that network's hub. The administrator admits you after comparing your member code with you; `redundanet setup` run again says where things stand. With the agent already installed and no identity on the device yet, `redundanet setup --invite rn3:inv:...` does the same. A device serves one network: one that is on the community network cannot take an invite to another.
+
 ## A second device, without the phrase
 
 On the new device, after the one line, `redundanet setup` offers it as the third choice; by hand:

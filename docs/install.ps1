@@ -16,6 +16,13 @@
 # parameters:
 #   & ([scriptblock]::Create((irm https://redundanet.com/install.ps1))) -Channel early
 #
+# An invite to another network than the one built in, which that network's
+# administrator gave you: set $env:REDUNDANET_INVITE = "rn3:inv:..." first,
+# or pass -Invite. The script then installs the same way and runs
+# `redundanet setup --invite` in this terminal, which makes your identity,
+# joins that network, installs the logon task for it and sends your
+# request to its hub.
+#
 # Where things go. The data directory is the agent's own, %AppData%\redundanet
 # (or $env:REDUNDANET_DATA_DIR). The binary lives in its bin\ because the
 # agent updates itself by renaming a new version into place; a running one
@@ -42,10 +49,11 @@
 # terminal; run as a file it exits 1 on failure, for scripts and CI.
 param(
     [string]$Channel = "",
-    [string]$Version = ""
+    [string]$Version = "",
+    [string]$Invite = ""
 )
 
-function Install-RedundaNet([string]$Channel, [string]$Version) {
+function Install-RedundaNet([string]$Channel, [string]$Version, [string]$Invite) {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is many times slower with its progress bar
     try {
@@ -56,6 +64,10 @@ function Install-RedundaNet([string]$Channel, [string]$Version) {
     $index = if ($env:REDUNDANET_INDEX) { $env:REDUNDANET_INDEX } else { "https://raw.githubusercontent.com/$repo/main/releases/index.yaml" }
     if (-not $Channel) { $Channel = if ($env:REDUNDANET_CHANNEL) { $env:REDUNDANET_CHANNEL } else { 'stable' } }
     if (-not $Version) { $Version = "$env:REDUNDANET_VERSION" }
+    # An invite to another network than the one built in: the text its
+    # administrator gave you, as -Invite or in $env:REDUNDANET_INVITE.
+    if (-not $Invite) { $Invite = "$env:REDUNDANET_INVITE" }
+    if ($Invite -and -not $Invite.StartsWith('rn3:inv:')) { throw "the invite is the text that starts with rn3:inv:" }
     $Version = $Version.TrimStart('v')
     if ($Channel -ne 'stable' -and $Channel -ne 'early') { throw "the channel is stable or early, not $Channel" }
 
@@ -137,6 +149,17 @@ function Install-RedundaNet([string]$Channel, [string]$Version) {
         $r = Invoke-Native $real @('update', 'check', '--channel', $Channel)
         if ($r.ExitCode -eq 0) { Note "the signed release index verifies: $($r.Output)" }
         else { Note "warning: could not verify the signed release index with the installed binary: $($r.Output)" }
+
+        # With an invite the device joins the invite's network, not the
+        # one built in, so the service is not installed here: setup makes
+        # the identity, joins that network, installs the service for it
+        # and sends the request to its hub, all in this terminal.
+        if ($Invite) {
+            $setupArgs = @('setup', '--invite', $Invite)
+            if ($Channel -ne 'stable') { $setupArgs += @('--channel', $Channel) }
+            & $real @setupArgs
+            return
+        }
 
         # The agent as a logon task: without an identity it serves its page
         # alone, with the setup, and the page walks the member through the
@@ -301,7 +324,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 $asFile = $false
 try { $asFile = [bool]($MyInvocation.MyCommand.ScriptContents -like '*function Install-RedundaNet*') } catch { }
 try {
-    Install-RedundaNet -Channel $Channel -Version $Version
+    Install-RedundaNet -Channel $Channel -Version $Version -Invite $Invite
 } catch {
     Write-Host "install.ps1: $($_.Exception.Message)" -ForegroundColor Red
     if ($asFile) { exit 1 }

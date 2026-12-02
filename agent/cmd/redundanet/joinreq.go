@@ -162,21 +162,33 @@ func openInBrowser(link string) {
 
 // runJoinRequest opens the join form filled in from this device's identity
 // and the devices it paired. Nothing is sent: the member reviews the form
-// and opens the GitHub issue from it.
+// and opens the GitHub issue from it. With an invite, given or kept from
+// `setup`, there is no form: the request is sent to the hub of the invite's
+// network.
 func runJoinRequest(args []string) error {
 	fs := flag.NewFlagSet("join-request", flag.ContinueOnError)
 	dir, network := commonFlags(fs)
 	noBrowser := fs.Bool("print", false, "only print the link")
 	thisDevice := fs.Bool("this-device", false, "this computer is my storage server, a machine that stays on all day: name it in the request (it needs the storage role)")
+	invite := fs.String("invite", "", "the invite the administrator of a network gave you: joins that network and sends the request to its hub")
+	name := fs.String("name", "", "with an invite: the member name you ask for, when the invite does not fix one")
+	contribution := fs.Int("contribution", 0, "with an invite: the storage you contribute, in GB, when the invite does not fix it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *network == "" {
+	if *network == "" && *invite == "" {
 		return errors.New("--network is required")
 	}
 	d, err := dataDir(*dir)
 	if err != nil {
 		return err
+	}
+	networkGiven := false
+	fs.Visit(func(f *flag.Flag) { networkGiven = networkGiven || f.Name == "network" })
+	if inv, err := inviteFor(d, *invite, *network, networkGiven); err != nil {
+		return err
+	} else if inv != nil {
+		return inv.send(d, *name, *contribution)
 	}
 	st, err := loadState(identityPath(d), *network)
 	if err != nil {

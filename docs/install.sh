@@ -25,6 +25,13 @@
 # --version X.Y.Z that release, --bin PATH puts the link there instead of
 # /usr/local/bin/redundanet ($REDUNDANET_BIN does the same).
 #
+#   curl -fsSL https://redundanet.com/install.sh | sh -s -- --invite rn3:inv:...
+#       a laptop or desktop joining another network than the one built in,
+#       with the invite that network's administrator gave you: installs the
+#       same way, then runs `redundanet setup --invite` in this terminal,
+#       which makes your identity, joins that network, installs the service
+#       for it and sends your request to its hub
+#
 # Where things go. The data directory is the agent's own: on macOS
 # ~/Library/Application Support/redundanet, on Linux ~/.config/redundanet
 # (or $XDG_CONFIG_HOME/redundanet), or $REDUNDANET_DATA_DIR. The binary
@@ -55,7 +62,7 @@ BIN=${REDUNDANET_BIN:-/usr/local/bin/redundanet}
 
 usage() {
   cat <<'TXT'
-usage: install.sh [--channel stable|early] [--version X.Y.Z] [--bin PATH]
+usage: install.sh [--channel stable|early] [--version X.Y.Z] [--bin PATH] [--invite INVITE]
        install.sh --node STORAGE_PATH [--allow-root-disk] [--channel stable|early] [--version X.Y.Z]   (Linux, as root)
 
   curl -fsSL https://redundanet.com/install.sh | sh
@@ -149,7 +156,7 @@ sha256() {
 }
 
 main() {
-  channel=stable; want=""; node=""; rootdisk=""
+  channel=stable; want=""; node=""; rootdisk=""; invite=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --channel) [ $# -ge 2 ] || die "--channel needs stable or early"; channel=$2; shift 2 ;;
@@ -157,6 +164,7 @@ main() {
       --bin) [ $# -ge 2 ] || die "--bin needs a path"; BIN=$2; shift 2 ;;
       --node) [ $# -ge 2 ] || die "--node needs the storage path, for example --node /mnt/storage"; node=$2; shift 2 ;;
       --allow-root-disk) rootdisk=1; shift ;;
+      --invite) [ $# -ge 2 ] || die "--invite needs the invite, the text that starts with rn3:inv:"; invite=$2; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; die "unknown argument $1" ;;
     esac
@@ -166,6 +174,8 @@ main() {
   command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "curl or wget is needed and neither is installed"
   tgt=$(target)
   [ -z "$rootdisk" ] || [ -n "$node" ] || die "--allow-root-disk goes with --node STORAGE_PATH"
+  case "$invite" in ""|rn3:inv:*) ;; *) die "--invite takes the text that starts with rn3:inv:" ;; esac
+  [ -z "$invite" ] || [ -z "$node" ] || die "--invite is for the computer you sit at; a storage node is paired with a device of its member"
   if [ -n "$node" ]; then
     [ "${tgt%%/*}" = linux ] || die "a storage node is a Linux machine; on this computer run the script without --node"
     [ "$(id -u)" = 0 ] || die "--node runs as root: curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node $node"
@@ -246,6 +256,24 @@ main() {
     *":$(dirname "$installed"):"*) cmd=redundanet ;;
     *) cmd=$installed; note "note: $(dirname "$installed") is not on your PATH; the commands below use the full path" ;;
   esac
+
+  # With an invite the device joins the invite's network, not the one
+  # built in, so the service is not installed here: setup makes the
+  # identity, joins that network, installs the service for it and sends
+  # the request to its hub, all in this terminal. Piped into sh, the
+  # script has the pipe on its input, and setup is given the terminal.
+  if [ -n "$invite" ]; then
+    set -- setup --invite "$invite"
+    [ "$channel" = stable ] || set -- "$@" --channel "$channel"
+    if [ -t 0 ]; then
+      "$installed" "$@"
+    elif (: </dev/tty) 2>/dev/null; then
+      "$installed" "$@" </dev/tty
+    else
+      note "next, in a terminal on this computer: $cmd setup --invite and your invite"
+    fi
+    return
+  fi
 
   # The agent as a service that starts at login: without an identity it
   # serves its page alone, with the setup, and the page walks the member
