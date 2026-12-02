@@ -14,7 +14,7 @@ Top level:
 | `revision` | A whole number, at least 1, raised by one with every change; an agent applies only a revision above the last one it applied. |
 | `network` | The network's parameters, below. |
 | `operators` | The keys whose signature makes a manifest take effect: a list of `name` and `key`. |
-| `hubs` | The hubs: `name`, `key` (the hub's device key), `relay` (host:port of the QUIC relay), `tcp` (host:port of the TLS carrier; without it, port 443 on the relay's host), `status` and `join` (https URLs, optional). |
+| `hubs` | The hubs: `name`, `key` (the hub's device key), `relay` (host:port of the QUIC relay), `tcp` (host:port of the TLS carrier; without it, port 443 on the relay's host), `status` and `join` (https URLs, optional). `status` is where the hub's status page is, and where devices look for its pairing mailbox, under `/pair/`. `join` is where a device with an invite sends its join request, under `/request`; a network without one takes no invites. |
 | `members` | One entry per member, below. |
 | `storage` | One entry per storage device: `member`, `device` (its device key), `name`, and optionally `udp_port`, a port between 1024 and 65535 the member forwards on their router. |
 | `revocations` | Signed device revocation records, added by the operator from the output of `redundanet device revoke`; every agent and server refuses a revoked device from then on. New in 3.0.0. |

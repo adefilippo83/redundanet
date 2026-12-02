@@ -29,10 +29,13 @@ func runSetup(args []string) error {
 	channel := fs.String("channel", release.ChannelStable, "release channel for self-update: stable or early")
 	storage := fs.Bool("storage", false, "this computer is my storage server: a machine that stays on all day, named in the join request")
 	noBrowser := fs.Bool("print", false, "print the links instead of opening the browser")
+	invite := fs.String("invite", "", "the invite the administrator of a network gave you: joins that network and sends your request to its hub")
+	name := fs.String("name", "", "with an invite: the member name you ask for, when the invite does not fix one")
+	contribution := fs.Int("contribution", 0, "with an invite: the storage you contribute, in GB, when the invite does not fix it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *network == "" {
+	if *network == "" && *invite == "" {
 		return errors.New("--network is required")
 	}
 	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
@@ -43,6 +46,19 @@ func runSetup(args []string) error {
 		return err
 	}
 	step := func(name, format string, a ...any) { fmt.Printf("%-9s %s\n", name, fmt.Sprintf(format, a...)) }
+
+	// 0. An invite, given now or kept from an earlier run: it names the
+	// network, which this device joins before anything else.
+	networkGiven := false
+	fs.Visit(func(f *flag.Flag) { networkGiven = networkGiven || f.Name == "network" })
+	inv, err := inviteFor(d, *invite, *network, networkGiven)
+	if err != nil {
+		return err
+	}
+	if inv != nil {
+		*network = inv.network
+		step("invite", "for the network %s: %s", inv.network, inv.joined)
+	}
 
 	// 1. The binary: the agent updates itself by renaming a new version
 	// into the executable's directory, so that directory must be writable.
@@ -115,7 +131,11 @@ func runSetup(args []string) error {
 			if listed {
 				step("member", "listed in the manifest: this device is admitted")
 			} else {
-				step("member", "not in the manifest yet: the maintainer admits you by signing your join request (below)")
+				if inv != nil {
+					step("member", "not in the manifest yet: the administrator of the network admits you (the request below)")
+				} else {
+					step("member", "not in the manifest yet: the maintainer admits you by signing your join request (below)")
+				}
 			}
 		}
 	}
@@ -147,7 +167,16 @@ func runSetup(args []string) error {
 	// member, a paired storage node the manifest does not list yet.
 	devices, _ := loadDevices(d)
 	devices = withSelf(d, st, devices)
-	if !listed {
+	if inv != nil {
+		// With an invite the request goes to the network's hub, and the
+		// administrator admits the member; there is no form to fill.
+		if listed {
+			forgetInvite(d)
+		} else if m != nil {
+			said, _ := inv.request(d, m.Manifest(), st, *name, *contribution)
+			step("request", "%s", said)
+		}
+	} else if !listed {
 		link := joinRequestURL(prefillFor(st, devices))
 		step("request", "the join form, filled in from this device:\n          %s\n          fill the member name and the contribution, then open the issue on GitHub; `redundanet status` says when you are listed", link)
 		if !*noBrowser {
@@ -181,6 +210,8 @@ func runSetup(args []string) error {
 	}
 	if listed {
 		fmt.Println("\nnext: redundanet backup add NAME FOLDER   # your first backup set; redundanet open shows the page again")
+	} else if inv != nil {
+		fmt.Println("\nnext: the administrator admits you; run redundanet setup again any time to see where things stand")
 	} else {
 		fmt.Println("\nnext: send the join request; run redundanet setup again any time to see where things stand")
 	}
