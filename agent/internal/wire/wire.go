@@ -142,6 +142,15 @@ type CensusBackup struct {
 	// VerifyStreak is how many weeks in a row, counting back from this
 	// one, had a passing restore test: what the G2 gate's month counts.
 	VerifyStreak int `cbor:"verify_streak,omitempty" json:"verify_streak,omitempty"`
+	// ConvertDone and ConvertOf say how far this device's conversion to
+	// the manifest's encoding is, as its last run found: how many of the
+	// snapshots it keeps are under the new encoding, of how many. Equal
+	// when it has nothing left to convert; both zero when the manifest
+	// declares no change of encoding, and before the first run. The hub's
+	// page tells from them the objects still to convert from the old
+	// copies of objects already converted, which await deletion.
+	ConvertDone int `cbor:"convert_done,omitempty" json:"convert_done,omitempty"`
+	ConvertOf   int `cbor:"convert_of,omitempty" json:"convert_of,omitempty"`
 }
 
 // CensusStorage is the storage half of a heartbeat.

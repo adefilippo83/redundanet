@@ -218,6 +218,7 @@ type Runner struct {
 	lastCleanup *cleanup.Report
 	cleaning    bool
 	rebalance   *rebalance.Status
+	conv        conversionSaid // what the heartbeat says of the conversion
 	// When this process last started a restore test and a cleanup, for
 	// the pause after one that did not complete.
 	verifyTried, cleanupTried time.Time
@@ -637,6 +638,7 @@ func (r *Runner) RunRebalance(ctx context.Context) (*rebalance.Status, error) {
 			r.mu.Lock()
 			cp := s
 			r.rebalance = &cp
+			r.noteConversion(s, false, false)
 			r.mu.Unlock()
 		}})
 	if st != nil {
@@ -644,6 +646,7 @@ func (r *Runner) RunRebalance(ctx context.Context) (*rebalance.Status, error) {
 		cp := *st
 		cp.Running = false
 		r.rebalance = &cp
+		r.noteConversion(cp, true, err != nil)
 		r.mu.Unlock()
 	} else {
 		r.mu.Lock()
@@ -654,6 +657,44 @@ func (r *Runner) RunRebalance(ctx context.Context) (*rebalance.Status, error) {
 		r.log.Warn("conversion did not complete", "err", err)
 	}
 	return st, err
+}
+
+// conversionSaid is what the heartbeat says of this device's conversion:
+// the snapshots under the new encoding, of how many, and the encoding
+// converted to, as "k-of-n".
+type conversionSaid struct {
+	done, of int
+	to       string
+	ok       bool
+}
+
+// noteConversion keeps what a conversion run found, for the heartbeat. A
+// run starts its count of snapshots again from none, so one that is on
+// its way or that stopped on an error does not unsay an earlier run that
+// found everything converted to the same encoding: new backups are
+// written under it, and nothing goes back. The caller holds mu.
+func (r *Runner) noteConversion(st rebalance.Status, ended, failed bool) {
+	switch {
+	case ended && !failed && st.Nothing:
+		// No change of encoding declared, or nothing of this device's to
+		// convert: nothing to say.
+		r.conv = conversionSaid{}
+	case st.Snapshots == 0:
+		// The run has not read its snapshots yet, or stopped before.
+	case (!ended || failed) && r.conv.ok && r.conv.to == st.To && r.conv.done == r.conv.of:
+	default:
+		r.conv = conversionSaid{done: st.Done, of: st.Snapshots, to: st.To, ok: true}
+	}
+}
+
+// Conversion is how far this device's conversion is, for the heartbeat:
+// the snapshots under the new encoding, of how many, and the encoding
+// converted to, as "k-of-n". ok is false before a run has read its
+// snapshots, and when the last run found nothing to convert.
+func (r *Runner) Conversion() (done, of int, to string, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.conv.done, r.conv.of, r.conv.to, r.conv.ok
 }
 
 // ErrCleaning says a cleanup is already running.

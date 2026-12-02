@@ -768,7 +768,15 @@ func runAgent(args []string) error {
 				cb.LastVerify, cb.VerifyOK = v.At, len(v.Failed) == 0 && v.Verified > 0
 				cb.VerifyStreak = runner.VerifyStreak()
 			}
-			if !at.IsZero() || !cb.LastVerify.IsZero() {
+			// How far the conversion is, while the manifest declares the
+			// change of encoding the last run converted to.
+			if m := rc.current(); m != nil && m.Network.EncodingTransition != nil {
+				t := m.Network.EncodingTransition
+				if done, of, to, ok := runner.Conversion(); ok && to == fmt.Sprintf("%d-of-%d", t.To.K, t.To.N) {
+					cb.ConvertDone, cb.ConvertOf = done, of
+				}
+			}
+			if !at.IsZero() || !cb.LastVerify.IsZero() || cb.ConvertOf > 0 {
 				cs.Backup = cb
 			}
 		}

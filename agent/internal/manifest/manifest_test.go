@@ -191,16 +191,31 @@ func TestParseRejectsUnknownAndMissing(t *testing.T) {
 		"unknown member key": func(s *string) {
 			*s = strings.Replace(*s, "    joined: 2025-03-01\n", "    joined: 2025-03-01\n    colour: blue\n", 1)
 		},
-		"no schema":      func(s *string) { *s = strings.Replace(*s, "schema: 3\n", "", 1) },
-		"wrong schema":   func(s *string) { *s = strings.Replace(*s, "schema: 3\n", "schema: 2\n", 1) },
-		"no revision":    func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "", 1) },
-		"no encoding":    func(s *string) { *s = strings.Replace(*s, "  encoding: {k: 2, n: 4}\n", "", 1) },
-		"bad member key": func(s *string) { *s = strings.Replace(*s, f.bob.MemberKey().String(), "notakey", 1) },
+		"no schema":    func(s *string) { *s = strings.Replace(*s, "schema: 3\n", "", 1) },
+		"wrong schema": func(s *string) { *s = strings.Replace(*s, "schema: 3\n", "schema: 2\n", 1) },
+		"no revision":  func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "", 1) },
+		// A revision that does not fit 64 bits reads in YAML as a fraction,
+		// which used to convert to another number, and not the same one on
+		// every machine.
+		"a revision above 64 bits":   func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "revision: 18446744073709551616\n", 1) },
+		"a revision far above":       func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "revision: 99999999999999999999999\n", 1) },
+		"a revision with a fraction": func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "revision: 7.0\n", 1) },
+		"a revision in powers":       func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "revision: 1e3\n", 1) },
+		"a negative revision":        func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "revision: -7\n", 1) },
+		"a revision in words":        func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "revision: seven\n", 1) },
+		"a revision that is a list":  func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "revision: [7]\n", 1) },
+		"no encoding":                func(s *string) { *s = strings.Replace(*s, "  encoding: {k: 2, n: 4}\n", "", 1) },
+		"bad member key":             func(s *string) { *s = strings.Replace(*s, f.bob.MemberKey().String(), "notakey", 1) },
 	}
 	for name, edit := range cases {
 		if _, err := Parse([]byte(f.yaml(t, edit))); err == nil {
 			t.Errorf("%s: parsed", name)
 		}
+	}
+	// The largest revision that fits is read as it is written.
+	m := mustParse(t, f.yaml(t, func(s *string) { *s = strings.Replace(*s, "revision: 7\n", "revision: 18446744073709551615\n", 1) }))
+	if m.Revision != 1<<64-1 {
+		t.Errorf("the largest revision reads as %d", m.Revision)
 	}
 	// v2 keys are tolerated.
 	ok := f.yaml(t, func(s *string) {
@@ -212,6 +227,7 @@ func TestParseRejectsUnknownAndMissing(t *testing.T) {
 
 func TestValidateFindsProblems(t *testing.T) {
 	f := newFixture(t)
+	dora := seed(0xd0)
 	cases := map[string]struct {
 		edit func(*string)
 		want string
@@ -235,6 +251,26 @@ func TestValidateFindsProblems(t *testing.T) {
 		"allocation overflow": {func(s *string) {
 			*s = strings.Replace(*s, "allocation_gb: 50\n    sponsor: {member: reserve, gb: 50}", "allocation_gb: 900\n    sponsor: {member: reserve, gb: 900}", 1)
 		}, "allocations need"},
+		// A date has to be a day of the calendar, not only look like one:
+		// a deadline that is no day used to pass, and the transition was
+		// then ignored without a word.
+		"a deadline that is no day": {func(s *string) {
+			*s = strings.Replace(*s, "  encoding: {k: 2, n: 4}\n", "  encoding: {k: 2, n: 4}\n  encoding_transition: {from: {k: 2, n: 3}, to: {k: 2, n: 4}, deadline: 2027-13-45}\n", 1)
+		}, "deadline must be a date"},
+		"joined on no day": {func(s *string) { *s = strings.Replace(*s, "    joined: 2025-03-01\n", "    joined: 2025-02-30\n", 1) }, "joined must be a date"},
+		"leaving since no day": {func(s *string) {
+			*s = strings.Replace(*s, "    joined: 2025-03-01\n    status: active\n", "    joined: 2025-03-01\n    status: leaving\n    leaving_since: 2026-00-10\n", 1)
+		}, "leaving_since"},
+		"a negative allocation": {func(s *string) {
+			*s = strings.Replace(*s, "allocation_gb: 50\n    sponsor: {member: reserve, gb: 50}", "allocation_gb: -5\n    sponsor: {member: reserve, gb: -5}", 1)
+		}, "cannot be negative"},
+		"a negative sponsorship": {func(s *string) {
+			*s = strings.Replace(*s, "sponsor: {member: reserve, gb: 50}", "sponsor: {member: reserve, gb: -1}", 1)
+		}, "cannot be negative"},
+		// A sponsor pays out of what they contribute.
+		"a sponsor who contributes nothing": {func(s *string) {
+			*s = strings.Replace(*s, "storage:\n", "  - name: dora\n    key: "+dora.MemberKey().String()+"\n    contribution_gb: 0\n    allocation_gb: 10\n    sponsor: {member: bob, gb: 10}\n    status: active\nstorage:\n", 1)
+		}, "contributes no storage"},
 		"vouch by a stranger": {func(s *string) { *s = strings.Replace(*s, "      - member: alice\n", "      - member: carol\n", 1) }, "not a member"},
 		"vouch tampered":      {func(s *string) { *s = strings.Replace(*s, "allocation_gb: 50\n", "allocation_gb: 51\n", 1) }, "vouch"},
 		"bad udp port":        {func(s *string) { *s = strings.Replace(*s, "udp_port: 4433", "udp_port: 80", 1) }, "udp_port"},

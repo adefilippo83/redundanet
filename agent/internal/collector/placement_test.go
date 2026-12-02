@@ -337,10 +337,107 @@ func TestConversionProgress(t *testing.T) {
 	rec := httptest.NewRecorder()
 	w.c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	page := rec.Body.String()
-	for _, want := range []string{"1 of 3 objects converted", "not counted yet", `value="1" max="3"`, "1 to convert"} {
+	// No device says how far its conversion is: the page cannot tell an
+	// object still to convert from the old copy of one already converted,
+	// and says neither.
+	for _, want := range []string{"1 of 3 objects converted", "not counted yet", `value="1" max="3"`, "1 under the old encoding"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page lacks %q:\n%s", want, page)
 		}
+	}
+	for _, unwanted := range []string{"to convert", "awaiting deletion"} {
+		if strings.Contains(page, unwanted) {
+			t.Fatalf("page says %q of objects no device spoke of:\n%s", unwanted, page)
+		}
+	}
+	member := func(name string) Member {
+		t.Helper()
+		for _, mm := range w.c.Status().Members {
+			if mm.Name == name {
+				return mm
+			}
+		}
+		t.Fatalf("no member %s", name)
+		return Member{}
+	}
+	// The page is kept for a while: a later look is a new page.
+	render := func() string {
+		w.advance(pageTTL)
+		rec := httptest.NewRecorder()
+		w.c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+		return rec.Body.String()
+	}
+	// said is a device's heartbeat with how far its conversion is: so many
+	// snapshots done of so many, or nothing said when of is 0.
+	said := func(dev, owner identity.Key, done, of int) {
+		w.c.Record(identity.Peer{Device: dev, Member: owner}, "udp", wire.Census{Roles: []string{identity.RoleClient},
+			Backup: &wire.CensusBackup{LastBackup: w.now, ConvertDone: done, ConvertOf: of}})
+	}
+	aliceLaptop, bobLaptop, bobTablet := key(21), key(22), key(23)
+	if a, b := member("alice"), member("bob"); a.OldUndecided != 1 || a.ToConvert != 0 || a.OldCopies != 0 || b.OldUndecided != 1 {
+		t.Fatalf("before any device spoke: alice %+v, bob %+v", a, b)
+	}
+
+	// Alice's laptop has converted one snapshot of three: her object under
+	// the old encoding is still to convert. Bob's has converted both of
+	// its two: his is the old copy of an object that exists under the new
+	// encoding, and waits for its deletion.
+	said(aliceLaptop, alice, 1, 3)
+	said(bobLaptop, bob, 2, 2)
+	if a := member("alice"); a.ToConvert != 1 || a.OldCopies != 0 || a.OldUndecided != 0 || a.OldEncoding != 1 {
+		t.Fatalf("alice, whose laptop has snapshots left: %+v", a)
+	}
+	if b := member("bob"); b.OldCopies != 1 || b.ToConvert != 0 || b.OldUndecided != 0 || b.OldEncoding != 1 {
+		t.Fatalf("bob, whose laptop converted everything: %+v", b)
+	}
+	// An old copy is not an object waiting to be converted: the count of
+	// objects is less by it.
+	if c := w.c.Status().Grid.Conversion; c.Objects != 2 || c.Converted != 1 || c.OldCopies != 1 {
+		t.Fatalf("the conversion with one old copy: %+v", c)
+	}
+	page = render()
+	for _, want := range []string{"1 still to convert", "1 old copy awaiting deletion", "1 of 2 objects converted, 1 old copy awaiting deletion", `value="1" max="2"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("page lacks %q:\n%s", want, page)
+		}
+	}
+	if strings.Contains(page, "under the old encoding<") {
+		t.Fatalf("page still says it cannot tell:\n%s", page)
+	}
+
+	// A second device of Bob backs up and says nothing of its conversion,
+	// as one on an older version does: its snapshots may hold objects not
+	// converted yet, so the page cannot tell again.
+	said(bobTablet, bob, 0, 0)
+	if b := member("bob"); b.OldUndecided != 1 || b.OldCopies != 0 || b.ToConvert != 0 {
+		t.Fatalf("bob with a device that says nothing: %+v", b)
+	}
+	if c := w.c.Status().Grid.Conversion; c.Objects != 3 || c.OldCopies != 0 {
+		t.Fatalf("the conversion when one device says nothing: %+v", c)
+	}
+	// It says it has a snapshot left: his object is to convert, whatever
+	// the laptop says.
+	said(bobTablet, bob, 0, 1)
+	if b := member("bob"); b.ToConvert != 1 || b.OldCopies != 0 || b.OldUndecided != 0 {
+		t.Fatalf("bob with a device that has a snapshot left: %+v", b)
+	}
+	// It finishes: both of his devices have nothing left.
+	said(bobTablet, bob, 1, 1)
+	if b := member("bob"); b.OldCopies != 1 || b.ToConvert != 0 {
+		t.Fatalf("bob with both devices done: %+v", b)
+	}
+
+	// An object under the old encoding that its owner deleted is an old
+	// copy awaiting deletion whatever the devices say: Alice's, here,
+	// while her laptop still has snapshots to convert.
+	for _, dev := range []identity.Key{falcon, spare} {
+		w.c.RecordShares(identity.Peer{Device: dev, Member: alice}, &wire.ShareCensus{Since: 1, Generation: 2, Tombstones: []wire.TombstoneEntry{tombstone(2, alice)}})
+	}
+	if a := member("alice"); a.OldCopies != 1 || a.ToConvert != 0 || a.OldUndecided != 0 {
+		t.Fatalf("alice, whose object under the old encoding is deleted: %+v", a)
+	}
+	if page := render(); !strings.Contains(page, "1 old copy awaiting deletion") || strings.Contains(page, "still to convert") {
+		t.Fatalf("the page after the deletion:\n%s", page)
 	}
 	// Past the deadline, the end of that day, the old shares count again.
 	w.advance(9 * 24 * time.Hour)

@@ -11,7 +11,7 @@ Top level:
 | Key | Meaning |
 | --- | --- |
 | `schema` | `3`; the agent refuses any other value. |
-| `revision` | A whole number, at least 1, raised by one with every change; an agent applies only a revision above the last one it applied. |
+| `revision` | A whole number, at least 1 and small enough for 64 bits, raised by one with every change; an agent applies only a revision above the last one it applied. A number written with a fraction or an exponent is refused. |
 | `network` | The network's parameters, below. |
 | `operators` | The keys whose signature makes a manifest take effect: a list of `name` and `key`. |
 | `hubs` | The hubs: `name`, `key` (the hub's device key), `relay` (host:port of the QUIC relay), `tcp` (host:port of the TLS carrier; without it, port 443 on the relay's host), `status` and `join` (https URLs, optional). |
@@ -41,11 +41,11 @@ A member entry:
 | `name` | Lowercase letters, digits and dashes, unique. The GitHub login for members who joined through the form. |
 | `key` | The member key, 52 characters. |
 | `contribution_gb` | The disk the member contributes. A member above 0 lists at least one storage device; a member at 0 is client-only. |
-| `allocation_gb` | Client-only members: the allocation the community granted. A contributing member's allocation is computed, never declared. |
-| `sponsor` | Client-only members: `{member, gb}`, whose contribution pays for the allocation; `reserve` for the network's reserve. |
+| `allocation_gb` | Client-only members: the allocation the community granted, not negative. A contributing member's allocation is computed, never declared. |
+| `sponsor` | Client-only members: `{member, gb}`, whose contribution pays for the allocation; `reserve` for the network's reserve. The sponsor is a member who contributes storage, and `gb` covers the allocation. |
 | `vouched_by` | Invite and confirmation signatures, when a member was invited by another. |
 | `legacy_pgp` | A record from the time of RedundaNet 2, no longer in the file since revision 10: `fingerprint` (the full 40 characters) and `signature`, a PGP detached signature over the member key. Nothing writes or checks it; the parser still accepts it so that an older revision reads. |
-| `joined` | A date, YYYY-MM-DD. |
+| `joined` | A date, YYYY-MM-DD: a day that exists, as every date in the file. |
 | `status` | `active` or `leaving`. |
 | `leaving_since` | A date, required when leaving, forbidden when active. |
 

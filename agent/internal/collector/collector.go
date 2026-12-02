@@ -469,6 +469,15 @@ type Member struct {
 	Unreadable     int    `json:"unreadable"`                      // the member's objects below k shares
 	OldEncoding    int    `json:"old_encoding,omitempty"`          // objects still under the encoding a transition retires
 	OldBytes       int64  `json:"old_encoding_bytes,omitempty"`    // their bytes, accounted at zero until the deadline
+	// The objects under the old encoding, told apart by what the member's
+	// devices say of their conversion. ToConvert: a device still has
+	// snapshots to convert. OldCopies: copies awaiting deletion, because
+	// the member deleted them or because every device of the member that
+	// backs up says it converted everything. OldUndecided: no device says
+	// how far it is, so the hub cannot tell which they are.
+	ToConvert    int `json:"to_convert,omitempty"`
+	OldCopies    int `json:"old_copies,omitempty"`
+	OldUndecided int `json:"old_undecided,omitempty"`
 }
 
 // Status computes the projection now.
@@ -548,6 +557,14 @@ func (c *Collector) Status() Status {
 	perMember := map[string]*Member{}
 	lastBackup, lastVerify := map[string]time.Time{}, map[string]time.Time{}
 	streaks := map[string]int{}
+	// converting is, per member, what its devices say of their conversion
+	// to the manifest's encoding: whether one has snapshots left, how many
+	// say they have none, and how many back up and say nothing.
+	type conversionSaid struct {
+		left             bool
+		finished, silent int
+	}
+	converting := map[string]conversionSaid{}
 	for k := range known {
 		d := Device{Device: k.String(), State: "never"}
 		var memberKey identity.Key
@@ -616,6 +633,19 @@ func (c *Collector) Status() Status {
 		st.Devices = append(st.Devices, d)
 		if e, ok := entries[k]; ok && e.Census.Backup != nil {
 			b := e.Census.Backup
+			// What the member's devices say of their conversion: one
+			// with snapshots left makes it unfinished; a device that
+			// backs up and says nothing leaves it undecided.
+			cv := converting[d.Member]
+			switch {
+			case b.ConvertOf > 0 && b.ConvertDone < b.ConvertOf:
+				cv.left = true
+			case b.ConvertOf > 0:
+				cv.finished++
+			case !b.LastBackup.IsZero():
+				cv.silent++
+			}
+			converting[d.Member] = cv
 			if !b.Partial && b.LastBackup.After(lastBackup[d.Member]) {
 				lastBackup[d.Member] = b.LastBackup
 			}
@@ -650,7 +680,17 @@ func (c *Collector) Status() Status {
 		return a.Device < b.Device
 	})
 	underPlaced, unreadable := map[identity.Key]int{}, map[identity.Key]int{}
+	// A member's objects under the old encoding: the ones the member
+	// deleted, which await the purge, and the others.
+	oldDeleted, oldKept := map[identity.Key]int{}, map[identity.Key]int{}
 	for _, o := range objects {
+		if old != nil && o.K == old.K && o.N == old.N {
+			if o.Tombstoned {
+				oldDeleted[o.Owner]++
+			} else {
+				oldKept[o.Owner]++
+			}
+		}
 		if o.Tombstoned {
 			continue
 		}
@@ -666,7 +706,21 @@ func (c *Collector) Status() Status {
 		for _, mem := range m.Members {
 			mm := Member{Name: mem.Name, Status: mem.Status, ContributionGB: mem.ContributionGB, AllocationGB: m.Allocation(mem.Name),
 				StoredBytes: usedBytes[mem.Key], Objects: usedObjects[mem.Key], UnderPlaced: underPlaced[mem.Key], Unreadable: unreadable[mem.Key],
-				OldEncoding: oldObjects[mem.Key], OldBytes: oldBytes[mem.Key]}
+				OldEncoding: oldObjects[mem.Key], OldBytes: oldBytes[mem.Key], OldCopies: oldDeleted[mem.Key]}
+			switch cv := converting[mem.Name]; {
+			case cv.left:
+				mm.ToConvert = oldKept[mem.Key]
+			case cv.finished > 0 && cv.silent == 0:
+				mm.OldCopies += oldKept[mem.Key]
+				// Copies of what exists under the new encoding are not
+				// objects waiting to be converted.
+				if grid != nil && grid.Conversion != nil {
+					grid.Conversion.Objects -= oldKept[mem.Key]
+					grid.Conversion.OldCopies += oldKept[mem.Key]
+				}
+			default:
+				mm.OldUndecided = oldKept[mem.Key]
+			}
 			if t := lastBackup[mem.Name]; !t.IsZero() {
 				mm.LastBackup = t.UTC().Format("2006-01-02")
 			}

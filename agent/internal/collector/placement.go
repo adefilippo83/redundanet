@@ -402,9 +402,14 @@ type Conversion struct {
 	To        string `json:"to"`       //
 	Deadline  string `json:"deadline"` // YYYY-MM-DD
 	Counting  bool   `json:"counting"` // the deadline has passed: old-encoding shares count again
-	Objects   int    `json:"objects"`  // objects not deleted
+	Objects   int    `json:"objects"`  // objects not deleted, less the old copies
 	Converted int    `json:"converted"`
 	OldBytes  int64  `json:"old_bytes"` // bytes of shares under the old encoding
+	// OldCopies is the objects under the old encoding whose owner's
+	// devices all say they converted everything: copies of objects that
+	// exist under the new encoding, awaiting deletion. They are not in
+	// Objects.
+	OldCopies int `json:"old_copies,omitempty"`
 }
 
 // encodingOf is "k-of-n".

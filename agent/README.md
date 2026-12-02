@@ -222,8 +222,14 @@ transition whose `to` is not the encoding and warns once the deadline
 has passed. Until the deadline every server accounts shares under the
 old encoding at zero, so a member near budget converts without deleting
 first; the hub page shows the conversion as a bar, converted of all
-objects, with the old encoding's bytes and whether they count yet, and
-per member the objects still to convert. Each device converts what its
+objects that are not old copies, with the old encoding's bytes and
+whether they count yet, and per member the objects under the old
+encoding: still to convert while a device of the member says it has
+snapshots left (each reports how many it has converted, of how many,
+with its heartbeat), old copies awaiting deletion once every device of
+the member that backs up says it has none left or the member has
+deleted them, and plainly under the old encoding when no device says.
+Each device converts what its
 own root references (`backup rebalance`, and on its own while a
 transition is declared: ten minutes after the agent starts, fifteen
 minutes after a run that did not complete, every six hours after one
