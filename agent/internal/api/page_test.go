@@ -194,6 +194,105 @@ func TestOverviewVerdict(t *testing.T) {
 	}
 }
 
+// The join form is the community network's. A member of another network
+// who is not listed yet is told who admits them, in every language, and is
+// given no link to the form; nor is the member whose paired storage device
+// that network does not list yet.
+func TestAMemberOfAnotherNetworkIsNotSentToTheForm(t *testing.T) {
+	const form = "join.html"
+	for name, c := range map[string]struct {
+		snap     Snapshot
+		text     string // a part of the English text shown
+		sent     bool   // to the form
+		titleKey string
+	}{
+		"the built-in network":         {Snapshot{Admission: "waiting", Request: "form", JoinURL: "https://redundanet.com/join.html?key=k"}, "Send the join request", true, "issue.waiting.title"},
+		"an older snapshot":            {Snapshot{Admission: "waiting"}, "Send the join request", true, "issue.waiting.title"},
+		"joined by invite":             {Snapshot{Admission: "waiting", Request: "invite"}, "Your request is with the administrator", false, "issue.waiting.title"},
+		"another network, no invite":   {Snapshot{Admission: "waiting", Request: "ask"}, "takes new members by invite", false, "issue.waiting.title"},
+		"a node, the built-in network": {Snapshot{Admission: "listed", JoinDevice: "pi", JoinURL: "https://redundanet.com/join.html?mode=device"}, "The request form is filled in from here", true, ""},
+		"a node, another network":      {Snapshot{Admission: "listed", JoinDevice: "pi"}, "until the administrator of this network has listed it", false, ""},
+		"listed, nothing to ask for":   {Snapshot{Admission: "listed"}, "", false, ""},
+	} {
+		o := buildOverview(c.snap, "up", tr("en"))
+		if c.text == "" {
+			if len(o.Issues) != 0 {
+				t.Errorf("%s: issues %+v", name, o.Issues)
+			}
+			continue
+		}
+		if len(o.Issues) != 1 || !strings.Contains(o.Issues[0].Text, c.text) {
+			t.Errorf("%s: issues %+v", name, o.Issues)
+			continue
+		}
+		if i := o.Issues[0]; (i.Href != "") != c.sent || (i.Label != "") != c.sent || (c.sent && !strings.Contains(i.Href, form)) {
+			t.Errorf("%s: link %q, button %q", name, i.Href, i.Label)
+		}
+		// Every language has the text, and none of them the link.
+		for _, l := range Languages {
+			if i := buildOverview(c.snap, "up", tr(l.Code)).Issues[0]; i.Text == "" || strings.HasPrefix(i.Text, "issue.") || (i.Href != "") != c.sent {
+				t.Errorf("%s in %s: %+v", name, l.Code, i)
+			}
+		}
+	}
+
+	// And the page as it is drawn: the device card and the devices list.
+	dir := t.TempDir()
+	var snap Snapshot
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	srv, err := Start(ctx, Config{Addr: "127.0.0.1:0", DataDir: dir, Snapshot: func() Snapshot { return snap }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _ := os.ReadFile(filepath.Join(dir, tokenFile))
+	snap = Snapshot{Device: "dev", Member: "mem", Admission: "waiting", Request: "invite"}
+	link, err := NewClient(srv.Addr(), strings.TrimSpace(string(tok))).LoginLink(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar, _ := cookiejar.New(nil)
+	browser := &http.Client{Jar: jar}
+	page, base := openPage(t, browser, link)
+	get := func(path string) string {
+		t.Helper()
+		r, err := browser.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r.Body)
+		if r.StatusCode != http.StatusOK || strings.Contains(string(b), "%!") {
+			t.Fatalf("%s: %d %s", path, r.StatusCode, firstLines(string(b)))
+		}
+		return string(b)
+	}
+	if !strings.Contains(page, "Your request is with the administrator") || strings.Contains(page, form) {
+		t.Errorf("the overview of a member who joined by invite: %s", firstLines(page))
+	}
+	if network := get("/network"); !strings.Contains(network, "Not listed yet") || strings.Contains(network, form) {
+		t.Error("the device card of a member who joined by invite has the community's form")
+	}
+	snap = Snapshot{Device: "dev", Member: "mem", Admission: "waiting", Request: "ask"}
+	if overview, network := get("/"), get("/network"); !strings.Contains(overview, "takes new members by invite") || strings.Contains(overview+network, form) {
+		t.Error("a member of another network without an invite is shown the community's form")
+	}
+	snap = Snapshot{Device: "dev", Member: "mem", Admission: "listed", JoinDevice: "pi-attic",
+		Devices: []Device{{Key: "ne6ftzx2aaaaaaaaaaaa", Name: "pi-attic", Roles: []string{"client", "storage"}, PairedAt: time.Now()}}}
+	if overview, network := get("/"), get("/network"); !strings.Contains(overview, "Storage device pi-attic is not in the member list yet") ||
+		!strings.Contains(network, "until the administrator of this network has listed it") || strings.Contains(overview+network, form) {
+		t.Error("an unlisted storage device on another network is shown with the community's form")
+	}
+	// On the built-in network nothing changed: the form, filled in.
+	snap = Snapshot{Device: "dev", Member: "mem", Admission: "waiting", Request: "form", JoinURL: "https://redundanet.com/join.html?key=mem"}
+	if overview, network := get("/"), get("/network"); !strings.Contains(overview, "join.html?key=mem") || !strings.Contains(network, "join.html?key=mem") {
+		t.Error("a member of the built-in network lost the join form")
+	}
+	snap = Snapshot{Device: "dev", Member: "mem", Admission: "waiting"}
+	if network := get("/network"); !strings.Contains(network, "https://redundanet.com/join.html") {
+		t.Error("a waiting member with nothing said of the way in lost the join form")
+	}
+}
+
 // Adding and removing a folder from the page, in another language, with a
 // real runner behind it.
 func TestFoldersFromThePage(t *testing.T) {

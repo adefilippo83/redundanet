@@ -219,10 +219,28 @@ func defaultNetwork() string {
 	return d.Network
 }
 
+// deviceNetwork is the default of the --network flag of the commands a
+// person runs on their device: the network this device has joined, as its
+// data directory says (the default one, or $REDUNDANET_DATA_DIR), and the
+// one built into the agent on a device that has joined none. A device
+// joins another network than the built-in one with an invite or with a
+// descriptor, and from then on its commands mean that network without
+// being told: `redundanet setup`, run again as the installer says to,
+// finds the identity it made. The default is read before the flags are,
+// so with --data-dir the flag still names a network that is not built in.
+func deviceNetwork() string {
+	if d, err := dataDir(""); err == nil {
+		if desc, err := membership.LoadDescriptor(filepath.Join(d, membership.DescriptorFile)); err == nil && desc.Network != "" {
+			return desc.Network
+		}
+	}
+	return defaultNetwork()
+}
+
 // networkArg is " --network NAME" for a command printed as a next step, or
-// nothing when NAME is the built-in network, which needs no flag.
+// nothing when NAME is this device's network, which needs no flag.
 func networkArg(network string) string {
-	if network == defaultNetwork() {
+	if network == deviceNetwork() {
 		return ""
 	}
 	return " --network " + network

@@ -80,14 +80,23 @@ func (rc *runtimeConfig) snapshot(ep *transport.Endpoint, u *update.Updater, w *
 		// device is among the nodes only when its member said it is their
 		// storage server.
 		devices = withSelf(rc.dataDir, rc.state, devices)
+		// The form is the community network's. On another network a
+		// member is told who admits them, and is not sent to it.
+		way := wayIn(rc.dataDir, m.Network.Name)
 		if memberListed(m, rc.state.Member) {
 			s.Admission = "listed"
 			if p := devicePrefill(m, rc.state.Member, devices); p != nil {
-				s.JoinURL, s.JoinDevice = joinRequestURL(*p), p.DeviceName
+				s.JoinDevice = p.DeviceName
+				if way == askByForm {
+					s.JoinURL = joinRequestURL(*p)
+				}
 			}
 			s.StorageNote = storageNote(m, rc.device, s.Roles, rc.dataDir)
 		} else {
-			s.JoinURL = joinRequestURL(prefillFor(rc.state, devices))
+			s.Request = way
+			if way == askByForm {
+				s.JoinURL = joinRequestURL(prefillFor(rc.state, devices))
+			}
 		}
 	}
 	if ep != nil {

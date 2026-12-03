@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -250,5 +251,90 @@ func TestInviteRequestAsksTheName(t *testing.T) {
 	said, sent = inv.request(d, m, st, "zed", 0)
 	if sent || len(names) != namesAsked+1 || len(*whys) != namesAsked || !strings.Contains(said, "taken") {
 		t.Errorf("names that are all taken: %s (%d requests, asked %d times)", said, len(names), len(*whys))
+	}
+}
+
+// The join form is the community network's. A device that joined another
+// network is told who admits it, by whether it keeps an invite; and its
+// commands mean that network without being told, so `setup`, run again as
+// the installer says to, finds the identity it made.
+func TestOnAnotherNetwork(t *testing.T) {
+	nowhere := httptest.NewServer(http.NotFoundHandler())
+	defer nowhere.Close()
+	d := t.TempDir()
+	t.Setenv("REDUNDANET_DATA_DIR", d)
+
+	// Nothing joined: the network is the one built in, whose form it is.
+	builtin := defaultNetwork()
+	if builtin == "" {
+		t.Skip("a build without a network built in")
+	}
+	if got := deviceNetwork(); got != builtin {
+		t.Errorf("a device that joined nothing means %q, the built-in network is %q", got, builtin)
+	}
+	if got := wayIn(d, builtin); got != askByForm {
+		t.Errorf("on the built-in network a member asks by %q", got)
+	}
+	if got := networkArg(builtin); got != "" {
+		t.Errorf("a next step on the built-in network names it: %q", got)
+	}
+
+	// Joined by invite.
+	if _, err := inviteFor(d, inviteText(t, "labnet", nowhere.URL), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := wayIn(d, "labnet"); got != askByInvite {
+		t.Errorf("with an invite kept a member asks by %q", got)
+	}
+	if got := wayIn(d, builtin); got != askByForm {
+		t.Errorf("an invite for another network changed how the built-in one is asked: %q", got)
+	}
+	if got := deviceNetwork(); got != "labnet" {
+		t.Errorf("after joining labnet the commands mean %q", got)
+	}
+	fs := flag.NewFlagSet("any", flag.ContinueOnError)
+	_, network := commonFlags(fs)
+	if err := fs.Parse(nil); err != nil || *network != "labnet" {
+		t.Errorf("--network defaults to %q after joining labnet (%v)", *network, err)
+	}
+	if networkArg("labnet") != "" || networkArg(builtin) != " --network "+builtin {
+		t.Errorf("next steps name the network: labnet %q, built-in %q", networkArg("labnet"), networkArg(builtin))
+	}
+	// The flag still wins.
+	fs = flag.NewFlagSet("any", flag.ContinueOnError)
+	_, network = commonFlags(fs)
+	if err := fs.Parse([]string{"--network", "other"}); err != nil || *network != "other" {
+		t.Errorf("--network other gave %q (%v)", *network, err)
+	}
+
+	// The invite is gone, as once the member is listed or the hub refused
+	// it: on this network the administrator is asked, never the form.
+	forgetInvite(d)
+	if got := wayIn(d, "labnet"); got != askForOne {
+		t.Errorf("without an invite, on another network, a member asks by %q", got)
+	}
+	// An invite that does not read is no invite.
+	if err := os.WriteFile(filepath.Join(d, inviteFile), []byte("rn3:inv:nonsense\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := wayIn(d, "labnet"); got != askForOne {
+		t.Errorf("with a file that is no invite a member asks by %q", got)
+	}
+
+	for name, c := range map[string]struct{ admission, request, want string }{
+		"listed":                {"listed", "", "member: listed in the manifest"},
+		"the community's form":  {"waiting", askByForm, "opens the join form"},
+		"an older agent's word": {"waiting", "", "opens the join form"},
+		"by invite":             {"waiting", askByInvite, "your request is with the administrator"},
+		"no invite":             {"waiting", askForOne, "ask its administrator for one"},
+		"no manifest yet":       {"", "", ""},
+	} {
+		got := admissionLine(c.admission, c.request)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: status says %q", name, got)
+		}
+		if c.request != askByForm && c.request != "" && (strings.Contains(got, "join form") || strings.Contains(got, "maintainer")) {
+			t.Errorf("%s: a member of another network is sent to the community's form: %q", name, got)
+		}
 	}
 }

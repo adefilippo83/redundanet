@@ -4,7 +4,7 @@ RedundaNet 3 has little to configure. The network's parameters are in the signed
 
 ## The manifest (schema 3)
 
-`manifests/manifest.yaml` in the repository is the source of truth for membership. The agent follows only a revision whose `manifests/manifest.sig` an operator key signed, fetches it every five minutes, and applies a newer signed revision at once. The agent refuses a key it does not know, so a typo is caught. Until revision 9 the file also carried the RedundaNet 2 keys (`nodes`, `introducer_furl`, and `version`, `domain`, `vpn_network`, `tahoe`, `quota` under `network`); they are gone from the file, and the parser still sets exactly those aside so that an older revision reads.
+`manifests/manifest.yaml` in the repository is the source of truth for membership. The agent follows only a revision whose `manifests/manifest.sig` an operator key signed, fetches it every five minutes, and applies a newer signed revision at once. It also fetches as soon as a command run on the device (`setup`, `join-request`, `network status --refresh`) has fetched a higher revision and kept it in the data directory, so a member who was just admitted is not told otherwise by the running agent for five more minutes. The agent refuses a key it does not know, so a typo is caught. Until revision 9 the file also carried the RedundaNet 2 keys (`nodes`, `introducer_furl`, and `version`, `domain`, `vpn_network`, `tahoe`, `quota` under `network`); they are gone from the file, and the parser still sets exactly those aside so that an older revision reads.
 
 Top level:
 

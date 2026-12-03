@@ -176,6 +176,16 @@ func runSetup(args []string) error {
 			said, _ := inv.request(d, m.Manifest(), st, *name, *contribution)
 			step("request", "%s", said)
 		}
+	} else if wayIn(d, *network) != askByForm {
+		// The join form is the community network's. On another network,
+		// without an invite, the administrator is the one to ask.
+		if !listed {
+			step("request", "the network %s takes new members by invite: ask its administrator for one, then run redundanet setup --invite INVITE", *network)
+		} else if m != nil {
+			if p := devicePrefill(m.Manifest(), st.Member, devices); p != nil {
+				step("request", "storage node %s (device %s) is paired and not in the manifest yet: ask the administrator of the network to list it", p.DeviceName, p.DeviceKey)
+			}
+		}
 	} else if !listed {
 		link := joinRequestURL(prefillFor(st, devices))
 		step("request", "the join form, filled in from this device:\n          %s\n          fill the member name and the contribution, then open the issue on GitHub; `redundanet status` says when you are listed", link)
@@ -212,6 +222,8 @@ func runSetup(args []string) error {
 		fmt.Println("\nnext: redundanet backup add NAME FOLDER   # your first backup set; redundanet open shows the page again")
 	} else if inv != nil {
 		fmt.Println("\nnext: the administrator admits you; run redundanet setup again any time to see where things stand")
+	} else if wayIn(d, *network) != askByForm {
+		fmt.Println("\nnext: ask the administrator of the network for an invite, then redundanet setup --invite INVITE")
 	} else {
 		fmt.Println("\nnext: send the join request; run redundanet setup again any time to see where things stand")
 	}

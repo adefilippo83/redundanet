@@ -86,7 +86,7 @@ func hasIdentity(path string) error {
 
 func commonFlags(fs *flag.FlagSet) (dir *string, network *string) {
 	dir = fs.String("data-dir", "", "data directory (default: the platform's user config directory, or $REDUNDANET_DATA_DIR)")
-	network = fs.String("network", defaultNetwork(), "network name, as in the manifest")
+	network = fs.String("network", deviceNetwork(), "network name, as in the manifest (default: the network this device has joined, else the one built in)")
 	return
 }
 

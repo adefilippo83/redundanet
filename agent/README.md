@@ -74,7 +74,8 @@ redundanet network join [descriptor]
     the built-in descriptor when the agent, `network status` or pairing
     first needs it, and follows that descriptor across releases; a
     descriptor given here is pinned. Every --network flag defaults to the
-    built-in network's name.
+    network the device has joined, and to the built-in network's name on
+    a device that has joined none.
 
 redundanet network status [--refresh]
 
@@ -96,8 +97,9 @@ redundanet restore list | browse DEVICE SNAPSHOT [PATH] | start DEVICE SNAPSHOT 
 ```
 
 Both long-lived commands need this device's identity file and a joined
-network; they refresh the manifest every five minutes, apply a newer
-signed revision on the spot, and close connections to devices the new
+network; they refresh the manifest every five minutes, and at once when
+a command run beside them has kept a higher revision in the data
+directory, apply a newer signed revision on the spot, and close connections to devices the new
 policy no longer admits. Every agent sends each hub a census heartbeat when
 the channel comes up and every minute after: version, uptime, platform,
 roles, the manifest revision it applied, free space on `--storage-path` for

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,6 +199,88 @@ func TestFirstFetchThenOfflineStart(t *testing.T) {
 	}
 	if err := m2.Allow(alice); err != nil {
 		t.Fatalf("alice refused after an offline restart: %v", err)
+	}
+}
+
+// A command run beside the agent fetched a newer revision and kept it in
+// the data directory: the agent fetches at once and does not wait for its
+// turn. What it then follows is what the network serves, checked as
+// always; the file only told it to look.
+func TestARevisionACommandStoredBringsTheFetchForward(t *testing.T) {
+	w := newWorld(t)
+	r := newRepo(t)
+	r.publish(t, w.op, w.manifestYAML(5, false, w.op), time.Now())
+	dir := t.TempDir()
+	var fetches atomic.Int32
+	counted := func(ctx context.Context, url string) ([]byte, error) {
+		if strings.HasSuffix(url, fileManifest) {
+			fetches.Add(1)
+		}
+		return httpFetch(ctx, url)
+	}
+	// The agent: its own turn is an hour away.
+	m, err := Open(Config{DataDir: dir, Descriptor: w.descriptor(r), Fetch: counted, Interval: time.Hour, Look: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.Start(ctx)
+	if st := m.Status(); st.Revision != 5 || fetches.Load() != 1 {
+		t.Fatalf("after the start: revision %d, %d fetches", st.Revision, fetches.Load())
+	}
+	time.Sleep(60 * time.Millisecond)
+	if n := fetches.Load(); n != 1 {
+		t.Fatalf("%d fetches with nothing new on disk", n)
+	}
+	// Revision 6 admits bob; a command fetches it and keeps it.
+	r.publish(t, w.op, w.manifestYAML(6, true, w.op), time.Now())
+	command, err := Open(Config{DataDir: dir, Fetch: fetchFrom(r)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command.Refresh(context.Background())
+	if st := command.Status(); st.Revision != 6 {
+		t.Fatalf("the command follows revision %d", st.Revision)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for m.Status().Revision != 6 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st := m.Status(); st.Revision != 6 {
+		t.Fatalf("the agent still follows revision %d", st.Revision)
+	}
+	if err := m.Allow(peerFor(t, w.bob, 1)); err != nil {
+		t.Errorf("bob, whom revision 6 admits: %v", err)
+	}
+	after := fetches.Load()
+	time.Sleep(60 * time.Millisecond)
+	if n := fetches.Load(); n != after {
+		t.Errorf("%d fetches more once the agent had caught up", n-after)
+	}
+
+	// A file that names a revision the network does not serve, whoever
+	// wrote it, costs one fetch and changes nothing: it is not what the
+	// agent follows.
+	other, _ := manifest.NewOperatorKey()
+	sig, err := manifest.Sign(other, []byte(w.manifestYAML(99, true, other)), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, _ := sig.Encode()
+	if err := os.WriteFile(filepath.Join(dir, fileSignature), enc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for fetches.Load() == after && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if n := fetches.Load(); n != after+1 {
+		t.Errorf("%d fetches for a revision on disk the network does not serve, want one", n-after)
+	}
+	if st := m.Status(); st.Revision != 6 {
+		t.Errorf("the agent follows revision %d after a file it did not fetch named 99", st.Revision)
 	}
 }
 

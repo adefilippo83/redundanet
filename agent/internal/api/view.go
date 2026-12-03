@@ -223,13 +223,24 @@ func buildOverview(s Snapshot, online string, l tr) overviewData {
 	add := func(i issue) { o.Issues = append(o.Issues, i) }
 
 	if s.Admission == "waiting" {
-		href := joinURL
-		if s.JoinURL != "" {
-			href = s.JoinURL // the form filled in from this device
+		switch s.Request {
+		case "invite":
+			// Joined by invite: the request is with the network's hub, and
+			// the community's join form is not this network's.
+			add(issue{Kind: "warn", Title: l.T("issue.waiting.title"), Text: l.T("issue.waiting.invite.text")})
+		case "ask":
+			add(issue{Kind: "warn", Title: l.T("issue.waiting.title"), Text: l.T("issue.waiting.ask.text")})
+		default:
+			href := joinURL
+			if s.JoinURL != "" {
+				href = s.JoinURL // the form filled in from this device
+			}
+			add(issue{Kind: "warn", Title: l.T("issue.waiting.title"), Text: l.T("issue.waiting.text"), Href: href, Label: l.T("issue.waiting.button")})
 		}
-		add(issue{Kind: "warn", Title: l.T("issue.waiting.title"), Text: l.T("issue.waiting.text"), Href: href, Label: l.T("issue.waiting.button")})
 	} else if s.JoinURL != "" {
 		add(issue{Kind: "info", Title: l.T("issue.node.title", s.JoinDevice), Text: l.T("issue.node.text"), Href: s.JoinURL, Label: l.T("issue.node.button")})
+	} else if s.JoinDevice != "" {
+		add(issue{Kind: "info", Title: l.T("issue.node.title", s.JoinDevice), Text: l.T("issue.node.other.text")})
 	}
 	switch s.StorageNote {
 	case "unlisted":
