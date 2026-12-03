@@ -287,5 +287,5 @@ func nodeReset(args []string) error {
 		fmt.Println("\nthe node has no identity and its service is stopped; next: sudo redundanet3 node install --storage-path", st.Env["STORAGE_PATH"], "for a pairing code (on the Raspberry Pi image a reboot shows one too)")
 		return nil
 	}
-	return pairNode(network, filepath.Join(node.DataDir, "bin", "redundanet"))
+	return pairNode(network, filepath.Join(node.DataDir, "bin", "redundanet"), false)
 }

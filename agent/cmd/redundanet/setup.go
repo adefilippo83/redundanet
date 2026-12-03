@@ -170,7 +170,9 @@ func runSetup(args []string) error {
 	if inv != nil {
 		// With an invite the request goes to the network's hub, and the
 		// administrator admits the member; there is no form to fill.
-		if listed {
+		// A listed member whose computer is their storage server, and
+		// not in the manifest as one yet, still has that to ask for.
+		if listed && !storesUnlisted(d, m.Manifest(), st) {
 			forgetInvite(d)
 		} else if m != nil {
 			said, _ := inv.request(d, m.Manifest(), st, *name, *contribution)

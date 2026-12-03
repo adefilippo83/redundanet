@@ -105,6 +105,8 @@ func runStatus(args []string) error {
 		fmt.Println(line)
 	}
 	switch s.StorageNote {
+	case "requested":
+		fmt.Println("storage: the request to list this device as a storage server is with the administrator of the network; it stores nothing for the network until a manifest revision lists it")
 	case "unlisted":
 		fmt.Println("storage: this device has the storage role and the manifest does not list it, so it stores nothing for the network; if it is your storage server: redundanet join-request --this-device")
 	case "norole":

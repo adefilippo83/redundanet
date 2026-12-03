@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/adefilippo83/redundanet/agent/internal/enrol"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/node"
 	"github.com/adefilippo83/redundanet/agent/internal/release"
@@ -80,11 +81,17 @@ func nodeInstall(args []string) error {
 	storage := fs.String("storage-path", "", "the storage disk, mounted; the store goes in its redundanet3 directory")
 	allowRoot := fs.Bool("allow-root-disk", false, "accept a storage path that is not a mount point")
 	noPair := fs.Bool("no-pair", false, "lay the node out and stop; pair or finish later")
+	invite := fs.String("invite", "", "the invite the administrator of a network gave for this node: the node joins that network, and sends its request to the network's hub once it is paired")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	named := false
+	fs.Visit(func(f *flag.Flag) { named = named || f.Name == "network" })
+	if err := nodeNetwork(*invite, network, named, node.DataDir); err != nil {
+		return err
+	}
 	if *storage == "" || *network == "" {
-		return errors.New("usage: sudo redundanet3 node install --storage-path /mnt/storage [--network NAME] [--channel stable|early] [--allow-root-disk] [--no-pair]")
+		return errors.New("usage: sudo redundanet3 node install --storage-path /mnt/storage [--invite INVITE | --network NAME] [--channel stable|early] [--allow-root-disk] [--no-pair]")
 	}
 	if err := needRoot(); err != nil {
 		return err
@@ -107,20 +114,78 @@ func nodeInstall(args []string) error {
 	fmt.Printf("installed redundanet %s; from here on, commands on this node are sudo redundanet3 ..., the copy root owns at %s\n", version.Version, node.OperatorBinary)
 	if _, err := os.Stat(filepath.Join(node.DataDir, "identity")); err == nil {
 		fmt.Println("this node already has an identity; starting the service")
-		return startNode()
+		if err := startNode(); err != nil {
+			return err
+		}
+		return requestNode(rep.Binary, *invite)
+	}
+	// The invite's network is joined before the pairing, as the service
+	// user: the pairing finds the network's hub through it, and the
+	// invite stays in the node's data directory for the request.
+	if *invite != "" {
+		if err := asServiceUser(rep.Binary, "network", "join", "--data-dir", node.DataDir, strings.TrimSpace(*invite)); err != nil {
+			return fmt.Errorf("joining the network of the invite: %w", err)
+		}
 	}
 	if *noPair {
 		fmt.Println("laid out without an identity; next: sudo redundanet3 node install again without --no-pair, or install.sh finish with a certificate file")
 		return nil
 	}
-	return pairNode(*network, rep.Binary)
+	if err := pairNode(*network, rep.Binary, *invite != ""); err != nil {
+		return err
+	}
+	return requestNode(rep.Binary, *invite)
+}
+
+// nodeNetwork sets the network a node is installed for when --network
+// does not name it: the one of its invite, or the one a node laid out
+// before has joined, so that the install run again means the same
+// network. A node serves one network: an invite for another network than
+// the one named with --network is refused before anything is laid out.
+func nodeNetwork(invite string, network *string, named bool, dataDir string) error {
+	if strings.TrimSpace(invite) == "" {
+		if !named {
+			*network = networkOf(dataDir)
+		}
+		return nil
+	}
+	_, desc, err := enrol.ParseInvite(invite)
+	if err != nil {
+		return err
+	}
+	if named && *network != desc.Network {
+		return fmt.Errorf("the invite is for the network %s, not %s", desc.Network, *network)
+	}
+	*network = desc.Network
+	return nil
+}
+
+// requestNode sends the node's request to its network's hub, as the
+// service user, when the node holds an invite: the one given now, or the
+// one kept from the install. The hub's administrator then has the node's
+// lines, and lists it. Without an invite there is nothing to send: the
+// node's member requests it from their own device, or the maintainer is
+// given the lines the pairing printed.
+func requestNode(bin, invite string) error {
+	args := []string{"join-request", "--data-dir", node.DataDir}
+	if invite = strings.TrimSpace(invite); invite != "" {
+		args = append(args, "--invite", invite)
+	} else if _, err := os.Stat(filepath.Join(node.DataDir, inviteFile)); err != nil {
+		return nil
+	}
+	fmt.Println()
+	if err := asServiceUser(bin, args...); err != nil {
+		return fmt.Errorf("the node is installed, and its request did not go to the hub (%w); run the same install again to send it", err)
+	}
+	return nil
 }
 
 // pairNode shows a pairing code on a node that has no identity, waits for
-// a device of the member to answer it, starts the service and prints the
-// node's lines for the manifest. The pairing runs as the service user, so
-// the identity is its own.
-func pairNode(network, bin string) error {
+// a device of the member to answer it, and starts the service. Without an
+// invite it then prints the node's lines for the manifest; with one, the
+// request that follows carries them to the hub. The pairing runs as the
+// service user, so the identity is its own.
+func pairNode(network, bin string, invited bool) error {
 	fmt.Println()
 	fmt.Printf("On a device of yours that has its identity, with the phrase at hand (on this network or anywhere: the hub relays the exchange):\n  redundanet device pair%s --storage\n\n", networkArg(network))
 	if err := asServiceUser(bin, "identity", "pair", "--network", network, "--data-dir", node.DataDir); err != nil {
@@ -128,6 +193,9 @@ func pairNode(network, bin string) error {
 	}
 	if err := startNode(); err != nil {
 		return err
+	}
+	if invited {
+		return nil
 	}
 	st, err := identity.Load(filepath.Join(node.DataDir, "identity"), network, nil)
 	if err != nil {

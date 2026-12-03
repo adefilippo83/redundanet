@@ -59,6 +59,10 @@ func (i *Invite) Encode() (string, error) {
 	return invitePrefix + inviteText.EncodeToString(b), nil
 }
 
+// IsInvite says whether a text is meant as an invite, by how it starts:
+// what tells an invite from a network descriptor where either is taken.
+func IsInvite(s string) bool { return strings.HasPrefix(s, invitePrefix) }
+
 // ParseInvite reads an invite as it was handed over, and the network
 // descriptor inside it.
 func ParseInvite(s string) (*Invite, *membership.Descriptor, error) {

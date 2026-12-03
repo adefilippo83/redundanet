@@ -177,6 +177,147 @@ func TestInviteRequest(t *testing.T) {
 	}
 }
 
+// A storage device of a member the manifest lists still has its place
+// under storage to ask for. With an invite the same request goes to the
+// hub, a node says so in its status, and the invite stays until the
+// manifest lists the device.
+func TestAListedMembersStorageDeviceAsks(t *testing.T) {
+	st := testState(t, identity.RoleClient, identity.RoleStorage)
+	dev, roles := st.Certificate.Certificate.Device, st.Certificate.Certificate.Roles
+	nowhere := httptest.NewServer(http.NotFoundHandler())
+	defer nowhere.Close()
+	var got enrol.Request
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		if identity.Unmarshal(body, &got) != nil {
+			t.Errorf("the hub was sent %d bytes that do not read", len(body))
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"request": 7, "state": "pending"}`)
+	}))
+	defer hub.Close()
+	listed := &manifest.Manifest{Network: manifest.Network{Name: "testnet"}, Members: []manifest.Member{{Name: "alice", Key: st.Member}},
+		Hubs: []manifest.Hub{{Name: "hub", Join: hub.URL + "/n/testnet/join"}}}
+	withDevice := *listed
+	withDevice.Storage = []manifest.StorageDevice{{Member: "alice", Device: dev, Name: "nas"}}
+
+	// What a device has to ask for once its member is listed.
+	d := t.TempDir()
+	for name, c := range map[string]struct {
+		m    *manifest.Manifest
+		st   *identity.State
+		want bool
+	}{
+		"a storage device the manifest does not list": {listed, st, true},
+		"one the manifest lists":                      {&withDevice, st, false},
+		"a device that stores nothing":                {listed, testState(t, identity.RoleClient), false},
+		"no manifest":                                 {nil, st, false},
+	} {
+		if got := storesUnlisted(d, c.m, c.st); got != c.want {
+			t.Errorf("%s has something to ask for: %v", name, got)
+		}
+	}
+	// Its member said this computer is no storage server of theirs, or
+	// that it is.
+	choice := t.TempDir()
+	if err := recordServerChoice(choice, false); err != nil || storesUnlisted(choice, listed, st) {
+		t.Errorf("a computer its member said is no server asks to be listed (%v)", err)
+	}
+	if err := recordServerChoice(choice, true); err != nil || !storesUnlisted(choice, listed, st) {
+		t.Errorf("a computer its member said is their server does not ask (%v)", err)
+	}
+
+	// The request, and what is said of it.
+	inv, err := inviteFor(d, inviteText(t, "testnet", nowhere.URL), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, sent := inv.request(d, listed, st, "", 0)
+	if !sent || !strings.Contains(said, "request 7 is with the administrator, who lists this storage device") || !strings.Contains(said, identity.DisplayCode(st.Member)) {
+		t.Errorf("the request of a listed member's storage device: %s", said)
+	}
+	if err := got.Verify("testnet"); err != nil || got.Member != st.Member || got.Device != dev || got.Name != "" || !bytes.Equal(got.Code, inv.invite.Code) {
+		t.Errorf("what the hub was sent: %+v, %v", got, err)
+	}
+	// While the invite is kept the device's status says where the
+	// request is; without one it says what it says on the community
+	// network.
+	if note := storageNote(listed, dev, roles, d); note != "requested" {
+		t.Errorf("with an invite kept, an unlisted storage device notes %q", note)
+	}
+	if note := storageNote(&withDevice, dev, roles, d); note != "" {
+		t.Errorf("a listed storage device notes %q", note)
+	}
+	if note := storageNote(listed, dev, roles, choice); note != "" {
+		t.Errorf("without an invite, a computer its member said is their server notes %q", note)
+	}
+	forgetInvite(d)
+	if note := storageNote(listed, dev, roles, d); note != "unlisted" {
+		t.Errorf("without an invite, an unlisted storage device notes %q", note)
+	}
+}
+
+// `network join` takes an invite in place of a descriptor: the device
+// joins the invite's network and keeps the invite for the request. A
+// storage node is given its invite this way before it is paired.
+func TestNetworkJoinWithAnInvite(t *testing.T) {
+	nowhere := httptest.NewServer(http.NotFoundHandler())
+	defer nowhere.Close()
+	// The directory is not there yet, as on a device that has nothing.
+	d := filepath.Join(t.TempDir(), "data")
+	text := inviteText(t, "labnet", nowhere.URL)
+	out, err := printed(t, func() error { return networkJoin([]string{"--data-dir", d, text}) })
+	if err != nil || !strings.Contains(out, "labnet") || !strings.Contains(out, "the invite is kept") {
+		t.Fatalf("network join with an invite: %v\n%s", err, out)
+	}
+	if kept, err := os.ReadFile(filepath.Join(d, inviteFile)); err != nil || strings.TrimSpace(string(kept)) != text {
+		t.Errorf("the invite as kept: %v", err)
+	}
+	if got := networkOf(d); got != "labnet" {
+		t.Errorf("the directory has joined %q", got)
+	}
+	// What is no invite and no descriptor is refused, and so is an
+	// invite that does not read.
+	for _, bad := range []string{"rn3:inv:nonsense", "nonsense"} {
+		if _, err := printed(t, func() error { return networkJoin([]string{"--data-dir", t.TempDir(), bad}) }); err == nil {
+			t.Errorf("network join %s: no error", bad)
+		}
+	}
+
+	// A node's invite names its network: the one named with --network has
+	// to be the same. Without either, a node laid out before keeps the
+	// network it joined, and a new one gets the network built in.
+	fresh := t.TempDir()
+	builtin := defaultNetwork()
+	network := builtin
+	if err := nodeNetwork(text, &network, false, fresh); err != nil || network != "labnet" {
+		t.Errorf("a node's network from its invite: %q, %v", network, err)
+	}
+	network = "other"
+	if err := nodeNetwork(text, &network, true, fresh); err == nil || network != "other" {
+		t.Errorf("an invite for another network than the one named: %q, %v", network, err)
+	}
+	network = "labnet"
+	if err := nodeNetwork(text, &network, true, fresh); err != nil {
+		t.Errorf("an invite for the network named: %v", err)
+	}
+	network = builtin
+	if err := nodeNetwork("", &network, false, d); err != nil || network != "labnet" {
+		t.Errorf("the install run again on a node that joined labnet means %q, %v", network, err)
+	}
+	network = builtin
+	if err := nodeNetwork("", &network, false, fresh); err != nil || network != builtin {
+		t.Errorf("a new node with no invite: %q, %v", network, err)
+	}
+	network = "other"
+	if err := nodeNetwork("", &network, true, d); err != nil || network != "other" {
+		t.Errorf("a network that is named stays: %q, %v", network, err)
+	}
+	if err := nodeNetwork("rn3:inv:nonsense", &network, false, fresh); err == nil {
+		t.Error("an invite that does not read was taken")
+	}
+}
+
 // A hub that needs a member name, or another one, says so, and the person
 // at the terminal gives it: the request goes again with that name. Nobody
 // at the terminal, or no name given, and the hub's line is what is said.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,12 +60,14 @@ func inviteFor(d, given, network string, networkGiven bool) (*invited, error) {
 	if have, err := membership.LoadDescriptor(filepath.Join(d, membership.DescriptorFile)); err == nil && have.Network != desc.Network {
 		return nil, fmt.Errorf("the invite is for the network %s, and this device has joined %s (a device serves one network)", desc.Network, have.Network)
 	}
+	// The data directory may not be there yet: a storage node is given its
+	// invite before anything else of it exists.
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return nil, err
+	}
 	joined, err := joinFromOffer(d, desc.Network, inv.Descriptor)
 	if err != nil {
 		return nil, fmt.Errorf("joining the network of the invite: %w", err)
-	}
-	if err := os.MkdirAll(d, 0o700); err != nil {
-		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(d, inviteFile), []byte(text+"\n"), 0o600); err != nil {
 		return nil, fmt.Errorf("keeping the invite for the request: %w", err)
@@ -127,10 +130,33 @@ var nameAsked = func(why string) string {
 // namesAsked is how many times a person is asked for another name.
 const namesAsked = 3
 
+// storesUnlisted says whether this device still has something to ask a
+// hub for when the manifest lists its member: it has the storage role,
+// the manifest does not list it under storage, and its member has not
+// said that it is no storage server of theirs. A storage node of a listed
+// member is in that place once it is paired.
+func storesUnlisted(d string, m *manifest.Manifest, st *identity.State) bool {
+	c := st.Certificate.Certificate
+	if m == nil || !slices.Contains(c.Roles, identity.RoleStorage) {
+		return false
+	}
+	if yes, known := serverChoice(d); known && !yes {
+		return false
+	}
+	for _, s := range m.Storage {
+		if s.Device == c.Device {
+			return false
+		}
+	}
+	return true
+}
+
 // request sends this device's join request to the network's hub and says
 // what became of it in one line, and whether the hub has it. A request
 // the hub cannot take as it is, for want of a member name or because the
-// name is taken, is sent again with the name the person then gives.
+// name is taken, is sent again with the name the person then gives. For a
+// member the manifest lists it is the same request, and what it asks for
+// is this storage device's place in the manifest.
 func (inv *invited) request(d string, m *manifest.Manifest, st *identity.State, name string, contributionGB int) (said string, sent bool) {
 	join := joinAddress(m)
 	if join == "" {
@@ -158,6 +184,8 @@ func (inv *invited) request(d string, m *manifest.Manifest, st *identity.State, 
 		name = next
 	}
 	switch {
+	case err == nil && memberListed(m, st.Member):
+		return fmt.Sprintf("sent to the hub: request %d is with the administrator, who lists this storage device after comparing this code with its member:\n          %s", a.Request, identity.DisplayCode(st.Member)), true
 	case err == nil:
 		return fmt.Sprintf("sent to the hub: request %d is with the administrator, who admits you after comparing this code with you:\n          %s", a.Request, identity.DisplayCode(st.Member)), true
 	case errors.Is(err, enrol.ErrRefused):
@@ -173,7 +201,8 @@ func (inv *invited) request(d string, m *manifest.Manifest, st *identity.State, 
 }
 
 // send is `join-request` with an invite: the request goes to the hub of
-// the invite's network, unless the manifest lists the member already.
+// the invite's network, unless the manifest has everything this device
+// could ask for: its member, and the device itself when it stores.
 func (inv *invited) send(d, name string, contributionGB int) error {
 	st, err := loadState(identityPath(d), inv.network)
 	if err != nil {
@@ -190,7 +219,7 @@ func (inv *invited) send(d, name string, contributionGB int) error {
 	if man == nil {
 		return fmt.Errorf("the manifest of %s could not be fetched: %s", inv.network, m.Status().LastError)
 	}
-	if memberListed(man, st.Member) {
+	if memberListed(man, st.Member) && !storesUnlisted(d, man, st) {
 		forgetInvite(d)
 		fmt.Printf("member %s is listed in manifest revision %d; nothing to request\n", st.Member.Short(), man.Revision)
 		return nil

@@ -66,7 +66,7 @@ redundanet device revoke --device KEY [--serial N]
     was not reachable. Serial 0, the default, covers every certificate of
     the device, the case of a lost one.
 
-redundanet network join [descriptor]
+redundanet network join [descriptor|invite]
     Joins the network built into the binary (version.Network) or the one a
     descriptor names: pins its operator keys, fetches the manifest and its
     signature, verifies them and keeps the pair on disk. Nobody runs it for
@@ -76,7 +76,9 @@ redundanet network join [descriptor]
     descriptor given here is pinned. Every --network flag defaults to the
     network the data directory has joined, the one --data-dir names or
     the device's own, and to the built-in network's name where it has
-    joined none.
+    joined none. An invite in place of a descriptor joins the invite's
+    network and is kept for the request this device sends to that
+    network's hub once it has its identity.
 
 redundanet network status [--refresh]
 
@@ -310,7 +312,7 @@ redundanet logs [-n 100]
 redundanet service install [--network NAME] [--channel early]  # this binary, as a user service that starts at login
                                                               # (on macOS through a never-replaced launcher copy, so macOS's permissions survive updates)
 redundanet launch -- EXECUTABLE ARGS...                        # what that launcher runs: the program, again when it exits
-redundanet node install --storage-path DIR [--network NAME] [--channel stable|early] [--allow-root-disk] [--no-pair]   # Linux, as root: a storage node laid out, paired and started
+redundanet node install --storage-path DIR [--invite INVITE | --network NAME] [--channel stable|early] [--allow-root-disk] [--no-pair]   # Linux, as root: a storage node laid out, paired and started; with an invite, on the invite's network, and its request sent to that network's hub
 redundanet node status | uninstall
 redundanet node reset [--wipe-store] [--no-pair] [--yes]   # the node back to before its identity, then a new pairing code
 redundanet reset [--wipe-store] [--channel stable|early] [--yes]   # a laptop back to before its identity; the program and the service stay

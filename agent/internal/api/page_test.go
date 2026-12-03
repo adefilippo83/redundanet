@@ -212,6 +212,7 @@ func TestAMemberOfAnotherNetworkIsNotSentToTheForm(t *testing.T) {
 		"another network, no invite":   {Snapshot{Admission: "waiting", Request: "ask"}, "takes new members by invite", false, "issue.waiting.title"},
 		"a node, the built-in network": {Snapshot{Admission: "listed", JoinDevice: "pi", JoinURL: "https://redundanet.com/join.html?mode=device"}, "The request form is filled in from here", true, ""},
 		"a node, another network":      {Snapshot{Admission: "listed", JoinDevice: "pi"}, "until the administrator of this network has listed it", false, ""},
+		"a node that sent its request": {Snapshot{Admission: "listed", StorageNote: "requested"}, "until the administrator of this network has listed it; they compare the member code", false, ""},
 		"listed, nothing to ask for":   {Snapshot{Admission: "listed"}, "", false, ""},
 	} {
 		o := buildOverview(c.snap, "up", tr("en"))

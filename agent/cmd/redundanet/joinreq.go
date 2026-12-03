@@ -106,9 +106,11 @@ func prefillFor(st *identity.State, devices []pairedDevice) joinPrefill {
 }
 
 // storageNote says when this device's storage role and the manifest
-// disagree, for a listed member: "unlisted" when the device has the role
-// and the manifest does not list it, so it stores nothing for the network,
-// and its member has not said it is their server (a server waiting for its
+// disagree, for a listed member: "requested" when the device has the role,
+// the manifest does not list it, and it holds an invite, so its request is
+// with the network's hub; "unlisted" when the device has the role and the
+// manifest does not list it, so it stores nothing for the network, and
+// its member has not said it is their server (a server waiting for its
 // request has the page's request button instead); "norole" when the
 // manifest lists it and its certificate has no storage role, so it opens
 // no store. "" when they agree.
@@ -124,7 +126,11 @@ func storageNote(m *manifest.Manifest, device identity.Key, roles []string, dd s
 	case listed && !has:
 		return "norole"
 	case has && !listed:
-		if yes, _ := serverChoice(dd); !yes {
+		yes, known := serverChoice(dd)
+		if (yes || !known) && wayIn(dd, m.Network.Name) == askByInvite {
+			return "requested"
+		}
+		if !yes {
 			return "unlisted"
 		}
 	}
