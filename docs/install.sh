@@ -83,6 +83,15 @@ datadir() {
   esac
 }
 
+# runs_from DIR: whether a program can be run from DIR. A temporary
+# directory mounted noexec, as hardened machines have it, cannot.
+runs_from() {
+  t="$1/.redundanet-run-test"
+  if { printf '#!/bin/sh\nexit 0\n' > "$t" && chmod 0755 "$t" && "$t"; } 2>/dev/null; then ok=0; else ok=1; fi
+  rm -f "$t"
+  return $ok
+}
+
 need() {
   for t in "$@"; do
     command -v "$t" >/dev/null 2>&1 || die "$t is needed and not installed"
@@ -181,7 +190,7 @@ main() {
     [ "$(id -u)" = 0 ] || die "--node runs as root: curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node $node"
   fi
 
-  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT INT TERM
+  tmp=$(mktemp -d); unpack=""; trap 'rm -rf "$tmp" "$unpack"' EXIT INT TERM
   fetch "$tmp/index.yaml" "$INDEX" || die "could not fetch the release index at $INDEX"
   set -- $(pick "$tgt" "$channel" "$want" < "$tmp/index.yaml")
   if [ $# -ne 4 ]; then
@@ -202,11 +211,25 @@ main() {
     [ "$got" = "$size" ] || die "$name is $got bytes, the index says $size: refusing it"
     gotsha=$(sha256 "$tmp/$name")
     [ "$gotsha" = "$sha" ] || die "$name has sha256 $gotsha, the index says $sha: refusing it"
-    mkdir "$tmp/x" && tar -xzf "$tmp/$name" -C "$tmp/x"
-    bin=$(find "$tmp/x" -type f -name redundanet | head -n 1)
+    # The binary is run once before it is installed, and node install is
+    # run from where it was unpacked. Where the temporary directory does
+    # not allow that (mounted noexec, as on hardened machines), it is
+    # unpacked beside where the binary will live: a directory that has to
+    # allow it for the agent to run at all.
+    unpack=$tmp/x
+    mkdir "$unpack"
+    if ! runs_from "$unpack"; then
+      if [ -n "$node" ]; then beside=/var/lib; else beside=$(datadir); fi
+      mkdir -p "$beside" 2>/dev/null || true
+      unpack=$(mktemp -d "$beside/.redundanet-install.XXXXXX" 2>/dev/null) && runs_from "$unpack" ||
+        die "programs cannot be run from $tmp (it is mounted noexec) nor from $beside; run the script with TMPDIR set to a directory that allows it"
+      note "programs cannot be run from $tmp (it is mounted noexec): unpacking under $beside instead"
+    fi
+    tar -xzf "$tmp/$name" -C "$unpack"
+    bin=$(find "$unpack" -type f -name redundanet | head -n 1)
     [ -n "$bin" ] || die "$name holds no redundanet binary"
     chmod 0755 "$bin"
-    "$bin" version >/dev/null 2>&1 || die "the downloaded binary does not run on this machine"
+    said=$("$bin" version 2>&1) || die "the downloaded binary does not run on this machine: $said"
 
     if [ -n "$node" ]; then
       # node install copies the binary under /var/lib/redundanet3 itself,
