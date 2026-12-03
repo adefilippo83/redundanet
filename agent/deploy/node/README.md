@@ -84,9 +84,12 @@ peers through hole punching or the relay. The local page is on
 `127.0.0.1:4470`; over SSH: `ssh -L 4470:127.0.0.1:4470 node`, then
 `sudo redundanet3 open --print`. As root, the
 commands that talk to the running agent (`status`, `backup`, `restore`,
-`open`, `logs`, `update`) find the node's data directory on their own;
-the identity and join commands run as the service user with `--data-dir`,
-as the installer does.
+`open`, `logs`, `update`) find the node's data directory on their own,
+and from 3.0.47 on so does `sudo redundanet3 identity show`, which only
+reads; the other identity commands and the join commands run as the
+service user with `--data-dir`, as the installer does. With `--data-dir`
+a command means the network the node has joined, so `--network` is not
+typed there.
 
 Root does not run the service's binary. The service user owns that file,
 so a fault in the agent could replace it, and the next `sudo` of it would
