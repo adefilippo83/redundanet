@@ -5,7 +5,7 @@ Every command of the `redundanet` binary, version 3.0.0. `redundanet help` print
 Two flags are accepted by most commands:
 
 - `--data-dir DIR`: the data directory (default: the platform's user config directory under `redundanet/`, or `$REDUNDANET_DATA_DIR`).
-- `--network NAME`: the network name, as in the manifest. The default is the network this device has joined, as its data directory says, and on a device that has joined none the network built into the binary, `redundanet`. So the flag is not typed on the community network, nor on a device that joined another network with an invite or a descriptor; it is typed together with `--data-dir`, because the default is read from the default data directory.
+- `--network NAME`: the network name, as in the manifest. The default is the network this device has joined, as its data directory says, and on a device that has joined none the network built into the binary, `redundanet`. With `--data-dir` it is the network that directory has joined. So the flag is not typed on the community network, nor on a device or a storage node that joined another network with an invite or a descriptor; it names the network where the directory has joined none yet.
 
 Exit status is 0 on success, 1 on an error, 2 for a usage error.
 
@@ -33,7 +33,7 @@ redundanet identity init [--storage] [--passphrase] [--yes] [--from-phrase]
 New member on this device: shows the twelve-word phrase, checks three words back, writes the identity file (device key, member secret, certificate) and prints the member key, its display code and the device key. `--storage` makes this computer the member's storage server: the storage role, and the join request names it. `--passphrase` seals the file. `--yes` skips the three words (scripts only). `--from-phrase` is an existing member on a new device: the recovery phrase is typed instead of made, nothing is shown, and the device gets a certificate with a serial of its own.
 
 ```
-redundanet identity show [--certificate]   # --certificate prints this device's certificate as one line, the proof a storage device request carries
+redundanet identity show [--certificate]   # --certificate prints this device's certificate as one line, the proof a storage device request carries; on a storage node, sudo redundanet3 identity show is the node's
 redundanet identity check                # the phrase you type must derive this device's member key; nothing is written
 redundanet identity pair [--wait 10m] [--code-file PATH]   # new device: shows a one-time code and waits for a device of yours to certify it; --code-file also writes the code to PATH and keeps the same code across runs until pairing completes
 redundanet device pair [--storage]       # existing device: asks for the new device's code and for the phrase, certifies the new device and hands over the identity and the network
