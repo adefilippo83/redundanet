@@ -57,6 +57,8 @@
   "issue.waiting.invite.text": "Tu solicitud está en manos del administrador de esta red. Los dispositivos de almacenamiento aceptan tus copias cuando te haya admitido; antes compara contigo tu código de miembro.",
   "issue.waiting.ask.text": "Esta red admite nuevos miembros por invitación. Pide una a su administrador y luego ejecuta redundanet setup --invite con ella en un terminal.",
   "issue.node.other.text": "No guarda nada para la red hasta que el administrador de esta red lo haya incluido en la lista. Pídeselo y dale su clave de dispositivo.",
+  "issue.storage.requested.title": "La solicitud de este ordenador para ser servidor de almacenamiento está en manos del administrador",
+  "issue.storage.requested.text": "No guarda nada para la red hasta que el administrador de esta red lo haya incluido en la lista; antes compara el código de miembro con su miembro.",
   "issue.storage.unlisted.title": "Este ordenador tiene el rol de almacenamiento pero no figura como servidor de almacenamiento",
   "issue.storage.unlisted.text": "No guarda nada para la red, y no pasa nada si no era tu intención. Si es tu servidor de almacenamiento, una máquina que permanece encendida todo el día, ejecuta redundanet join-request --this-device en un terminal.",
   "issue.storage.norole.title": "Este dispositivo figura como servidor de almacenamiento pero no tiene el rol de almacenamiento",

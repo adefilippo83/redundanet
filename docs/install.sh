@@ -15,7 +15,10 @@
 #       /var/lib/redundanet3 and shows a pairing code. The storage path
 #       has to be a mount point, so that shares do not land on the system
 #       disk by accident; --allow-root-disk after it accepts a directory
-#       of the system disk, for a machine that has no other
+#       of the system disk, for a machine that has no other. With
+#       --invite INVITE the node joins the network of the invite instead
+#       of the one built in, and once it is paired it sends its request
+#       to that network's hub
 #
 # Without curl the line is the same with wget, which the script then uses
 # for its own downloads too:
@@ -63,7 +66,7 @@ BIN=${REDUNDANET_BIN:-/usr/local/bin/redundanet}
 usage() {
   cat <<'TXT'
 usage: install.sh [--channel stable|early] [--version X.Y.Z] [--bin PATH] [--invite INVITE]
-       install.sh --node STORAGE_PATH [--allow-root-disk] [--channel stable|early] [--version X.Y.Z]   (Linux, as root)
+       install.sh --node STORAGE_PATH [--invite INVITE] [--allow-root-disk] [--channel stable|early] [--version X.Y.Z]   (Linux, as root)
 
   curl -fsSL https://redundanet.com/install.sh | sh
   curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage
@@ -184,7 +187,6 @@ main() {
   tgt=$(target)
   [ -z "$rootdisk" ] || [ -n "$node" ] || die "--allow-root-disk goes with --node STORAGE_PATH"
   case "$invite" in ""|rn3:inv:*) ;; *) die "--invite takes the text that starts with rn3:inv:" ;; esac
-  [ -z "$invite" ] || [ -z "$node" ] || die "--invite is for the computer you sit at; a storage node is paired with a device of its member"
   if [ -n "$node" ]; then
     [ "${tgt%%/*}" = linux ] || die "a storage node is a Linux machine; on this computer run the script without --node"
     [ "$(id -u)" = 0 ] || die "--node runs as root: curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node $node"
@@ -237,6 +239,7 @@ main() {
       set -- --storage-path "$node"
       [ "$channel" = stable ] || set -- "$@" --channel "$channel"
       [ -z "$rootdisk" ] || set -- "$@" --allow-root-disk
+      [ -z "$invite" ] || set -- "$@" --invite "$invite"
       "$bin" node install "$@"
       return
     fi

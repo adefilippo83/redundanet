@@ -57,6 +57,8 @@
   "issue.waiting.invite.text": "你的请求已交给本网络的管理员。管理员接纳你之后，存储设备才会接受你的备份；在此之前，管理员会与你核对成员代码。",
   "issue.waiting.ask.text": "本网络通过邀请接纳新成员。请向管理员索取邀请，然后在终端中带上该邀请运行 redundanet setup --invite。",
   "issue.node.other.text": "在本网络的管理员将它列入清单之前，它不会为网络存储任何内容。请联系管理员，并把它的设备密钥告诉对方。",
+  "issue.storage.requested.title": "这台电脑成为存储服务器的请求已交给管理员",
+  "issue.storage.requested.text": "在本网络的管理员将它列入清单之前，它不会为网络存储任何内容；在此之前，管理员会与成员核对成员代码。",
   "issue.storage.unlisted.title": "这台电脑有存储角色，但不在存储服务器清单中",
   "issue.storage.unlisted.text": "它不会为网络存储任何内容；如果这不是你的本意，那就没有问题。如果它是你的存储服务器，也就是一台全天开机的机器，请在终端运行 redundanet join-request --this-device。",
   "issue.storage.norole.title": "这台设备在清单中是存储服务器，但没有存储角色",

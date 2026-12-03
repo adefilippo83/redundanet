@@ -243,6 +243,8 @@ func buildOverview(s Snapshot, online string, l tr) overviewData {
 		add(issue{Kind: "info", Title: l.T("issue.node.title", s.JoinDevice), Text: l.T("issue.node.other.text")})
 	}
 	switch s.StorageNote {
+	case "requested":
+		add(issue{Kind: "info", Title: l.T("issue.storage.requested.title"), Text: l.T("issue.storage.requested.text")})
 	case "unlisted":
 		add(issue{Kind: "info", Title: l.T("issue.storage.unlisted.title"), Text: l.T("issue.storage.unlisted.text")})
 	case "norole":

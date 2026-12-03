@@ -57,6 +57,8 @@
   "issue.waiting.invite.text": "요청은 이 네트워크의 관리자에게 전달되어 있습니다. 관리자가 승인하면 스토리지 기기들이 백업을 받아 줍니다. 승인하기 전에 관리자가 회원 코드를 함께 확인합니다.",
   "issue.waiting.ask.text": "이 네트워크는 초대를 통해 새 회원을 받습니다. 관리자에게 초대를 요청한 다음, 터미널에서 그 초대와 함께 redundanet setup --invite 를 실행하세요.",
   "issue.node.other.text": "이 네트워크의 관리자가 등록하기 전까지는 네트워크를 위한 저장을 하지 않습니다. 관리자에게 등록을 요청하고 기기 키를 알려 주세요.",
+  "issue.storage.requested.title": "이 컴퓨터를 스토리지 서버로 등록해 달라는 요청은 관리자에게 전달되어 있습니다",
+  "issue.storage.requested.text": "이 네트워크의 관리자가 등록하기 전까지는 네트워크를 위한 저장을 하지 않습니다. 등록하기 전에 관리자가 회원과 회원 코드를 확인합니다.",
   "issue.storage.unlisted.title": "이 컴퓨터에는 스토리지 역할이 있지만 스토리지 서버로 등록되어 있지 않습니다",
   "issue.storage.unlisted.text": "네트워크를 위한 저장을 하지 않습니다. 의도한 것이 아니라면 문제가 없습니다. 이 컴퓨터가 하루 종일 켜져 있는 내 스토리지 서버라면 터미널에서 redundanet join-request --this-device 를 실행하세요.",
   "issue.storage.norole.title": "이 기기는 스토리지 서버로 등록되어 있지만 스토리지 역할이 없습니다",

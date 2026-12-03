@@ -57,6 +57,8 @@
   "issue.waiting.invite.text": "Ihre Anfrage liegt beim Administrator dieses Netzwerks. Speichergeräte nehmen Ihre Backups an, sobald er Sie aufgenommen hat; vorher vergleicht er Ihren Mitgliedscode mit Ihnen.",
   "issue.waiting.ask.text": "Dieses Netzwerk nimmt neue Mitglieder per Einladung auf. Bitten Sie den Administrator um eine und führen Sie dann redundanet setup --invite damit in einem Terminal aus.",
   "issue.node.other.text": "Es speichert nichts für das Netzwerk, bis der Administrator dieses Netzwerks es eingetragen hat. Bitten Sie ihn darum und nennen Sie ihm den Geräteschlüssel.",
+  "issue.storage.requested.title": "Die Anfrage dieses Computers, Speicherserver zu werden, liegt beim Administrator",
+  "issue.storage.requested.text": "Er speichert nichts für das Netzwerk, bis der Administrator dieses Netzwerks ihn eingetragen hat; vorher vergleicht er den Mitgliedscode mit dem Mitglied.",
   "issue.storage.unlisted.title": "Dieser Computer hat die Speicherrolle, steht aber nicht als Speicherserver in der Liste",
   "issue.storage.unlisted.text": "Er speichert nichts für das Netzwerk, und das ist in Ordnung, wenn es nicht beabsichtigt war. Wenn er dein Speicherserver ist, eine Maschine, die den ganzen Tag läuft, führe redundanet join-request --this-device in einem Terminal aus.",
   "issue.storage.norole.title": "Dieses Gerät steht als Speicherserver in der Liste, hat aber keine Speicherrolle",

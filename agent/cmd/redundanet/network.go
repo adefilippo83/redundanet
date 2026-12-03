@@ -9,8 +9,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/adefilippo83/redundanet/agent/internal/enrol"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
 	"github.com/adefilippo83/redundanet/agent/internal/membership"
 	"github.com/adefilippo83/redundanet/agent/internal/version"
@@ -84,11 +86,14 @@ func networkJoin(args []string) error {
 			return fmt.Errorf("usage: network join <descriptor>: %w", err)
 		}
 	case 1:
+		if enrol.IsInvite(strings.TrimSpace(fs.Arg(0))) {
+			return joinWithInvite(*dir, fs.Arg(0))
+		}
 		if d, err = membership.ParseDescriptor(fs.Arg(0)); err != nil {
 			return err
 		}
 	default:
-		return errors.New("usage: network join [descriptor]")
+		return errors.New("usage: network join [descriptor|invite]")
 	}
 	dd, err := dataDir(*dir)
 	if err != nil {
@@ -207,6 +212,25 @@ func builtinDescriptor() (*membership.Descriptor, error) {
 		return nil, fmt.Errorf("the network built into this binary: %w", err)
 	}
 	return d, nil
+}
+
+// joinWithInvite is `network join` given an invite in place of a
+// descriptor: the device joins the invite's network and keeps the invite,
+// for the request `join-request` sends once the device has its identity.
+// A storage node is given its invite this way before it is paired, so
+// that the pairing finds the network's hub.
+func joinWithInvite(dir, text string) error {
+	dd, err := dataDir(dir)
+	if err != nil {
+		return err
+	}
+	inv, err := inviteFor(dd, text, "", false)
+	if err != nil {
+		return err
+	}
+	fmt.Println(inv.joined)
+	fmt.Println("the invite is kept here: `redundanet join-request` sends its request once this device has its identity")
+	return nil
 }
 
 // defaultNetwork is the name of the built-in network, the default of every

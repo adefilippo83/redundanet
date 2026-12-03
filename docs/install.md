@@ -99,6 +99,14 @@ $env:REDUNDANET_INVITE = "rn3:inv:..."; irm https://redundanet.com/install.ps1 |
 
 The script installs the same way and then runs `redundanet setup --invite` in the terminal: it makes your identity (the phrase is shown once), joins that network, installs the service for it, and sends your request to that network's hub. The administrator admits you after comparing your member code with you; `redundanet setup` run again says where things stand, and from then on the commands on that device mean that network without `--network`. With the agent already installed and no identity on the device yet, `redundanet setup --invite rn3:inv:...` does the same. A device serves one network: one that is on the community network cannot take an invite to another.
 
+A storage node on such a network takes an invite too, as root, with the path of its storage disk:
+
+```
+curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage --invite rn3:inv:...
+```
+
+The node joins the network of the invite and shows a pairing code. Pair it from a device of yours that has its identity on that network, with `redundanet device pair --storage`, the code and your phrase; the node then sends its request to that network's hub, and the administrator lists it as a storage device after comparing your member code with you. Until then `sudo redundanet3 status` on the node says that the request is with the administrator, and the same line run again sends the request again. An invite is good for one device: each node takes one of its own.
+
 ## A second device, without the phrase
 
 On the new device, after the one line, `redundanet setup` offers it as the third choice; by hand:

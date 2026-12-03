@@ -27,7 +27,12 @@ told `--allow-root-disk`, keeps `agent.env` and the identity on a second
 run, and prints the `storage:` lines to send for the manifest once paired;
 `node status` and `node uninstall` go with it (the data directory and the
 store stay). The network is built into the binary: the node joins it on
-its own, and `--network` is only for another one. `install.sh` below makes
+its own, and `--network` is only for another one. A node of another
+network is given an invite from that network's administrator, `--node
+/mnt/storage --invite rn3:inv:...` on the one line or `node install
+--invite`: it joins the invite's network before it shows its pairing
+code, and once paired it sends its request to that network's hub instead
+of printing the lines; the same line run again sends the request again. `install.sh` below makes
 the same layout from a script, which the Pi image uses, and keeps the
 certificate-file flow for a node the laptop cannot reach.
 
