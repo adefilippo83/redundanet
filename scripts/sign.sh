@@ -14,9 +14,11 @@
 # building it here, which leaves the signature vouching for whatever the
 # build service produced. Keys: RELEASE_KEY and OPERATOR_KEY name
 # the files, by default ~/.redundanet/release.key and ~/.redundanet/operator.key.
+# Before a merge it waits for the check named validate to appear on the
+# pull request and to pass, ten minutes at most (CHECK_WAIT, in seconds).
 set -euo pipefail
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "sign.sh: $*" >&2; exit 1; }
 say() { printf '\n== %s\n' "$*"; }
 
@@ -68,13 +70,24 @@ confirm() {
   case "$answer" in y|Y|yes) ;; *) die "stopped; nothing signed" ;; esac
 }
 
-# Waits for the pull request's checks when it has any; GitHub registers
-# them a few seconds after a push.
+# Waits for the pull request's checks. Main takes a pull request only once
+# the check named validate has passed, and GitHub registers a check some
+# seconds after the push, or many minutes on a day its Actions are behind.
+# So this waits for that check to appear before it watches the checks, and
+# never goes on to the merge without it: a merge that found no check yet
+# would either be refused halfway or pass the rule unchecked. When the
+# check does not appear in time nothing is merged; the signed branch and
+# its pull request stay, and the same command, run again later, takes them
+# up. CHECK_WAIT is how long to wait, in seconds.
+required_check=validate
 wait_checks() {
-  sleep 10
-  if [ "$(gh pr checks "$1" --json name --jq length 2>/dev/null || echo 0)" -gt 0 ]; then
-    gh pr checks "$1" --watch --fail-fast || die "the checks of #$1 failed; fix them and merge by hand"
-  fi
+  local pr=$1 waited=0 limit=${CHECK_WAIT:-600}
+  until gh pr checks "$pr" --json name --jq '.[].name' 2>/dev/null | grep -qx "$required_check"; do
+    [ "$waited" -lt "$limit" ] || die "the check $required_check has not appeared on #$pr after $((limit / 60)) minutes; GitHub Actions may be behind (githubstatus.com). Nothing was merged: run the same command again later, or merge #$pr by hand once the check has passed"
+    sleep 10
+    waited=$((waited + 10))
+  done
+  gh pr checks "$pr" --watch --fail-fast || die "the checks of #$pr failed; fix them and merge by hand"
 }
 
 # The signing tool comes from main as it is on GitHub, built before any
