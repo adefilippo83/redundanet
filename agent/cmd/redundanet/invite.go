@@ -72,6 +72,29 @@ func inviteFor(d, given, network string, networkGiven bool) (*invited, error) {
 	return &invited{invite: inv, network: desc.Network, joined: joined}, nil
 }
 
+// The ways a member the manifest does not list yet asks to be admitted.
+const (
+	askByForm   = "form"   // the network built into the agent: the community's join form
+	askByInvite = "invite" // an invite is kept here: the request is with the network's hub
+	askForOne   = "ask"    // another network and no invite: its administrator gives one
+)
+
+// wayIn says how a member of this device's network asks to be admitted.
+// The join form is the community network's, the one built into the agent:
+// a member of another network is never sent to it. Such a network admits
+// by invite, kept in the data directory from the request on.
+func wayIn(d, network string) string {
+	if kept, err := os.ReadFile(filepath.Join(d, inviteFile)); err == nil {
+		if _, desc, err := enrol.ParseInvite(strings.TrimSpace(string(kept))); err == nil && desc.Network == network {
+			return askByInvite
+		}
+	}
+	if b, err := builtinDescriptor(); err == nil && b.Network == network {
+		return askByForm
+	}
+	return askForOne
+}
+
 // forgetInvite drops the kept invite: the member is listed, or the hub
 // will not take it.
 func forgetInvite(d string) { _ = os.Remove(filepath.Join(d, inviteFile)) }

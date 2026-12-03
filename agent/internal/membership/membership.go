@@ -46,6 +46,10 @@ type Config struct {
 	Fetch func(ctx context.Context, url string) ([]byte, error)
 	// Interval between fetches; default 5 minutes.
 	Interval time.Duration
+	// Look is how often the agent looks whether a command run beside it
+	// has stored a newer revision in the data directory; default 15
+	// seconds. See Start.
+	Look time.Duration
 	// OnApply runs after a new manifest or revocation changed the policy.
 	OnApply func(m *manifest.Manifest)
 	Log     *slog.Logger
@@ -76,6 +80,7 @@ type Membership struct {
 	lastFetch   time.Time
 	lastErr     string
 	expired     bool
+	nudged      uint64 // the revision on disk that last brought a fetch forward; see newerOnDisk
 }
 
 // Status is the local page's view of membership.
@@ -106,6 +111,9 @@ func Open(cfg Config) (*Membership, error) {
 	}
 	if cfg.Interval == 0 {
 		cfg.Interval = 5 * time.Minute
+	}
+	if cfg.Look == 0 {
+		cfg.Look = 15 * time.Second
 	}
 	if cfg.Fetch == nil {
 		cfg.Fetch = httpFetch
@@ -159,20 +167,57 @@ func Open(cfg Config) (*Membership, error) {
 }
 
 // Start fetches now and then every interval until ctx ends.
+//
+// A command run beside the agent fetches too (setup, join-request,
+// `network status --refresh`) and keeps what it got in the same data
+// directory. When the signature file there names a higher revision than
+// the one in force, the agent does not wait for its turn: it fetches at
+// once, and checks what it gets as it always does. So a member who was
+// just admitted, and saw it with a command, is not told for five more
+// minutes by the running agent that they are not.
 func (m *Membership) Start(ctx context.Context) {
 	m.Refresh(ctx)
 	go func() {
 		t := time.NewTicker(m.cfg.Interval)
 		defer t.Stop()
+		look := time.NewTicker(m.cfg.Look)
+		defer look.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
 				m.Refresh(ctx)
+			case <-look.C:
+				if m.newerOnDisk() {
+					m.Refresh(ctx)
+				}
 			}
 		}
 	}()
+}
+
+// newerOnDisk says whether the signature file in the data directory names
+// a higher revision than the one in force, once for each such revision.
+// Nothing is taken from the file but that number, and the number only
+// brings the next fetch forward: a file that names a revision the network
+// does not serve costs one fetch and no more.
+func (m *Membership) newerOnDisk() bool {
+	b, err := os.ReadFile(filepath.Join(m.cfg.DataDir, fileSignature))
+	if err != nil {
+		return false
+	}
+	s, err := manifest.ParseSignature(b)
+	if err != nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.manifest == nil || s.Revision <= m.manifest.Revision || s.Revision == m.nudged {
+		return false
+	}
+	m.nudged = s.Revision
+	return true
 }
 
 // Descriptor is the network this device joined.

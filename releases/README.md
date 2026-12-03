@@ -34,7 +34,11 @@ To publish a release:
    from main, never from the branch), shows what it will sign and asks,
    then signs, opens the pull request `release/index-X.Y.Z` with the
    index and its signature, merges it at exactly that commit once CI is
-   green and publishes the draft.
+   green and publishes the draft. It waits for the check named `validate`
+   to appear on the pull request, ten minutes at most, and then to pass;
+   when GitHub's Actions are behind and the check does not appear, it
+   stops without merging and the same command, run again later, takes up
+   the signed branch and its pull request.
    `--dry-run` stops before signing and is the way to try the comparison.
    The key file is `~/.redundanet/release.key` unless `RELEASE_KEY` names
    another.

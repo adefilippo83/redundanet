@@ -229,6 +229,11 @@ func runJoinRequest(args []string) error {
 				fmt.Printf("member %s is listed in manifest revision %d and so is every storage node paired from here; nothing to request\n", st.Member.Short(), m.Status().Revision)
 				return nil
 			}
+			if wayIn(d, *network) != askByForm {
+				// The form is the community network's.
+				fmt.Printf("storage node %s (device %s) is paired and not in the manifest of %s yet: ask the administrator of the network to list it\n", p.DeviceName, p.DeviceKey, *network)
+				return nil
+			}
 			link := joinRequestURL(*p)
 			fmt.Println(link)
 			if p.Certificate == "" {
@@ -241,6 +246,11 @@ func runJoinRequest(args []string) error {
 			}
 			return nil
 		}
+	}
+	if wayIn(d, *network) != askByForm {
+		// The form is the community network's: a member of another
+		// network is not sent to it.
+		return fmt.Errorf("the network %s takes new members by invite: ask its administrator for one, then redundanet join-request --invite INVITE", *network)
 	}
 	link := joinRequestURL(prefillFor(st, devices))
 	fmt.Println(link)

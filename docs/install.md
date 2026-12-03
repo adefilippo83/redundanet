@@ -12,7 +12,7 @@ In a terminal on macOS and Linux:
 curl -fsSL https://redundanet.com/install.sh | sh
 ```
 
-On a machine without `curl` (a minimal Debian has only `wget`), `wget -qO- https://redundanet.com/install.sh | sh` does the same, and the script then downloads with `wget` too.
+On a machine without `curl` (a minimal Debian has only `wget`), `wget -qO- https://redundanet.com/install.sh | sh` does the same, and the script then downloads with `wget` too. The script runs the downloaded binary once before it installs it. On a machine whose temporary directory does not allow that (a `/tmp` mounted `noexec`, as hardened systems have it) it says so and unpacks under the data directory instead, or under `/var/lib` for a storage node.
 
 In PowerShell on Windows (Windows PowerShell 5.1, which every Windows 10 and 11 has, or PowerShell 7):
 
@@ -97,7 +97,7 @@ On Windows, in PowerShell:
 $env:REDUNDANET_INVITE = "rn3:inv:..."; irm https://redundanet.com/install.ps1 | iex
 ```
 
-The script installs the same way and then runs `redundanet setup --invite` in the terminal: it makes your identity (the phrase is shown once), joins that network, installs the service for it, and sends your request to that network's hub. The administrator admits you after comparing your member code with you; `redundanet setup` run again says where things stand. With the agent already installed and no identity on the device yet, `redundanet setup --invite rn3:inv:...` does the same. A device serves one network: one that is on the community network cannot take an invite to another.
+The script installs the same way and then runs `redundanet setup --invite` in the terminal: it makes your identity (the phrase is shown once), joins that network, installs the service for it, and sends your request to that network's hub. The administrator admits you after comparing your member code with you; `redundanet setup` run again says where things stand, and from then on the commands on that device mean that network without `--network`. With the agent already installed and no identity on the device yet, `redundanet setup --invite rn3:inv:...` does the same. A device serves one network: one that is on the community network cannot take an invite to another.
 
 ## A second device, without the phrase
 

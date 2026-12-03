@@ -37,14 +37,20 @@ import (
 
 // Snapshot is everything the page and `redundanet status` show.
 type Snapshot struct {
-	Version    string             `json:"version"`
-	Uptime     string             `json:"uptime"`
-	DataDir    string             `json:"data_dir"`
-	Network    string             `json:"network"`
-	Device     string             `json:"device"`
-	Member     string             `json:"member"`
-	MemberCode string             `json:"member_code"`
-	Admission  string             `json:"admission,omitempty"` // "listed" once the manifest names the member, "waiting" before
+	Version    string `json:"version"`
+	Uptime     string `json:"uptime"`
+	DataDir    string `json:"data_dir"`
+	Network    string `json:"network"`
+	Device     string `json:"device"`
+	Member     string `json:"member"`
+	MemberCode string `json:"member_code"`
+	Admission  string `json:"admission,omitempty"` // "listed" once the manifest names the member, "waiting" before
+	// Request says how a member who waits asks to be admitted: "form",
+	// the join form of the network built into the agent; "invite", an
+	// invite is kept here and the request is with the network's hub;
+	// "ask", another network and no invite, which its administrator
+	// gives. The join form is the community network's and no other's.
+	Request    string             `json:"request,omitempty"`
 	Roles      []string           `json:"roles"`
 	Setup      *SetupStatus       `json:"setup,omitempty"` // an agent without an identity yet: where the wizard stands
 	Transport  *transport.Status  `json:"transport,omitempty"`
@@ -57,7 +63,9 @@ type Snapshot struct {
 	Devices    []Device           `json:"devices,omitempty"`   // the member's other devices this one knows: those it paired, and the member's storage nodes the manifest lists
 	// JoinURL is the join form filled in from this device, when there is
 	// something to ask for: membership, or a paired storage node the
-	// manifest does not list (JoinDevice names it). For the page only.
+	// manifest does not list (JoinDevice names it). For the page only,
+	// and only on the network built into the agent, whose form it is: on
+	// another network JoinDevice is set without it.
 	JoinURL string `json:"-"`
 	// StorageNote says when this device's storage role and the manifest
 	// disagree: "unlisted" (the role, not listed, and not said to be the

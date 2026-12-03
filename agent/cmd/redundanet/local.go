@@ -40,6 +40,26 @@ func localClient(dir string) (*api.Client, error) {
 	return api.NewClient(addr, token), nil
 }
 
+// admissionLine is what `status` says of the member's place in the
+// manifest. A member who waits is told who admits them and how they ask:
+// the join form is the community network's, and a member of another
+// network is not sent to it.
+func admissionLine(admission, request string) string {
+	switch admission {
+	case "listed":
+		return "member: listed in the manifest"
+	case "waiting":
+		switch request {
+		case askByInvite:
+			return "member: not in the manifest yet; your request is with the administrator of the network, who admits you after comparing your member code with you (redundanet join-request sends it again)"
+		case askForOne:
+			return "member: not in the manifest yet; this network takes new members by invite: ask its administrator for one, then redundanet setup --invite INVITE"
+		}
+		return "member: not in the manifest yet; redundanet join-request opens the join form filled in, and the maintainer admits you by signing"
+	}
+	return ""
+}
+
 func runStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	dir, _ := commonFlags(fs)
@@ -81,11 +101,8 @@ func runStatus(args []string) error {
 	}
 	fmt.Printf("%s %s, up %s, network %s\n", "redundanet", s.Version, s.Uptime, s.Network)
 	fmt.Printf("member %s (%s), device %s\n", s.Member, s.MemberCode, s.Device)
-	switch s.Admission {
-	case "listed":
-		fmt.Println("member: listed in the manifest")
-	case "waiting":
-		fmt.Println("member: not in the manifest yet; redundanet join-request opens the join form filled in, and the maintainer admits you by signing")
+	if line := admissionLine(s.Admission, s.Request); line != "" {
+		fmt.Println(line)
 	}
 	switch s.StorageNote {
 	case "unlisted":
