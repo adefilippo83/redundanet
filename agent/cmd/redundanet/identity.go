@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -84,10 +85,79 @@ func hasIdentity(path string) error {
 	return fmt.Errorf("%s exists: this device already has an identity. An identity is not replaced in place: to give the device a new one, `redundanet reset` (on a storage node `sudo redundanet3 node reset`) and set it up again", path)
 }
 
+// commonFlags are the two flags most commands take. The default of
+// --network is the network the data directory has joined, so it follows
+// --data-dir: whichever of the two is typed first, a network that was
+// named stays and one that was not is the directory's.
 func commonFlags(fs *flag.FlagSet) (dir *string, network *string) {
-	dir = fs.String("data-dir", "", "data directory (default: the platform's user config directory, or $REDUNDANET_DATA_DIR)")
-	network = fs.String("network", deviceNetwork(), "network name, as in the manifest (default: the network this device has joined, else the one built in)")
-	return
+	n := &networkFlag{name: deviceNetwork()}
+	d := &dirFlag{network: n}
+	fs.Var(d, "data-dir", "data `directory` (default: the platform's user config directory, or $REDUNDANET_DATA_DIR)")
+	fs.Var(n, "network", "network `name`, as in the manifest (default: the network the data directory has joined, else the one built in)")
+	return &d.dir, &n.name
+}
+
+// networkFlag is --network: a name, and whether it was typed.
+type networkFlag struct {
+	name  string
+	given bool
+}
+
+func (f *networkFlag) String() string { return f.name }
+
+func (f *networkFlag) Set(v string) error {
+	f.name, f.given = v, true
+	return nil
+}
+
+// dirFlag is --data-dir. Naming a directory names its network too, unless
+// --network did.
+type dirFlag struct {
+	dir     string
+	network *networkFlag
+}
+
+func (f *dirFlag) String() string { return f.dir }
+
+func (f *dirFlag) Set(v string) error {
+	f.dir = v
+	if f.network != nil && !f.network.given {
+		f.network.name = networkOf(v)
+	}
+	return nil
+}
+
+// nodeDir and isRoot are variables for the tests, which are not root and
+// run where there is no node.
+var (
+	nodeDir = nodeDataDir
+	isRoot  = func() bool { return runtime.GOOS == "linux" && os.Geteuid() == 0 }
+)
+
+// nodeForRoot points a command that root runs with no flags at the node's
+// data. On a machine the node installer set up, root has no device of its
+// own, and `sudo redundanet3 identity show` means the node's, as `sudo
+// redundanet3 status` does. Only a command that writes nothing takes it:
+// a file root leaves in the node's directory is one the service cannot
+// replace.
+func nodeForRoot(fs *flag.FlagSet, dir, network *string) {
+	if *dir != "" || os.Getenv("REDUNDANET_DATA_DIR") != "" || !isRoot() {
+		return
+	}
+	if own, err := dataDir(""); err == nil {
+		if _, err := os.Stat(identityPath(own)); err == nil {
+			return
+		}
+	}
+	if _, err := os.Stat(identityPath(nodeDir)); err != nil {
+		return
+	}
+	*dir = nodeDir
+	named := false
+	fs.Visit(func(f *flag.Flag) { named = named || f.Name == "network" })
+	if !named {
+		*network = networkOf(nodeDir)
+	}
 }
 
 func identityInit(args []string) error {
@@ -210,6 +280,7 @@ func identityShow(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	nodeForRoot(fs, dir, network)
 	d, err := dataDir(*dir)
 	if err != nil {
 		return err

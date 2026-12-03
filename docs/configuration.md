@@ -98,7 +98,7 @@ retention:
 | Windows | `%AppData%\redundanet` |
 | Linux storage node | `/var/lib/redundanet3`, the service's binary at `/var/lib/redundanet3/bin/redundanet`, the operator's at `/usr/local/bin/redundanet3` |
 
-`--data-dir` or the `REDUNDANET_DATA_DIR` environment variable override it. On a node, root without an agent of its own talks to the node's agent without flags; the identity and join commands run as the service user with `--data-dir`, as the installer does.
+`--data-dir` or the `REDUNDANET_DATA_DIR` environment variable override it. On a node, root without an agent of its own talks to the node's agent without flags, and `sudo redundanet3 identity show` reads the node's identity; the commands that write there, the other identity commands and the join commands, run as the service user with `--data-dir`, as the installer does. With `--data-dir` a command means the network that directory has joined, so `--network` is not typed there either.
 
 What is in it:
 

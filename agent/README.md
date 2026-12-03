@@ -74,8 +74,9 @@ redundanet network join [descriptor]
     the built-in descriptor when the agent, `network status` or pairing
     first needs it, and follows that descriptor across releases; a
     descriptor given here is pinned. Every --network flag defaults to the
-    network the device has joined, and to the built-in network's name on
-    a device that has joined none.
+    network the data directory has joined, the one --data-dir names or
+    the device's own, and to the built-in network's name where it has
+    joined none.
 
 redundanet network status [--refresh]
 
