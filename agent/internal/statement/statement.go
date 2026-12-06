@@ -1,5 +1,7 @@
 // Package statement is what a device signs about itself for a hub that
-// asks for it: so far, the outcome of each restore test. A statement is a
+// asks for it: the outcome of each restore test, and from a storage
+// device what its scrub did on each day and what it holds for each
+// member. A statement is a
 // record under a domain of its own, signed with the device's key, and it
 // travels with the device's certificate, as a delete token does. Whoever
 // holds the network's manifest can check that a device of a listed member
@@ -20,12 +22,19 @@ import (
 // Version is the version of the statements this program signs and reads.
 const Version = 1
 
-// KindRestoreTest names the statement of a restore test. A kind's name is
-// also the domain its statements are signed under.
-const KindRestoreTest = "restore-test"
+// The kinds of statement. A kind's name is also the domain its statements
+// are signed under.
+const (
+	KindRestoreTest = "restore-test"    // a device's restore test
+	KindScrub       = "scrub"           // a storage device's scrub on one day
+	KindInventory   = "share-inventory" // what a storage device holds for each member
+)
 
 // kinds is every kind this program reads.
-var kinds = map[string]bool{KindRestoreTest: true}
+var kinds = map[string]bool{KindRestoreTest: true, KindScrub: true, KindInventory: true}
+
+// Known says whether this program signs and reads a kind.
+func Known(kind string) bool { return kinds[kind] }
 
 // Head is what every statement begins with, whatever its kind.
 type Head struct {
@@ -65,6 +74,45 @@ type RestoreTest struct {
 	CycleDays  int       `cbor:"cycle_days,omitempty"` // the days within which a walk is meant to end
 }
 
+// Scrub is what a storage device says of one day, UTC: what it held when
+// the day was closed, how many shares its scrub read again that day, every
+// block against the hashes the owner signed, and how many of them it
+// removed because they did not match or could not be read.
+type Scrub struct {
+	Head
+	Day        string `cbor:"day"` // as 2026-12-06
+	Shares     int64  `cbor:"shares"`
+	Bytes      int64  `cbor:"bytes"`
+	Checked    int64  `cbor:"checked"`
+	Failed     int64  `cbor:"failed"`
+	Unreadable int64  `cbor:"unreadable"`
+	// AllSince is since when every share the device holds was checked at
+	// least once; absent while one never was.
+	AllSince time.Time `cbor:"all_since,omitzero"`
+}
+
+// Inventory is what a storage device holds, member by member in the order
+// of their keys, at a generation of its list of shares: the one its share
+// census counts, so that whoever follows that census knows which list is
+// meant.
+type Inventory struct {
+	Head
+	Day        string           `cbor:"day"`
+	Generation uint64           `cbor:"generation"`
+	Owners     []InventoryOwner `cbor:"owners"`
+}
+
+// InventoryOwner is one member's part of an inventory: how many shares,
+// their bytes, and the SHA-256 over the list of them in the order of
+// storage index and share number, each as the index, the number and the
+// descriptor hash. The storage indexes are in the hash and nowhere else.
+type InventoryOwner struct {
+	Member identity.Key `cbor:"member"`
+	Shares int64        `cbor:"shares"`
+	Bytes  int64        `cbor:"bytes"`
+	List   []byte       `cbor:"list"`
+}
+
 // Signed is a statement as it travels and is kept: the bytes that were
 // signed, the device's signature over them under the kind's domain, and
 // the certificate that ties the device to its member.
@@ -75,26 +123,99 @@ type Signed struct {
 	Certificate identity.SignedCertificate `cbor:"certificate"`
 }
 
-// SignRestoreTest signs a restore test's statement. The network, the two
+// head fills in what every statement begins with: the network, the two
 // keys and the version are the certificate's and this program's; the
 // number and the time are the caller's to set.
-func SignRestoreTest(dev *identity.DeviceKey, cert *identity.SignedCertificate, st RestoreTest) (*Signed, error) {
+func head(dev *identity.DeviceKey, cert *identity.SignedCertificate, h Head) (Head, error) {
 	if cert == nil || cert.Certificate.Device != dev.ID() {
-		return nil, errors.New("statement: the certificate is not this device's")
+		return h, errors.New("statement: the certificate is not this device's")
 	}
-	if st.Seq == 0 {
-		return nil, errors.New("statement: a statement's number starts at one")
+	if h.Seq == 0 {
+		return h, errors.New("statement: a statement's number starts at one")
 	}
-	st.V, st.Network, st.Member, st.Device = Version, cert.Certificate.Network, cert.Certificate.Member, dev.ID()
-	st.At, st.SnapshotAt = st.At.UTC().Truncate(time.Second), st.SnapshotAt.UTC().Truncate(time.Second)
-	if !st.CycleSince.IsZero() {
-		st.CycleSince = st.CycleSince.UTC().Truncate(time.Second)
-	}
+	h.V, h.Network, h.Member, h.Device = Version, cert.Certificate.Network, cert.Certificate.Member, dev.ID()
+	h.At = h.At.UTC().Truncate(time.Second)
+	return h, nil
+}
+
+// seal signs a statement's body under its kind.
+func seal(dev *identity.DeviceKey, cert *identity.SignedCertificate, kind string, st any) (*Signed, error) {
 	body, err := identity.Marshal(st)
 	if err != nil {
 		return nil, err
 	}
-	return &Signed{Kind: KindRestoreTest, Body: body, Signature: dev.Sign(KindRestoreTest, body), Certificate: *cert}, nil
+	return &Signed{Kind: kind, Body: body, Signature: dev.Sign(kind, body), Certificate: *cert}, nil
+}
+
+// SignRestoreTest signs a restore test's statement.
+func SignRestoreTest(dev *identity.DeviceKey, cert *identity.SignedCertificate, st RestoreTest) (*Signed, error) {
+	h, err := head(dev, cert, st.Head)
+	if err != nil {
+		return nil, err
+	}
+	st.Head, st.SnapshotAt = h, st.SnapshotAt.UTC().Truncate(time.Second)
+	if !st.CycleSince.IsZero() {
+		st.CycleSince = st.CycleSince.UTC().Truncate(time.Second)
+	}
+	return seal(dev, cert, KindRestoreTest, st)
+}
+
+// SignScrub signs a storage device's statement of one day's scrub.
+func SignScrub(dev *identity.DeviceKey, cert *identity.SignedCertificate, st Scrub) (*Signed, error) {
+	h, err := head(dev, cert, st.Head)
+	if err != nil {
+		return nil, err
+	}
+	if err := day(st.Day); err != nil {
+		return nil, err
+	}
+	st.Head = h
+	if !st.AllSince.IsZero() {
+		st.AllSince = st.AllSince.UTC().Truncate(time.Second)
+	}
+	return seal(dev, cert, KindScrub, st)
+}
+
+// SignInventory signs a storage device's statement of what it holds.
+func SignInventory(dev *identity.DeviceKey, cert *identity.SignedCertificate, st Inventory) (*Signed, error) {
+	h, err := head(dev, cert, st.Head)
+	if err != nil {
+		return nil, err
+	}
+	st.Head = h
+	if st.Owners == nil {
+		st.Owners = []InventoryOwner{}
+	}
+	if err := st.check(); err != nil {
+		return nil, err
+	}
+	return seal(dev, cert, KindInventory, st)
+}
+
+// day says whether a text is a day as a statement writes it.
+func day(s string) error {
+	if t, err := time.Parse("2006-01-02", s); err != nil || t.Format("2006-01-02") != s {
+		return fmt.Errorf("statement: %q is not a day", s)
+	}
+	return nil
+}
+
+// check is what makes an inventory one a reader can compare: a day, the
+// members in the order of their keys and each once, and a hash of the
+// size a hash has.
+func (st *Inventory) check() error {
+	if err := day(st.Day); err != nil {
+		return err
+	}
+	for i, o := range st.Owners {
+		if len(o.List) != 32 {
+			return errors.New("statement: an inventory's list is a SHA-256")
+		}
+		if i > 0 && !st.Owners[i-1].Member.Less(o.Member) {
+			return errors.New("statement: an inventory's members are in the order of their keys, each once")
+		}
+	}
+	return nil
 }
 
 // Encode is the statement as it is sent and kept.
@@ -137,6 +258,18 @@ func (s *Signed) Verify(network string) (*Head, error) {
 			return nil, err
 		}
 		h = &st.Head
+	case KindScrub:
+		st, err := s.Scrub()
+		if err != nil {
+			return nil, err
+		}
+		h = &st.Head
+	case KindInventory:
+		st, err := s.Inventory()
+		if err != nil {
+			return nil, err
+		}
+		h = &st.Head
 	}
 	if h.V != Version {
 		return nil, fmt.Errorf("statement: version %d, and this program reads version %d", h.V, Version)
@@ -159,6 +292,36 @@ func (s *Signed) RestoreTest() (*RestoreTest, error) {
 	var st RestoreTest
 	if err := identity.Unmarshal(s.Body, &st); err != nil {
 		return nil, fmt.Errorf("statement: restore test: %w", err)
+	}
+	return &st, nil
+}
+
+// Scrub reads the body of a scrub's statement, strictly.
+func (s *Signed) Scrub() (*Scrub, error) {
+	if s.Kind != KindScrub {
+		return nil, fmt.Errorf("statement: %q is not a scrub", s.Kind)
+	}
+	var st Scrub
+	if err := identity.Unmarshal(s.Body, &st); err != nil {
+		return nil, fmt.Errorf("statement: scrub: %w", err)
+	}
+	if err := day(st.Day); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// Inventory reads the body of an inventory's statement, strictly.
+func (s *Signed) Inventory() (*Inventory, error) {
+	if s.Kind != KindInventory {
+		return nil, fmt.Errorf("statement: %q is not an inventory", s.Kind)
+	}
+	var st Inventory
+	if err := identity.Unmarshal(s.Body, &st); err != nil {
+		return nil, fmt.Errorf("statement: inventory: %w", err)
+	}
+	if err := st.check(); err != nil {
+		return nil, err
 	}
 	return &st, nil
 }

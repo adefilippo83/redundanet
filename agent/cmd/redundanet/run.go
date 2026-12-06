@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -33,9 +34,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/ratelimit"
 	"github.com/adefilippo83/redundanet/agent/internal/release"
 	"github.com/adefilippo83/redundanet/agent/internal/repair"
-	"github.com/adefilippo83/redundanet/agent/internal/restore"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
-	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 	"github.com/adefilippo83/redundanet/agent/internal/statement"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
 	"github.com/adefilippo83/redundanet/agent/internal/transport"
@@ -578,6 +577,9 @@ func runAgent(args []string) error {
 	// A storage device opens its store once; the endpoint may restart
 	// around it during a self-update.
 	var st *store.Store
+	// What is done with the days a storage device's scrub closed: set
+	// once the statements are there to sign them, below.
+	var daysClosed atomic.Pointer[func([]store.ScrubDay)]
 	isStorage := slices.Contains(rc.state.Certificate.Certificate.Roles, identity.RoleStorage)
 	storeErr := ""
 	if isStorage {
@@ -593,7 +595,11 @@ func runAgent(args []string) error {
 			defer st.Close()
 			acceptSecondOwners(st, *probation, rc.log)
 			pol := &manifestPolicy{rc: rc}
-			go storeMaintenance(ctx, st, pol.memberActive, pol.grace, rc.log)
+			go storeMaintenance(ctx, st, pol.memberActive, pol.grace, func(days []store.ScrubDay) {
+				if f := daysClosed.Load(); f != nil {
+					(*f)(days)
+				}
+			}, rc.log)
 		}
 	}
 	// A device answers its member's other devices with its status and the
@@ -636,12 +642,31 @@ func runAgent(args []string) error {
 	// probation leaves it to the agent it runs beside.
 	var statementsFor func(map[string]uint64) [][]byte
 	var onStatementAck func(wire.StatementAck)
-	var onVerification func(*restore.Verification, *snapshot.Snapshot, int, int)
+	var onVerification func(jobs.Tested)
 	if !*probation {
 		statements := statement.Open(rc.dataDir, rc.device)
 		statementsFor, onStatementAck = statementHooks(statements, rc.log)
-		onVerification = func(v *restore.Verification, snap *snapshot.Snapshot, sets, tested int) {
-			signed, err := restoreTestStatement(statements, devKey, &rc.state.Certificate, v, snap, sets, tested)
+		// A storage device's days: what its scrub did on each, and what
+		// it holds, for a hub that asked.
+		if st != nil {
+			closed := func(days []store.ScrubDay) {
+				signed, err := storageStatements(statements, devKey, &rc.state.Certificate, st, days, time.Now())
+				if err != nil {
+					rc.log.Warn("the storage statements of the day were not all signed", "err", err)
+				}
+				e := current()
+				for _, s := range signed {
+					sent := 0
+					if e != nil {
+						sent = e.SendStatement(s.kind, s.signed)
+					}
+					rc.log.Info("storage statement signed", "kind", s.kind, "hubs_sent", sent)
+				}
+			}
+			daysClosed.Store(&closed)
+		}
+		onVerification = func(t jobs.Tested) {
+			signed, err := restoreTestStatement(statements, devKey, &rc.state.Certificate, t)
 			if err != nil {
 				rc.log.Warn("restore test: its statement was not signed", "err", err)
 				return
@@ -749,7 +774,11 @@ func runAgent(args []string) error {
 		}
 		runner, err = jobs.New(jobs.Config{DataDir: rc.dataDir, Engine: eng, DB: ldb, Member: rc.state.Member, Device: rc.device, Revocations: revocations,
 			OnLimits: func(up, down int) { upCap.SetKBps(up); downCap.SetKBps(down) },
-			Manifest: rc.current, OnVerification: onVerification, SpoolDir: spoolDir, Log: rc.log})
+			Manifest: rc.current, OnVerification: onVerification, SpoolDir: spoolDir, Log: rc.log,
+			Room: func(dir string) (int64, error) {
+				free, _, err := diskfree.Free(dir)
+				return int64(free), err
+			}})
 		if err != nil {
 			return err
 		}
@@ -1130,7 +1159,7 @@ func openStore(disk, dataDir string, floorGB int64, lg *slog.Logger) (*store.Sto
 // a rate that covers the store about once a month, purges the shares of
 // tombstones past the window, and applies membership-driven deletion on
 // this server's own clock.
-func storeMaintenance(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, lg *slog.Logger) {
+func storeMaintenance(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, closed func([]store.ScrubDay), lg *slog.Logger) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	var looked time.Time
@@ -1152,33 +1181,45 @@ func storeMaintenance(ctx context.Context, st *store.Store, active func(identity
 				lg.Warn("shares dropped from the index: their files are not on the disk", "checked", checked, "dropped", dropped)
 			}
 		}
-		if n, err := st.ExpirePartials(7 * 24 * time.Hour); err != nil {
-			lg.Warn("partial shares not expired", "err", err)
-		} else if n > 0 {
-			lg.Info("partial shares expired", "count", n)
+		storeTick(ctx, st, active, grace, closed, lg)
+	}
+}
+
+// storeTick is what the store's maintenance does every ten minutes.
+func storeTick(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, closed func([]store.ScrubDay), lg *slog.Logger) {
+	if n, err := st.ExpirePartials(7 * 24 * time.Hour); err != nil {
+		lg.Warn("partial shares not expired", "err", err)
+	} else if n > 0 {
+		lg.Info("partial shares expired", "count", n)
+	}
+	if n, err := st.PurgeTombstones(); err != nil {
+		lg.Warn("tombstones not purged", "err", err)
+	} else if n > 0 {
+		lg.Info("tombstoned objects purged after the window", "count", n)
+	}
+	if active != nil {
+		if purged, err := st.ApplyMembership(active, grace()); err != nil {
+			lg.Warn("membership not applied to the store", "err", err)
+		} else if len(purged) > 0 {
+			lg.Info("members' data purged after the grace period", "members", len(purged))
 		}
-		if n, err := st.PurgeTombstones(); err != nil {
-			lg.Warn("tombstones not purged", "err", err)
-		} else if n > 0 {
-			lg.Info("tombstoned objects purged after the window", "count", n)
-		}
-		if active != nil {
-			if purged, err := st.ApplyMembership(active, grace()); err != nil {
-				lg.Warn("membership not applied to the store", "err", err)
-			} else if len(purged) > 0 {
-				lg.Info("members' data purged after the grace period", "members", len(purged))
-			}
-		}
-		shares, _, err := st.Totals()
-		if err != nil {
-			continue
-		}
-		limit := int(shares/4320) + 1 // 4320 ticks a month
-		if checked, failed, err := st.Scrub(ctx, limit); err != nil && ctx.Err() == nil {
-			lg.Warn("scrub failed", "err", err)
-		} else if failed > 0 {
-			lg.Warn("scrub removed corrupt shares", "checked", checked, "failed", failed)
-		}
+	}
+	shares, _, err := st.Totals()
+	if err != nil {
+		return
+	}
+	limit := int(shares/4320) + 1 // 4320 ticks a month
+	if checked, failed, err := st.Scrub(ctx, limit); err != nil && ctx.Err() == nil {
+		lg.Warn("scrub failed", "err", err)
+	} else if failed > 0 {
+		lg.Warn("scrub removed corrupt shares", "checked", checked, "failed", failed)
+	}
+	// The days that ended since the last look, with what the scrub
+	// did on each: what a hub that asks is told of them.
+	if days, err := st.CloseDays(); err != nil {
+		lg.Warn("the scrub's days not closed", "err", err)
+	} else if len(days) > 0 && closed != nil {
+		closed(days)
 	}
 }
 

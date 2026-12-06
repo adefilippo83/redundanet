@@ -93,6 +93,7 @@
   "tile.verify.detail": "%d fichiers témoins sur %d relus",
   "tile.verify.none": "Aucun test n'a encore eu lieu. Un échantillon de fichiers est relu chaque semaine.",
   "tile.verify.streak": "Semaines réussies d'affilée : %d",
+  "tile.verify.walk": "Relus par les tests jusqu'ici : %d fichiers sur %d. Les parcourir tous doit prendre %d jours.",
   "tile.space": "Votre espace",
   "tile.space.partial": "Compté sur %d appareils de stockage sur %d, c'est donc un minimum.",
   "tile.space.unknown": "Pas encore mesuré",

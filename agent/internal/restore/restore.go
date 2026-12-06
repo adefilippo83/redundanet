@@ -436,21 +436,26 @@ func safeName(en *snapshot.Entry) (string, bool) {
 
 // Verification is a restore test's outcome.
 type Verification struct {
-	At        time.Time `json:"at"`
-	Snapshot  string    `json:"snapshot"`
-	Sampled   int       `json:"sampled"`
-	Verified  int       `json:"verified"`        // read back and matched the capability's key
-	Bytes     int64     `json:"bytes,omitempty"` // the size of the files read back
-	Compared  int       `json:"compared"`        // also matched the source file, which was unchanged
-	Failed    []string  `json:"failed,omitempty"`
-	Unchanged int       `json:"unchanged"` // sources that still matched the snapshot's size and mtime
+	At       time.Time `json:"at"`
+	Snapshot string    `json:"snapshot"`
+	// SnapshotAt is when the newest snapshot read from was made, and
+	// Tested how many sets the test read from: one, for a test of a
+	// sample of one snapshot.
+	SnapshotAt time.Time `json:"snapshot_at,omitzero"`
+	Tested     int       `json:"tested,omitempty"`
+	Sampled    int       `json:"sampled"`
+	Verified   int       `json:"verified"`        // read back and matched the capability's key
+	Bytes      int64     `json:"bytes,omitempty"` // the size of the files read back
+	Compared   int       `json:"compared"`        // also matched the source file, which was unchanged
+	Failed     []string  `json:"failed,omitempty"`
+	Unchanged  int       `json:"unchanged"` // sources that still matched the snapshot's size and mtime
 }
 
 // Verify restores a sample of files from a snapshot into a temporary
 // directory and compares each with its source when the source is
 // unchanged. Every read verifies against the capability's key on its own.
 func Verify(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, sample int, now time.Time) (*Verification, error) {
-	v := &Verification{At: now, Snapshot: snap.ID}
+	v := &Verification{At: now, Snapshot: snap.ID, SnapshotAt: snap.Started, Tested: 1}
 	var files []sampled
 	if err := collect(ctx, e, snap.Top, "", &files, sample*8); err != nil {
 		return v, err

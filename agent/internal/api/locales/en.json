@@ -93,6 +93,7 @@
   "tile.verify.detail": "%d of %d sample files read back",
   "tile.verify.none": "No test has run yet. A sample of files is read back every week.",
   "tile.verify.streak": "Weeks in a row passing: %d",
+  "tile.verify.walk": "Read back by the tests so far: %d of %d files. A walk through all of them is meant to take %d days.",
   "tile.space": "Your space",
   "tile.space.partial": "Counted on %d of %d storage devices, so this is a minimum.",
   "tile.space.unknown": "Not measured yet",

@@ -93,6 +93,7 @@
   "tile.verify.detail": "%d file campione su %d riletti",
   "tile.verify.none": "Nessun test eseguito finora. Ogni settimana viene riletto un campione di file.",
   "tile.verify.streak": "Settimane consecutive superate: %d",
+  "tile.verify.walk": "Riletti dai test finora: %d file su %d. Un giro completo dovrebbe durare %d giorni.",
   "tile.space": "Il tuo spazio",
   "tile.space.partial": "Contato su %d dispositivi di archiviazione su %d, quindi è un minimo.",
   "tile.space.unknown": "Non ancora misurato",

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -237,7 +238,9 @@ func TestVerifyStreakOnTheMemberRow(t *testing.T) {
 }
 
 // The page is public: however many ask, the status is computed once in
-// pageTTL, and what changed shows after it.
+// pageTTL. After that the next is computed while the last is still
+// answered, and a status older than pageStale is not answered at all:
+// that request waits for the new one.
 func TestTheListenerAnswersFromOneComputedStatus(t *testing.T) {
 	w := newWorld(t, "")
 	h := w.c.Handler()
@@ -254,18 +257,82 @@ func TestTheListenerAnswersFromOneComputedStatus(t *testing.T) {
 		t.Fatalf("the version is there before the census:\n%s", before)
 	}
 	w.c.Record(identity.Peer{Device: falcon, Member: alice}, "udp", wire.Census{Version: "3.9.9", Roles: []string{"storage"}, Manifest: 7})
+	w.advance(pageTTL - time.Second)
 	if got := get("/status.json"); got != before {
 		t.Fatalf("a second request inside %s computed the status again", pageTTL)
 	}
 	if page := get("/"); strings.Contains(page, "3.9.9") {
 		t.Fatalf("the page inside %s is not from the same status", pageTTL)
 	}
-	w.advance(pageTTL)
-	if got := get("/status.json"); !strings.Contains(got, `"version":"3.9.9"`) {
-		t.Fatalf("the status after %s is still the old one:\n%s", pageTTL, got)
+	// Past pageTTL: this request is answered at once, with the status
+	// there is, and the next is computed meanwhile.
+	w.advance(time.Second)
+	if got := get("/status.json"); got != before {
+		t.Fatalf("the request that found the status %s old was not answered from it:\n%s", pageTTL, got)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(get("/status.json"), `"version":"3.9.9"`) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the status computed after %s never came to be served", pageTTL)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	if page := get("/"); !strings.Contains(page, "3.9.9") {
 		t.Fatalf("the page after %s is still the old one", pageTTL)
+	}
+	// Past pageStale: the status there is too old to answer with, and the
+	// request waits for the new one.
+	w.c.Record(identity.Peer{Device: falcon, Member: alice}, "udp", wire.Census{Version: "4.0.0", Roles: []string{"storage"}, Manifest: 7})
+	w.advance(pageStale)
+	if got := get("/status.json"); !strings.Contains(got, `"version":"4.0.0"`) {
+		t.Fatalf("a status older than %s was answered:\n%s", pageStale, got)
+	}
+}
+
+// A status that takes longer to compute than pageTTL is served all the
+// same once it is there: its age counts from when it was ready. Counted
+// from when its computation began it was too old the moment it was ready,
+// every request computed its own, and the page took as long as the
+// computation for everyone, one after the other.
+func TestAStatusThatIsSlowToComputeIsServed(t *testing.T) {
+	w := &world{now: time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)}
+	m := demoManifest()
+	var computed atomic.Int64
+	// The manifest is read once for each status: that is where the test
+	// counts them, and where it lets the clock run as a slow computation
+	// would.
+	c, err := New(Config{Device: hubKey, Started: w.now.Add(-time.Hour), Now: func() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.now },
+		Manifest: func() *manifest.Manifest {
+			computed.Add(1)
+			w.advance(pageTTL + 3*time.Second)
+			return m
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	c.SetLive(func() hub.Status { return hub.Status{} })
+	h := c.Handler()
+	get := func() string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/status.json", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status.json: %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	first := get()
+	once := computed.Load()
+	if once == 0 {
+		t.Fatal("the test does not see a status being computed")
+	}
+	for i := 0; i < 5; i++ {
+		if got := get(); got != first {
+			t.Fatalf("request %d after a slow computation was not answered from it", i+2)
+		}
+	}
+	if again := computed.Load(); again != once {
+		t.Fatalf("after one slow computation, five more requests computed the status %d more times", (again-once)/once)
 	}
 }
 

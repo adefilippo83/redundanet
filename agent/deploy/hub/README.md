@@ -63,7 +63,7 @@ pairing, derived from the code; sealed frames the hub cannot read; ten
 minutes). Caddy proxies every path, so nothing to configure.
 
 The page is public, so the hub bounds what a caller costs it. The status is
-computed once in five seconds however many ask. One source address opens at
+computed once in thirty seconds however many ask: a request is answered from the last status at once, the next is computed meanwhile, and only a status older than two minutes makes a request wait for the new one. One source address opens at
 most eight pairing rooms at a time, and a room holds at most two full frames
 nobody has read. The hub tells sources apart by the address Caddy writes in
 `X-Forwarded-For`, which it reads only on a connection from loopback, and

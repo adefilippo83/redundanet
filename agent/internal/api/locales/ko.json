@@ -93,6 +93,7 @@
   "tile.verify.detail": "샘플 파일 %[2]d개 중 %[1]d개를 다시 읽음",
   "tile.verify.none": "아직 실행된 테스트가 없습니다. 매주 파일 일부를 샘플로 다시 읽어 봅니다.",
   "tile.verify.streak": "연속 통과 주 수: %d",
+  "tile.verify.walk": "지금까지 테스트에서 다시 읽은 파일: %[2]d개 중 %[1]d개. 전체를 한 번 도는 데 %[3]d일이 목표입니다.",
   "tile.space": "내 공간",
   "tile.space.partial": "스토리지 기기 %[2]d대 중 %[1]d대에서만 집계했으므로 최솟값입니다.",
   "tile.space.unknown": "아직 측정되지 않음",

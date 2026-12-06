@@ -81,6 +81,7 @@ func runBackup(args []string) error {
 	upload := fs.Int("upload", -1, "limit: kilobytes per second this device sends over the mesh, 0 for no cap")
 	every := fs.String("every", "", "schedule: between runs of each set, for example 24h (at most hourly)")
 	verifyEvery := fs.String("verify-every", "", "schedule: between restore tests, for example 168h (at most daily)")
+	verifyFor := fs.String("verify-for", "", "schedule: how long one restore test goes on reading, for example 10m (a minute to a day)")
 	cleanupEvery := fs.String("cleanup-every", "", "schedule: between cleanups, for example 168h (at most daily)")
 	days := fs.Int("days", -1, "retention: keep everything this many days")
 	daily := fs.Int("daily", -1, "retention: then one snapshot a day for this many days")
@@ -151,7 +152,7 @@ func runBackup(args []string) error {
 				fmt.Println("  not run yet")
 			}
 		}
-		fmt.Printf("every %s; restore test every %s; cleanup every %s\n", st.Every, st.VerifyEvery, st.CleanupEvery)
+		fmt.Printf("every %s; restore test every %s, reading for up to %s; cleanup every %s\n", st.Every, st.VerifyEvery, st.VerifyFor, st.CleanupEvery)
 		fmt.Printf("retention: everything %d days, then daily for %d days, weekly for %d weeks, monthly for %d months\n", st.Retention.Days, st.Retention.Daily, st.Retention.Weekly, st.Retention.Monthly)
 		if b := st.Budget; b != nil {
 			fmt.Printf("allocation: %.1f of %d GB used", b.UsedGB, b.AllowedGB)
@@ -167,6 +168,11 @@ func runBackup(args []string) error {
 		}
 		if v := st.LastVerify; v != nil {
 			fmt.Printf("last verified restore %s: %d of %d files read back, %d compared with unchanged sources, %d failed\n", v.At.Format(time.RFC3339), v.Verified, v.Sampled, v.Compared, len(v.Failed))
+		}
+		// How far the tests have walked through what the sets hold.
+		if c := st.Coverage; c != nil && c.Files > 0 {
+			fmt.Printf("restore tests have read back %d of %d files, %s of %s, since %s; a walk through all of them is meant to take %d days\n",
+				c.DoneFiles, c.Files, humanBytes(c.DoneBytes), humanBytes(c.Bytes), c.Since.Format("2006-01-02"), c.Days)
 		}
 		if st.VerifyStreak > 0 {
 			fmt.Printf("restore tests passing %d weeks in a row\n", st.VerifyStreak)
@@ -212,8 +218,8 @@ func runBackup(args []string) error {
 		}
 		return nil
 	case "schedule":
-		if *every == "" && *verifyEvery == "" && *cleanupEvery == "" {
-			return errors.New("usage: backup schedule [--every 24h] [--verify-every 168h] [--cleanup-every 168h]")
+		if *every == "" && *verifyEvery == "" && *verifyFor == "" && *cleanupEvery == "" {
+			return errors.New("usage: backup schedule [--every 24h] [--verify-every 168h] [--verify-for 10m] [--cleanup-every 168h]")
 		}
 		var s api.Settings
 		if *every != "" {
@@ -221,6 +227,9 @@ func runBackup(args []string) error {
 		}
 		if *verifyEvery != "" {
 			s.VerifyEvery = verifyEvery
+		}
+		if *verifyFor != "" {
+			s.VerifyFor = verifyFor
 		}
 		if *cleanupEvery != "" {
 			s.CleanupEvery = cleanupEvery
@@ -410,3 +419,21 @@ func runRestore(args []string) error {
 }
 
 var _ = os.Stdout
+
+// humanBytes writes a size in the unit that fits it, in thousands.
+func humanBytes(n int64) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d B", n)
+	}
+	v, unit := float64(n), ""
+	for _, u := range []string{"kB", "MB", "GB", "TB", "PB"} {
+		v, unit = v/1000, u
+		if v < 999.5 {
+			break
+		}
+	}
+	if v < 9.95 {
+		return fmt.Sprintf("%.1f %s", v, unit)
+	}
+	return fmt.Sprintf("%.0f %s", v, unit)
+}

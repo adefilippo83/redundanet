@@ -71,6 +71,7 @@
     {{if .Verifications}}{{with index .Verifications 0}}<p class="big {{if .Passed}}ok{{else}}bad{{end}}">{{if .Passed}}{{$.T "verify.passed"}}{{else}}{{$.T "verify.failed"}}{{end}}</p>
     <p class="muted">{{$.Since .At}} · {{$.T "tile.verify.detail" .Verified .Sampled}}</p>{{end}}{{else}}<p class="big">{{$.T "time.never"}}</p><p class="muted">{{$.T "tile.verify.none"}}</p>{{end}}
     {{if .VerifyStreak}}<p class="muted">{{$.T "tile.verify.streak" .VerifyStreak}}</p>{{end}}
+    {{with .Coverage}}{{if .Files}}<p class="muted">{{$.T "tile.verify.walk" .DoneFiles .Files .Days}}</p>{{end}}{{end}}
   </section>
   <section class="tile">
     <h2>{{$.T "tile.space"}}</h2>

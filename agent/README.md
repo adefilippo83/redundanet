@@ -31,7 +31,7 @@ The binary, package by package:
 | `internal/portmap` | PCP, NAT-PMP and UPnP port mapping, from the spike; the three kinds of UPnP gateway are looked for side by side; `External` and `Upstream` ask the router for its outside address and whether anything answers PCP at its well-known address, opening nothing | Done |
 | `internal/ratelimit` | The bandwidth caps (RFC F8): one limit for what the device sends and one for what it receives, in kilobytes per second, 0 for none; a token bucket with a second's worth of burst | Done, with tests |
 | `internal/object` | The native engine's format (RFC 0001, phase 2, M1): segments, the convergent key and storage index, AES-256-GCM per segment, Reed-Solomon shares, BLAKE3 share roots, the signed deterministic descriptor, read and verify capabilities, the two-pass encoder, the verifying decoder and the share stream layout; pure, pinned by known-answer tests | Done, with tests |
-| `internal/store` | A storage node's share store (phase 2, M2): share files in the object format, the SQLite index keyed by owner and storage index (a second owner under an index is refused until `AcceptSecondOwners`, which the agent calls on its first run as the installed version, never as an update candidate on probation), partial and complete states with resume, usage per owner, the free-space floor, root records, the census delta, the scrub, the daily look for index rows whose file is not on the disk (dropped and told to the census; nothing is dropped without the marker or when more than a quarter of the index is missing), the marker that ties the store to its disk, and the server's half of deletion (M5): delete tokens applied past the 7-day immunity on the server's own clock, tombstones purged after the 30-day window with the record kept, undelete within it, the per-owner listing, and membership-driven deletion after the grace period | Done, with tests |
+| `internal/store` | A storage node's share store (phase 2, M2): share files in the object format, the SQLite index keyed by owner and storage index (a second owner under an index is refused until `AcceptSecondOwners`, which the agent calls on its first run as the installed version, never as an update candidate on probation), partial and complete states with resume, usage per owner, the free-space floor, root records, the census delta, the scrub, the daily look for index rows whose file is not on the disk (dropped and told to the census; nothing is dropped without the marker or when more than a quarter of the index is missing), the marker that ties the store to its disk, and the server's half of deletion (M5): delete tokens applied past the 7-day immunity on the server's own clock, tombstones purged after the 30-day window with the record kept, undelete within it, the per-owner listing, membership-driven deletion after the grace period, the scrub's counts for each day and the inventory with a hash over each member's list | Done, with tests |
 | `internal/repair` | The node side of repair without the owner (phase 2, M5): a worker that takes the hub's signed task, fetches the descriptor and k shares from the holders (its own store for shares it holds), regenerates the missing numbers without the key, checks them against the signed share roots and stores them where the task says (its own store when the task names it), then reports; and the surplus release, given up only after confirming with the other holders directly that every share number stays accounted for, each holder counted for no more share numbers than placement gives one server | Done, with tests |
 | `internal/shareproto` | The storage protocol between devices: one stream per request, CBOR messages, blocks streamed; the server applies the RFC's checks in order, the client resumes a share from where the server stopped; `has` and `get` name the owner whose object they are about, and a request without one is answered as a version before the field expects; roots travel as signed envelopes; a device reaches its own server over the local opener, in process, so a storage node never dials itself; `view` and `act` (`remote.go`) are what every device, storage node or not, answers a device of its own member: its status, and one of the actions the agent names | Done, with tests through a real hub |
 | `internal/engine` | The client engine (phase 2, M3): the RFC's `Engine` interface, its native implementation over the storage protocol (spool and dedup, where a server's word that an object is stored counts only with the owner-signed descriptor and for no more shares than placement gives one server, one encoding pass feeding a stream per share, placement across members with the small-network doubling and a retry on a refusal, verified reads and ranges, check and the owner's repair, roots sealed under the member's root key and confirmed by a majority of servers, a reading of the roots that says whether it is sure (enough answers, and this device's own root not older than the one it confirmed), delete tokens to every server, the per-member listing, reads of a tombstoned object within the window, and a cache whose word is probed on the servers once it is six days old) and a fake with the same contract for the jobs' tests | Done, with tests |
@@ -41,8 +41,8 @@ The binary, package by package:
 | `internal/localdb` | The device's local database: objects by plaintext hash and encoding, placement, the root version counter; a cache, rebuilt when lost | Done, with tests |
 | `internal/snapshot` | The snapshot format (phase 2, M4): directory objects with versioned entries (file, directory, symlink, skipped; inline bytes under 256 B; chunk capabilities above 64 MiB), the index object listing a device's snapshots, and retention | Done, with tests |
 | `internal/backup` | The backup job against the engine interface: scan with the per-platform change key, the rolling re-hash and the rolling confirmation (unchanged files' objects asked of the servers every two weeks, stored again when fewer than k shares are left and no more servers are silent than the encoding spares shares), default excludes, per-file failures counted and listed, dedup through the local database and the engine, chunking, directory and index objects bottom-up, the root published even after an interruption as a partial snapshot; the change-detection key with the file id and change time on every platform (a handle per file on Windows), cloud placeholders skipped and counted (iCloud's evicted files on macOS, OneDrive's online-only files on Windows), the privacy probe that reports a folder the service cannot read with the setting to change before a run, default excludes for macOS, Windows and Linux, and the progress of a run: a count before it (names, sizes and the scan cache, no contents, given up after ten minutes), then a percentage that weighs everything the run does by about the time it takes and moves while an object is sent, with the time left from the pace observed | Done, with tests on the fake engine |
-| `internal/restore` | List a member's device roots and indexes, browse a snapshot without fetching what is not asked for, restore through a root opened on the target folder (no name, `..` or symlink takes a write out of it) with temporary names and renames, mtime and permission bits after the data, name mapping and a report that is complete with exceptions, and the unattended restore test | Done, with tests |
-| `internal/statement` | What a device signs about itself for a hub that asks for it: the statement of a restore test (counts, sizes and times under the domain `restore-test`, with the device's certificate), its check, and the outbox, `statements.json`, that keeps what no hub acknowledged and the next number | Done, with tests and known answers |
+| `internal/restore` | List a member's device roots and indexes, browse a snapshot without fetching what is not asked for, restore through a root opened on the target folder (no name, `..` or symlink takes a write out of it) with temporary names and renames, mtime and permission bits after the data, name mapping and a report that is complete with exceptions, and the unattended restore test, which walks: the files no test read back for longest, from every set's newest snapshot, each reached through the snapshot's directories, for a bounded time | Done, with tests |
+| `internal/statement` | What a device signs about itself for a hub that asks for it: the statement of a restore test (counts, sizes and times under the domain `restore-test`, with the device's certificate), a storage server's of one day's scrub (`scrub`) and of what it holds per member (`share-inventory`), their check, and the outbox, `statements.json`, that keeps what no hub acknowledged and the next number of each kind | Done, with tests and known answers |
 | `internal/jobs` | The agent's job runner: `backup.yaml` with the sets, the schedule (daily runs, weekly restore test), one run at a time, restore in the background, and the status the page and the census show | Done, with tests |
 | `internal/semver` | Version strings: MAJOR.MINOR.PATCH with an optional pre-release suffix such as `-alpha.1`, ordered as Semantic Versioning orders them, shared by the release index, the manifest's `min_version` and the running-version check | Done, with tests |
 | `internal/version` | The build's version string | Done |
@@ -92,7 +92,7 @@ redundanet object put|get|has|check|repair|delete [--network NAME] FILE|CAP
 redundanet storage has|drop [--storage-path DIR] [--owner MEMBER_KEY] STORAGE_INDEX [SHARE_NUMBER]
 redundanet backup add NAME FOLDER... | remove NAME | list | run [NAME] | verify | cleanup [--dry-run] [--force] | rebalance
 redundanet backup limit [--upload KBPS] [--download KBPS]   # bandwidth caps on this device's mesh traffic, 0 for none
-redundanet backup schedule [--every 24h] [--verify-every 168h] [--cleanup-every 168h]
+redundanet backup schedule [--every 24h] [--verify-every 168h] [--verify-for 10m] [--cleanup-every 168h]
 redundanet backup retention [--days N] [--daily N] [--weekly N] [--monthly N]
 redundanet backup exclude NAME --exclude a,b                # replaces the set's own excludes
 redundanet update channel stable|early                       # chosen on this device, over the service's flag
@@ -145,7 +145,8 @@ for machines without a second device of the member at all.
 The settings live in `backup.yaml` of the data directory and change from
 the local page's Settings card, from the commands above, or by hand: the
 schedule (`every`, `verify_every`, `cleanup_every`; backups at most hourly,
-the others at most daily, the scheduler re-arms at once), the retention
+the others at most daily, the scheduler re-arms at once; `verify_for`, how
+long one restore test goes on reading, a minute to a day), the retention
 policy, the bandwidth caps and each set's own excludes. The update channel
 is chosen with `update channel`, kept with the updater's state, and wins
 over the service's `--channel` flag from the next check on.
@@ -296,7 +297,7 @@ placed, the hub issues a task at once. That is how repair is drilled on
 a live network, and `object check CAP` from any device of the owner
 prints the storage index and the holders to pick from.
 The collector serves the status page and `status.json` on
-`--status`, both from one status computed at most once in five seconds.
+`--status`, both from one status computed at most once in thirty seconds, counted from when it was ready: a request is answered from the last status at once while the next is computed, and waits only when the last is older than two minutes.
 It takes nothing from another host and sends the page nowhere.
 A hub entry in the manifest names its QUIC relay as `relay: host:port` and,
 when its TLS carrier is not on port 443 of the same host, `tcp: host:port`.
@@ -590,15 +591,28 @@ one names a listed storage device.
   inviter's device under the domains `invite` and `invite-confirmation`; the
   manifest keeps the nonce, the expiry and both signatures in `vouched_by`.
 - Statements: a deterministic CBOR record signed by a device under the
-  domain that is its kind's name, `restore-test` so far. It travels as
+  domain that is its kind's name: `restore-test`, `scrub`,
+  `share-inventory`. It travels as
   `{kind, body, signature, certificate}`: the body is the bytes that were
   signed, the certificate the device's, signed by its member. Every body
   begins with `v` (1), `network`, `member`, `device`, `seq` (one higher
   with each statement of the kind from the device) and `at`; a restore
   test adds `snapshot_at`, `sets`, `sets_tested`, `files`, `bytes`,
-  `sampled`, `read`, `read_bytes`, `compared`, `failed`, and, once the
-  test walks through the data, `cycle_since`, `cycle_files`,
-  `cycle_bytes` and `cycle_days`. Times are whole seconds. A reader takes
+  `sampled`, `read`, `read_bytes`, `compared`, `failed`, and, from a test
+  that walks through the data, `cycle_since`, `cycle_files`,
+  `cycle_bytes` and `cycle_days`: since when the walk runs, what was read
+  back since then, and the days a walk is meant to take. From a walking
+  test `files` and `bytes` are what the walk goes through, the files
+  stored as objects of their own; from a test of a sample they are the
+  snapshot's. A `scrub` adds `day` (as `2026-12-06`, UTC), `shares` and
+  `bytes` held when the day was closed, `checked`, `failed` and
+  `unreadable`, and `all_since` unless a share was never checked. A
+  `share-inventory` adds `day`, `generation` (of the share list, as the
+  share census counts it) and `owners`, in the order of their keys:
+  `member`, `shares`, `bytes` and `list`, the SHA-256 over the member's
+  shares in the order of storage index and share number, each as the 16
+  bytes of the index, one byte of the number and the 32 bytes of the
+  descriptor hash. Times are whole seconds. A reader takes
   a version it knows and no field beyond it; `TestKnownAnswers` in
   `internal/statement` pins the bytes and the signature. On the channel a
   hub names the kinds it takes in its welcome, each with the highest

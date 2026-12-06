@@ -93,6 +93,7 @@
   "tile.verify.detail": "%[2]d 个样本文件中读回了 %[1]d 个",
   "tile.verify.none": "还没有运行过测试。每周会读回一部分文件作为样本。",
   "tile.verify.streak": "连续通过周数：%d",
+  "tile.verify.walk": "测试至今已读回：%[2]d 个文件中的 %[1]d 个。全部走完一遍预计需要 %[3]d 天。",
   "tile.space": "你的空间",
   "tile.space.partial": "只统计了 %[2]d 台存储设备中的 %[1]d 台，所以这是最小值。",
   "tile.space.unknown": "尚未统计",

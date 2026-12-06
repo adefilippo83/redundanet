@@ -92,9 +92,12 @@ type Collector struct {
 	dirty   bool
 
 	pageMu   sync.Mutex // the served copy; never held with mu
-	pageAt   time.Time
+	pageAt   time.Time  // when the served copy was ready
 	pageJSON []byte
 	pageHTML []byte
+	// pageNext is closed when the status being computed is ready or has
+	// failed; nil while none is being computed.
+	pageNext chan struct{}
 }
 
 //go:embed templates/status.html
@@ -140,6 +143,14 @@ func New(cfg Config) (*Collector, error) {
 
 // Close releases the placement table; Save first.
 func (c *Collector) Close() error {
+	// A status that is being computed for the page reads the table: it is
+	// let finish before the table is closed.
+	c.pageMu.Lock()
+	next := c.pageNext
+	c.pageMu.Unlock()
+	if next != nil {
+		<-next
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.pl.close()
@@ -819,33 +830,73 @@ func (c *Collector) Handler() http.Handler {
 	return mux
 }
 
-// pageTTL is how long the listener answers from one computed status. The
-// page is public, so what a request costs must not be the whole
-// projection: however many ask, it is computed once in this long.
-const pageTTL = 5 * time.Second
+// pageTTL is how long the listener answers from one computed status
+// before it computes the next. The page is public, so what a request costs
+// must not be the whole projection: however many ask, it is computed once
+// in this long. The projection walks every share the hub knows of, which
+// on a grid of some size takes seconds, so the time counts from when a
+// status was ready, not from when its computation began: counted from the
+// beginning, a status that took longer than this to compute was too old
+// to be served the moment it was ready, and every request computed its
+// own.
+const pageTTL = 30 * time.Second
 
-// served is the status as JSON and as the page, computed at most once per
-// pageTTL. Requests that arrive while it is being computed wait for that
-// one computation.
+// pageStale is how old a status may be and still be answered while the
+// next is computed. It is well inside the ten minutes after which another
+// hub takes this one for gone by its status.json (repair.go), so a copy
+// served from here never says that.
+const pageStale = 2 * time.Minute
+
+// served is the status as JSON and as the page. A status younger than
+// pageStale is answered at once; when it is older than pageTTL the next
+// is computed meanwhile, one at a time, and whoever asks after that gets
+// the new one. Only a request that finds no status, or one older than
+// pageStale, waits for the computation: the first after the hub started,
+// and the first after a long quiet.
 func (c *Collector) served() (js, html []byte, err error) {
 	c.pageMu.Lock()
-	defer c.pageMu.Unlock()
 	now := c.cfg.Now()
-	if c.pageJSON != nil && !now.Before(c.pageAt) && now.Sub(c.pageAt) < pageTTL {
-		return c.pageJSON, c.pageHTML, nil
+	age := now.Sub(c.pageAt)
+	have := c.pageJSON != nil && age >= 0
+	if (!have || age >= pageTTL) && c.pageNext == nil {
+		c.pageNext = make(chan struct{})
+		go c.compute(c.pageNext)
 	}
+	if have && age < pageStale {
+		js, html = c.pageJSON, c.pageHTML
+		c.pageMu.Unlock()
+		return js, html, nil
+	}
+	next := c.pageNext
+	c.pageMu.Unlock()
+	<-next
+	c.pageMu.Lock()
+	defer c.pageMu.Unlock()
+	if c.pageJSON == nil || c.cfg.Now().Sub(c.pageAt) >= pageStale {
+		return nil, nil, errors.New("collector: the status could not be computed")
+	}
+	return c.pageJSON, c.pageHTML, nil
+}
+
+// compute makes the next status to serve and closes done when it is
+// there, or when it could not be made: what was served before stays then.
+func (c *Collector) compute(done chan struct{}) {
 	st := c.Status()
-	js, err = json.Marshal(st)
+	js, err := json.Marshal(st)
+	var html []byte
 	if err == nil {
 		js = append(js, '\n')
 		html, err = c.render(st)
 	}
+	c.pageMu.Lock()
 	if err != nil {
 		c.log.Error("page", "err", err)
-		return nil, nil, err
+	} else {
+		c.pageAt, c.pageJSON, c.pageHTML = c.cfg.Now(), js, html
 	}
-	c.pageAt, c.pageJSON, c.pageHTML = now, js, html
-	return js, html, nil
+	c.pageNext = nil
+	c.pageMu.Unlock()
+	close(done)
 }
 
 // render is the page for a status.

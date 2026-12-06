@@ -93,6 +93,7 @@
   "tile.verify.detail": "%d de %d archivos de muestra leídos",
   "tile.verify.none": "Todavía no se ha hecho ninguna prueba. Cada semana se lee una muestra de archivos.",
   "tile.verify.streak": "Semanas seguidas superadas: %d",
+  "tile.verify.walk": "Leídos por las pruebas hasta ahora: %d de %d archivos. Recorrerlos todos debería llevar %d días.",
   "tile.space": "Tu espacio",
   "tile.space.partial": "Contado en %d de %d dispositivos de almacenamiento, así que es un mínimo.",
   "tile.space.unknown": "Aún sin medir",

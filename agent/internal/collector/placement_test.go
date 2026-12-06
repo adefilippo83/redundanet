@@ -360,9 +360,10 @@ func TestConversionProgress(t *testing.T) {
 		t.Fatalf("no member %s", name)
 		return Member{}
 	}
-	// The page is kept for a while: a later look is a new page.
+	// The page is kept for a while: a look after pageStale is a new
+	// page, and waits for it.
 	render := func() string {
-		w.advance(pageTTL)
+		w.advance(pageStale)
 		rec := httptest.NewRecorder()
 		w.c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 		return rec.Body.String()

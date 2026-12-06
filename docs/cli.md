@@ -92,7 +92,7 @@ The running agent's recent log lines.
 ```
 redundanet backup add NAME FOLDER [FOLDER...] [--exclude a,b]
 redundanet backup limit [--upload KBPS] [--download KBPS]   # caps on what this device sends and receives over the mesh, kilobytes per second, 0 for none
-redundanet backup schedule [--every 24h] [--verify-every 168h] [--cleanup-every 168h]   # backups at most hourly, the others at most daily
+redundanet backup schedule [--every 24h] [--verify-every 168h] [--verify-for 10m] [--cleanup-every 168h]   # backups at most hourly, the others at most daily; a restore test reads for a minute to a day
 redundanet backup retention [--days N] [--daily N] [--weekly N] [--monthly N]           # keep everything N days, then one a day, a week, a month
 redundanet backup exclude NAME --exclude a,b                                            # replaces the set's own excludes; --exclude "" clears them
 redundanet backup remove NAME
