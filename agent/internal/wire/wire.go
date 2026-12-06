@@ -50,6 +50,12 @@ const (
 	// to hub, which sets the sender's address and passes it to the peer.
 	// A hub or a device that does not know the frame skips it.
 	FrameSeek byte = 15
+	// FrameStatement carries a statement a device signed (the statement
+	// package): device to hub, and only to a hub whose welcome said it
+	// takes the kind. FrameStatementAck is the hub's word that it has kept
+	// one. A hub or a device that does not know the frames skips them.
+	FrameStatement    byte = 16
+	FrameStatementAck byte = 17
 )
 
 // MaxFrame bounds a frame payload.
@@ -100,6 +106,17 @@ type Welcome struct {
 	// from a hub without one, or to a device on the TCP carrier.
 	Probe      uint16 `cbor:"probe,omitempty"`
 	ProbeToken uint64 `cbor:"probe_token,omitempty"`
+	// Statements names the kinds of signed statements this hub takes
+	// from the device, each with the highest number it holds of that kind
+	// from it, zero for none. Absent from a hub that takes none: a device
+	// sends a statement only where it was asked for.
+	Statements map[string]uint64 `cbor:"statements,omitempty"`
+}
+
+// StatementAck is a hub's word that it has kept a device's statement.
+type StatementAck struct {
+	Kind string `cbor:"kind"`
+	Seq  uint64 `cbor:"seq"`
 }
 
 // Connect asks for a rendezvous with a peer.

@@ -763,3 +763,96 @@ func TestInsideOnlyInterfaces(t *testing.T) {
 		}
 	}
 }
+
+// TestStatementsGoToAHubThatAsks: a hub whose welcome names the kinds of
+// signed statements it takes is sent what the device has for it when the
+// channel comes up and whatever the device signs after that, and the
+// device hears what the hub kept. A hub that does not ask is sent none,
+// and is not asked what to send.
+func TestStatementsGoToAHubThatAsks(t *testing.T) {
+	var mu sync.Mutex
+	var kept [][]byte
+	n := newTestNetProbe(t, false, "", func(c *hub.Config) {
+		c.Statements = func(identity.Peer) map[string]uint64 { return map[string]uint64{"restore-test": 7} }
+		c.OnStatement = func(_ identity.Peer, payload []byte) *wire.StatementAck {
+			mu.Lock()
+			defer mu.Unlock()
+			kept = append(kept, append([]byte(nil), payload...))
+			if payload[0] == 0 { // one the hub does not take: no acknowledgement
+				return nil
+			}
+			return &wire.StatementAck{Kind: "restore-test", Seq: uint64(payload[0])}
+		}
+	})
+	var held map[string]uint64
+	var acks []wire.StatementAck
+	a, _ := n.endpoint(seed(1), true, func(c *Config) {
+		c.Statements = func(h map[string]uint64) [][]byte {
+			mu.Lock()
+			defer mu.Unlock()
+			held = h
+			return [][]byte{{8}, {9}}
+		}
+		c.OnStatementAck = func(ack wire.StatementAck) {
+			mu.Lock()
+			defer mu.Unlock()
+			acks = append(acks, ack)
+		}
+	})
+	eventually(t, 10*time.Second, "the hub kept what waited, in order, and said so", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(kept) == 2 && kept[0][0] == 8 && kept[1][0] == 9 && len(acks) == 2 && acks[0].Seq == 8 && acks[1].Seq == 9 && acks[0].Kind == "restore-test"
+	})
+	mu.Lock()
+	if len(held) != 1 || held["restore-test"] != 7 {
+		t.Errorf("what the hub's welcome said it holds: %v", held)
+	}
+	mu.Unlock()
+	if sent := a.SendStatement("restore-test", []byte{10}); sent != 1 {
+		t.Fatalf("a new statement was sent to %d hubs", sent)
+	}
+	if sent := a.SendStatement("scrub", []byte{11}); sent != 0 {
+		t.Fatalf("a statement of a kind the hub did not ask for was sent to %d hubs", sent)
+	}
+	if sent := a.SendStatement("restore-test", []byte{0}); sent != 1 {
+		t.Fatalf("sent to %d hubs", sent)
+	}
+	eventually(t, 10*time.Second, "the new one kept and acknowledged, the refused one not", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(kept) == 4 && kept[2][0] == 10 && kept[3][0] == 0 && len(acks) == 3 && acks[2].Seq == 10
+	})
+	// The channel is as it was: a refused statement costs nothing else.
+	if st := a.Status(); len(st.Hubs) != 1 || !st.Hubs[0].Up {
+		t.Fatalf("the hub channel after a statement the hub did not take: %+v", st.Hubs)
+	}
+
+	// A hub that takes no statements.
+	plain := newTestNet(t, false)
+	asked := false
+	b, _ := plain.endpoint(seed(2), true, func(c *Config) {
+		c.Statements = func(map[string]uint64) [][]byte { asked = true; return [][]byte{{1}} }
+	})
+	eventually(t, 10*time.Second, "the channel to the plain hub", func() bool {
+		st := b.Status()
+		return len(st.Hubs) == 1 && st.Hubs[0].Up
+	})
+	if sent := b.SendStatement("restore-test", []byte{1}); sent != 0 || asked {
+		t.Fatalf("a hub that did not ask was sent %d statements, and the device was asked for them: %v", sent, asked)
+	}
+	// A hub with only one of the two hooks asks for nothing either.
+	half := newTestNetProbe(t, false, "", func(c *hub.Config) {
+		c.Statements = func(identity.Peer) map[string]uint64 { return map[string]uint64{"restore-test": 0} }
+	})
+	c, _ := half.endpoint(seed(3), true, func(c *Config) {
+		c.Statements = func(map[string]uint64) [][]byte { asked = true; return nil }
+	})
+	eventually(t, 10*time.Second, "the channel to the hub that cannot keep statements", func() bool {
+		st := c.Status()
+		return len(st.Hubs) == 1 && st.Hubs[0].Up
+	})
+	if sent := c.SendStatement("restore-test", []byte{1}); sent != 0 || asked {
+		t.Fatalf("a hub that cannot keep statements was sent %d", sent)
+	}
+}

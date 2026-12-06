@@ -109,6 +109,7 @@ What is in it:
 | `manifest.yaml`, `manifest.sig` | The last good signed manifest, for offline starts. |
 | `backup.yaml` | Above. |
 | `local.sqlite` | The device's local database: files by scan key and hash, capabilities, placement, restore tests. A cache, rebuilt when lost. It records the member and the device it served: under a new device key its root counters start again, and under another member it is emptied. |
+| `statements.json` | Only on a device whose hub asked for signed statements: the statements of restore tests no hub has acknowledged yet, kept for at most 100 days, and the number the next one gets. Mode 0600. Lost or written by another device key, it starts empty, and the hub says how far the device's statements went. |
 | `api.addr`, `api.token` | Where the local API listens and the token the CLI proves itself with, mode 0600. The CLI signs its requests with the token and never sends it. |
 | `service.log` | The service's output on macOS; Linux uses the journal. |
 | `spool/` | Staging for uploads. |

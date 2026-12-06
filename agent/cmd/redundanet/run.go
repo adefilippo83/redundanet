@@ -33,7 +33,10 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/ratelimit"
 	"github.com/adefilippo83/redundanet/agent/internal/release"
 	"github.com/adefilippo83/redundanet/agent/internal/repair"
+	"github.com/adefilippo83/redundanet/agent/internal/restore"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
+	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
+	"github.com/adefilippo83/redundanet/agent/internal/statement"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
 	"github.com/adefilippo83/redundanet/agent/internal/transport"
 	"github.com/adefilippo83/redundanet/agent/internal/update"
@@ -627,6 +630,32 @@ func runAgent(args []string) error {
 	}
 	spoolDir := filepath.Join(rc.dataDir, "spool")
 	_ = os.MkdirAll(spoolDir, 0o700)
+	// What this device signs for a hub that asks for it: each restore
+	// test, kept until a hub of the manifest says it has it. A device
+	// nobody asked signs nothing and keeps no file. A candidate on
+	// probation leaves it to the agent it runs beside.
+	var statementsFor func(map[string]uint64) [][]byte
+	var onStatementAck func(wire.StatementAck)
+	var onVerification func(*restore.Verification, *snapshot.Snapshot, int, int)
+	if !*probation {
+		statements := statement.Open(rc.dataDir, rc.device)
+		statementsFor, onStatementAck = statementHooks(statements, rc.log)
+		onVerification = func(v *restore.Verification, snap *snapshot.Snapshot, sets, tested int) {
+			signed, err := restoreTestStatement(statements, devKey, &rc.state.Certificate, v, snap, sets, tested)
+			if err != nil {
+				rc.log.Warn("restore test: its statement was not signed", "err", err)
+				return
+			}
+			if signed == nil {
+				return // no hub asked for it
+			}
+			sent := 0
+			if e := current(); e != nil {
+				sent = e.SendStatement(statement.KindRestoreTest, signed)
+			}
+			rc.log.Info("restore test: statement signed", "hubs_sent", sent)
+		}
+	}
 	// This device's own server is reached in process, whatever the mesh is
 	// doing: a storage node never dials itself.
 	local := shareproto.LocalOpener(identity.Peer{Device: rc.device, Member: rc.state.Member, Certificate: &rc.state.Certificate}, onStream)
@@ -720,7 +749,7 @@ func runAgent(args []string) error {
 		}
 		runner, err = jobs.New(jobs.Config{DataDir: rc.dataDir, Engine: eng, DB: ldb, Member: rc.state.Member, Device: rc.device, Revocations: revocations,
 			OnLimits: func(up, down int) { upCap.SetKBps(up); downCap.SetKBps(down) },
-			Manifest: rc.current, SpoolDir: spoolDir, Log: rc.log})
+			Manifest: rc.current, OnVerification: onVerification, SpoolDir: spoolDir, Log: rc.log})
 		if err != nil {
 			return err
 		}
@@ -830,7 +859,8 @@ func runAgent(args []string) error {
 		e, err := transport.Start(ctx, transport.Config{
 			Identity: rc.tlsID, Device: rc.device, Allow: rc.allow, Hubs: hubs, Listen: *listen,
 			UDPPort: udpPort, PortMap: *portMap, RouterAddress: portmap.External, CarrierPCP: portmap.Upstream, TCPOnly: *tcpOnly, LoopbackCandidates: *loopback,
-			OnStream: pacedOnStream, Census: census, ShareCensus: shareCensus(st), OnTask: onTask, OnRelease: onRelease, OnRevocation: onRevocation, Log: rc.log,
+			OnStream: pacedOnStream, Census: census, ShareCensus: shareCensus(st), OnTask: onTask, OnRelease: onRelease, OnRevocation: onRevocation,
+			Statements: statementsFor, OnStatementAck: onStatementAck, Log: rc.log,
 		})
 		if err != nil {
 			return nil, err

@@ -195,9 +195,14 @@ type Config struct {
 	// Manifest is the current manifest, for the conversion job; nil means
 	// no conversion ever runs.
 	Manifest func() *manifest.Manifest
-	SpoolDir string
-	Log      *slog.Logger
-	Now      func() time.Time
+	// OnVerification is told of each restore test that ran, with the
+	// snapshot it read from, how many backup sets the device has and from
+	// how many of them the test read: what a signed statement of the test
+	// says.
+	OnVerification func(v *restore.Verification, snap *snapshot.Snapshot, sets, tested int)
+	SpoolDir       string
+	Log            *slog.Logger
+	Now            func() time.Time
 }
 
 // Runner schedules and runs the jobs.
@@ -880,16 +885,28 @@ func (r *Runner) verify(ctx context.Context) {
 		if d.Device != r.cfg.Device || d.Index == nil || d.Index.Latest() == nil {
 			continue
 		}
-		v, err := restore.Verify(ctx, r.cfg.Engine, d.Index.Latest(), 20, r.cfg.Now())
+		snap := d.Index.Latest()
+		v, err := restore.Verify(ctx, r.cfg.Engine, snap, 20, r.cfg.Now())
 		if err != nil {
 			r.log.Warn("restore test failed to run", "err", err)
 		}
 		r.mu.Lock()
 		r.lastVerify = v
+		// The test reads one snapshot, so one set: none of those the
+		// device has when the snapshot's set was removed since.
+		sets, tested := len(r.file.Sets), 0
+		for _, s := range r.file.Sets {
+			if s.Name == snap.Set {
+				tested = 1
+			}
+		}
 		r.mu.Unlock()
 		if v != nil {
 			if err := r.cfg.DB.RememberVerification(toRecord(v)); err != nil {
 				r.log.Warn("restore test not recorded", "err", err)
+			}
+			if r.cfg.OnVerification != nil {
+				r.cfg.OnVerification(v, snap, sets, tested)
 			}
 			r.log.Info("restore test", "sampled", v.Sampled, "verified", v.Verified, "compared", v.Compared, "failed", len(v.Failed), "weeks_in_a_row", r.VerifyStreak())
 		}
