@@ -17,6 +17,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
+	"github.com/adefilippo83/redundanet/agent/internal/restore"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 )
 
@@ -35,7 +36,16 @@ func TestRunnerRunsVerifiesAndRestores(t *testing.T) {
 	_ = os.MkdirAll(src, 0o755)
 	_ = os.WriteFile(filepath.Join(src, "a.bin"), make([]byte, 5000), 0o644)
 	_ = os.WriteFile(filepath.Join(src, "b.txt"), []byte("hello"), 0o644)
-	r, err := New(Config{DataDir: dir, Engine: fake, DB: db, Member: member, Device: device, Now: func() time.Time { return now }})
+	type told struct {
+		v            *restore.Verification
+		snap         *snapshot.Snapshot
+		sets, tested int
+	}
+	var tests []told
+	r, err := New(Config{DataDir: dir, Engine: fake, DB: db, Member: member, Device: device, Now: func() time.Time { return now },
+		OnVerification: func(v *restore.Verification, snap *snapshot.Snapshot, sets, tested int) {
+			tests = append(tests, told{v, snap, sets, tested})
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +74,13 @@ func TestRunnerRunsVerifiesAndRestores(t *testing.T) {
 	v := r.Verify(context.Background())
 	if v == nil || v.Sampled != 2 || v.Verified != 2 || v.Compared != 2 {
 		t.Fatalf("verify: %+v", v)
+	}
+	// Whoever signs a statement of the test is told of it once: what it
+	// found, with the size of what was read back, the snapshot it read
+	// from, and the one set of the one the device has.
+	if len(tests) != 1 || tests[0].v != v || v.Bytes != 5005 || tests[0].snap == nil || tests[0].snap.Files != 2 || tests[0].snap.Set != "docs" ||
+		tests[0].sets != 1 || tests[0].tested != 1 {
+		t.Fatalf("told of the restore test: %+v, %d bytes read back", tests, v.Bytes)
 	}
 	target := filepath.Join(t.TempDir(), "out")
 	if err := r.StartRestore(device, rs.Last.Snapshot.ID, src, target, false); err != nil {

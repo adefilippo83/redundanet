@@ -439,8 +439,9 @@ type Verification struct {
 	At        time.Time `json:"at"`
 	Snapshot  string    `json:"snapshot"`
 	Sampled   int       `json:"sampled"`
-	Verified  int       `json:"verified"` // read back and matched the capability's key
-	Compared  int       `json:"compared"` // also matched the source file, which was unchanged
+	Verified  int       `json:"verified"`        // read back and matched the capability's key
+	Bytes     int64     `json:"bytes,omitempty"` // the size of the files read back
+	Compared  int       `json:"compared"`        // also matched the source file, which was unchanged
 	Failed    []string  `json:"failed,omitempty"`
 	Unchanged int       `json:"unchanged"` // sources that still matched the snapshot's size and mtime
 }
@@ -484,6 +485,7 @@ func Verify(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, sampl
 			continue
 		}
 		v.Verified++
+		v.Bytes += f.entry.Size
 		// The source, when it still looks like the snapshot's file.
 		if fi, err := os.Lstat(f.source); err == nil && fi.Mode().IsRegular() && fi.Size() == f.entry.Size && fi.ModTime().UnixNano() == f.entry.Mtime {
 			v.Unchanged++

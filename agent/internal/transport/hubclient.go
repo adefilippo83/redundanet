@@ -40,10 +40,13 @@ type hubClient struct {
 	since    time.Time
 	lastErr  string
 	reconns  int
-	dropped  uint64
-	relay    *relayConn
-	relayTr  *quic.Transport
-	relayLn  *quic.Listener
+	// statements is the kinds of signed statements the hub's welcome said
+	// it takes, while the channel is up.
+	statements map[string]uint64
+	dropped    uint64
+	relay      *relayConn
+	relayTr    *quic.Transport
+	relayLn    *quic.Listener
 }
 
 // relayQueue bounds packets waiting for the hub.
@@ -99,6 +102,26 @@ func (c *hubClient) sendMessage(typ byte, v any) error {
 		return errors.New("hub channel is down")
 	}
 	return w.Message(typ, v)
+}
+
+// sendFrame sends a frame whose payload is already encoded.
+func (c *hubClient) sendFrame(typ byte, payload []byte) error {
+	c.mu.Lock()
+	w := c.w
+	c.mu.Unlock()
+	if w == nil {
+		return errors.New("hub channel is down")
+	}
+	return w.Frame(typ, payload)
+}
+
+// takes says whether the hub, on the channel that is up, asked for signed
+// statements of a kind.
+func (c *hubClient) takes(kind string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.statements[kind]
+	return ok && c.w != nil
 }
 
 // sendRelay queues one packet for the hub and never blocks.
@@ -203,6 +226,7 @@ func (c *hubClient) session(ctx context.Context) error {
 	c.mu.Lock()
 	c.w, c.conn, c.out, c.stop = w, car.conn, out, car.stop
 	c.up, c.carrier, c.observed, c.since = true, car.name, welcome.Observed, time.Now()
+	c.statements = welcome.Statements
 	c.mu.Unlock()
 	if car.conn != nil && welcome.Probe != 0 {
 		c.ep.startProbe(ctx, car.conn.RemoteAddr(), welcome)
@@ -210,6 +234,7 @@ func (c *hubClient) session(ctx context.Context) error {
 	defer func() {
 		c.mu.Lock()
 		c.w, c.conn, c.out, c.stop = nil, nil, nil, nil
+		c.statements = nil
 		c.mu.Unlock()
 	}()
 	go c.writeRelay(car, w, out, done)
@@ -230,6 +255,15 @@ func (c *hubClient) session(ctx context.Context) error {
 	c.ep.onHubUp(c)
 	for _, f := range early {
 		c.handleFrame(w, f[0][0], f[1])
+	}
+	// A hub that asked for signed statements is sent what it has not
+	// acknowledged yet.
+	if c.ep.cfg.Statements != nil && len(welcome.Statements) > 0 {
+		for _, signed := range c.ep.cfg.Statements(welcome.Statements) {
+			if err := w.Frame(wire.FrameStatement, signed); err != nil {
+				return fmt.Errorf("statements: %w", err)
+			}
+		}
 	}
 
 	pingCtx, cancelPing := context.WithCancel(ctx)
@@ -313,6 +347,16 @@ func (c *hubClient) handleFrame(w *wire.Writer, typ byte, payload []byte) {
 			return
 		}
 		c.ep.cfg.OnRelease(&h)
+	case wire.FrameStatementAck:
+		if c.ep.cfg.OnStatementAck == nil {
+			return
+		}
+		var a wire.StatementAck
+		if err := identity.UnmarshalLenient(payload, &a); err != nil {
+			c.ep.log.Warn("hub sent a bad acknowledgement of a statement", "err", err)
+			return
+		}
+		c.ep.cfg.OnStatementAck(a)
 	case wire.FramePing:
 		_ = w.Frame(wire.FramePong, nil)
 	case wire.FramePong:

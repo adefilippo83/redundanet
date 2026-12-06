@@ -50,7 +50,15 @@ type Config struct {
 	// that was offline learns what it missed.
 	OnRevocation func(peer identity.Peer, r *identity.SignedRevocation) bool
 	Revocations  func() []*identity.SignedRevocation
-	Log          *slog.Logger
+	// Statements says which kinds of signed statements this hub takes
+	// from a device, each with the highest number it holds of that kind
+	// from it; the welcome carries it. OnStatement receives a statement a
+	// device sent, as its bytes, and answers what to acknowledge, nil for
+	// nothing. Without them the hub asks for no statement and is sent
+	// none.
+	Statements  func(peer identity.Peer) map[string]uint64
+	OnStatement func(peer identity.Peer, payload []byte) *wire.StatementAck
+	Log         *slog.Logger
 }
 
 var quicConfig = &quic.Config{
@@ -312,6 +320,9 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 		c.probeToken = probeToken()
 		welcome.Probe, welcome.ProbeToken = s.probePort, c.probeToken
 	}
+	if s.cfg.Statements != nil && s.cfg.OnStatement != nil {
+		welcome.Statements = s.cfg.Statements(c.peer)
+	}
 	if err := c.writeMessage(wire.FrameWelcome, welcome); err != nil {
 		return
 	}
@@ -424,6 +435,15 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 			}
 			if s.cfg.OnTaskReport != nil {
 				s.cfg.OnTaskReport(c.peer, &r)
+			}
+		case wire.FrameStatement:
+			// A statement that is not taken costs the device nothing but
+			// the sending: the channel stays up.
+			if s.cfg.OnStatement == nil {
+				continue
+			}
+			if ack := s.cfg.OnStatement(c.peer, payload); ack != nil {
+				_ = c.enqueueMessage(wire.FrameStatementAck, ack)
 			}
 		case wire.FramePing:
 			_ = c.enqueue(wire.FramePong, nil)

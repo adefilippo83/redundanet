@@ -84,7 +84,15 @@ type Config struct {
 	OnTask func(t *wire.RepairTask, report func(*wire.TaskReport) error)
 	// OnRelease receives a hub's hint that this node holds a surplus share.
 	OnRelease func(h *wire.ReleaseHint)
-	Log       *slog.Logger
+	// Statements is asked when the channel to a hub that takes signed
+	// statements comes up: held is what the hub's welcome said, the kinds
+	// it takes and the highest number it holds of each from this device,
+	// and the answer is what to send it, each a statement as it travels.
+	// OnStatementAck is told what a hub says it has kept. Without
+	// Statements nothing is sent.
+	Statements     func(held map[string]uint64) [][]byte
+	OnStatementAck func(ack wire.StatementAck)
+	Log            *slog.Logger
 
 	// socket and fresh stand in for the mesh socket and for the sockets
 	// the NAT probe opens, in tests that put a router of their own in
@@ -268,6 +276,20 @@ func (e *Endpoint) SendRevocation(r *identity.SignedRevocation) int {
 	n := 0
 	for _, h := range e.hubList() {
 		if h.sendMessage(wire.FrameRevocation, r) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// SendStatement hands a signed statement to every hub whose channel is up
+// and whose welcome said it takes the kind; the count is how many were
+// sent it. A hub that was down gets it when its channel comes up, from
+// what Config.Statements answers then.
+func (e *Endpoint) SendStatement(kind string, signed []byte) int {
+	n := 0
+	for _, h := range e.hubList() {
+		if h.takes(kind) && h.sendFrame(wire.FrameStatement, signed) == nil {
 			n++
 		}
 	}
