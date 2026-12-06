@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -52,7 +53,9 @@ func TestOutbox(t *testing.T) {
 	if !o.Wanted(KindRestoreTest) || o.Wanted("something-later") {
 		t.Fatal("what the hub asked for was not noted, or something this program cannot sign was")
 	}
-	if info, err := os.Stat(file); err != nil || info.Mode().Perm()&0o077 != 0 {
+	// For this user alone, where the system has such a thing: Windows
+	// reports no such bits.
+	if info, err := os.Stat(file); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) {
 		t.Fatalf("the file: %v", err)
 	}
 	for want := uint64(1); want <= 3; want++ {
