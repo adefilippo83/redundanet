@@ -337,27 +337,44 @@ func TestLeastRestoredAndCoverage(t *testing.T) {
 		t.Fatalf("coverage of a folder no test read from: %+v, %v", c, err)
 	}
 
-	// A database from before the column: it is added, and nothing was
-	// read back.
+	// A database from before the column: it is added with its index, and
+	// nothing was read back. The index goes first, since SQLite keeps a
+	// column an index names.
 	dir := t.TempDir()
 	old, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.db.Exec(`ALTER TABLE scan DROP COLUMN last_restored`); err != nil {
-		t.Skipf("this SQLite cannot drop a column: %v", err)
+	for _, q := range []string{`DROP INDEX scan_restored`, `ALTER TABLE scan DROP COLUMN last_restored`} {
+		if _, err := old.db.Exec(q); err != nil {
+			_ = old.Close()
+			t.Fatalf("%s: %v", q, err)
+		}
 	}
-	if err := old.RememberScanBefore(filepath.Join(docs, "a.txt"), seen); err != nil {
-		t.Fatal(err)
+	err = old.RememberScanBefore(filepath.Join(docs, "a.txt"), seen)
+	if cerr := old.Close(); err != nil || cerr != nil {
+		t.Fatalf("a row and the close of a database from before the column: %v, %v", err, cerr)
 	}
-	_ = old.Close()
 	again, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer again.Close()
-	if got, err := again.LeastRestored([]string{docs}, seen, nil, 10); err != nil || len(got) != 1 || !got[0].Restored.IsZero() {
-		t.Fatalf("a database from before the column: %+v, %v", got, err)
+	var column, index int
+	if err := again.db.QueryRow(`SELECT (SELECT COUNT(*) FROM pragma_table_info('scan') WHERE name = 'last_restored'),
+		(SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'scan_restored')`).Scan(&column, &index); err != nil || column != 1 || index != 1 {
+		t.Fatalf("the column and its index after opening: %d and %d, %v", column, index, err)
+	}
+	before, err := again.LeastRestored([]string{docs}, seen, nil, 10)
+	if err != nil || len(before) != 1 || !before[0].Restored.IsZero() {
+		t.Fatalf("a database from before the column: %+v, %v", before, err)
+	}
+	// And a test can mark its row from then on.
+	if err := again.MarkRestored(before[0].Path, now); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := again.LeastRestored([]string{docs}, seen, nil, 10); err != nil || len(after) != 1 || after[0].Restored.Unix() != now.Unix() {
+		t.Fatalf("after a test read it back: %+v, %v", after, err)
 	}
 }
 
