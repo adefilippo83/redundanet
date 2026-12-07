@@ -201,6 +201,24 @@ redundanet object put|get|has|check|repair|delete [--network NAME] [--out FILE] 
 ```
 Drives the engine by hand on a standalone endpoint with the device's identity and manifest. `put FILE` stores a file and prints its read capability; `get CAP` writes it to standard output or `--out`; `has FILE` says whether the member already stores that content; `check CAP` prints the storage index, the health and the holders; `repair CAP` is the owner's repair; `delete CAP` sends delete tokens to every server. `--timeout` is per server operation.
 
+## Checking an evidence report
+
+```
+redundanet report verify FILE [--trust OPERATOR_KEY_OR_DESCRIPTOR]...
+```
+Checks a hub's monthly evidence report with the file and the operator keys you trust, and nothing else: no agent need run, the machine need not be a member of the network and nothing is fetched. A report is what a hub that keeps devices' statements says of one month of a network; the community's hub keeps none and makes no report. The file is a tar archive of the hub's signed record, the manifest revisions that were in force and the statements the devices signed. Four things have to hold:
+
+1. The first manifest revision in the file is signed by an operator you trust, and each later one by an operator the revision before it names.
+2. The hub's key is a hub of those manifests, and the record is signed with it.
+3. Every statement the record lists is in the file with the hash the record gives; it is signed by its device; the device's certificate is by a member the manifest in force listed when the hub had the statement; and the device was not revoked in that revision. A revision is in force from when the hub says it began to serve it, or, where the hub noted no time, from when its operator signed it.
+4. Nothing is in the file that the record does not list.
+
+It then prints what the report says: the revisions; each device's restore tests, how many passed, what the last one read back and how far the walk through the data is; each storage server's scrubs and what it signed that it holds, beside whether the hub's own table agreed; each member's placement when the report was made; the repairs and deletions of the month; the devices the hub heard and on how many days; and the statement numbers the hub did not have. It ends with `ok` and exit status 0 only when all four hold. A report that does not check is printed too, under a line that says so, with each problem named, and the command exits 1.
+
+`--trust` takes an operator key or the network's descriptor (`rn3:net:...`), which names the operators; give it more than once for several. Take the key from the network's operator, not from whoever handed you the report. Without `--trust` the command uses the operators of the network this program was built for, and only for a report of that network.
+
+A report says what was signed and when the hub had it. It does not say that a device told the truth: a statement is as true as its signer, and the device is its member's. The times are the hub's and the devices' own clocks.
+
 ## Maintainer commands
 
 ```
