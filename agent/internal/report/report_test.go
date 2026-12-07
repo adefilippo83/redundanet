@@ -146,6 +146,17 @@ func (w *world) test(dev *identity.DeviceKey, seq uint64, at time.Time, change f
 	return w.sent(statement.SignRestoreTest(dev, w.certs[dev.ID()], st))
 }
 
+// backup is the statement of a run of a backup set: one that ended well
+// with a snapshot of 5,320 files, unless the test changes it.
+func (w *world) backup(dev *identity.DeviceKey, seq uint64, at time.Time, change func(*statement.Backup)) []byte {
+	st := statement.Backup{Head: statement.Head{Seq: seq, At: at}, Started: at.Add(-13 * time.Minute), Sets: 2, Oldest: at.Add(-20 * time.Hour),
+		Files: 5320, Bytes: 42_000_000_000, Uploaded: 310_000_000, Skipped: 3}
+	if change != nil {
+		change(&st)
+	}
+	return w.sent(statement.SignBackup(dev, w.certs[dev.ID()], st))
+}
+
 func (w *world) scrub(seq uint64, day time.Time) []byte {
 	return w.sent(statement.SignScrub(w.nas, w.certs[w.nas.ID()], statement.Scrub{Head: statement.Head{Seq: seq, At: day.Add(24*time.Hour + 5*time.Minute)}, Day: day.Format("2006-01-02"),
 		Shares: 2887, Bytes: 1_234_000_000, Checked: 96, Failed: int64(seq - 1), Unreadable: 0, AllSince: from.Add(-240 * time.Hour)}))
@@ -188,6 +199,18 @@ func (w *world) month() []entry {
 		{statement.KindScrub, w.nas, 2, day(12).Add(6 * time.Minute), w.scrub(2, day(11)), "", 0},
 		{statement.KindInventory, w.nas, 1, day(11).Add(6 * time.Minute), w.inventory(1, day(10)), ComparedAgrees, 0},
 		{statement.KindInventory, w.nas, 2, day(12).Add(6 * time.Minute), w.inventory(2, day(11)), ComparedDiffers, 1},
+		// The backups, after the rest so that the tests that name an entry
+		// by its place find it where it was. Anna's laptop ran four times:
+		// twice well, both on one day, once without publishing anything
+		// and once part way. Bruno's ran once, with a set of his never backed
+		// up yet.
+		{statement.KindBackup, w.laptop, 1, day(1).Add(3 * time.Hour), w.backup(w.laptop, 1, day(1).Add(3*time.Hour-time.Minute), nil), "", 0},
+		{statement.KindBackup, w.laptop, 2, day(1).Add(5 * time.Hour), w.backup(w.laptop, 2, day(1).Add(5*time.Hour-time.Minute), func(b *statement.Backup) { b.Files, b.Bytes = 5400, 43_000_000_000 }), "", 0},
+		{statement.KindBackup, w.laptop, 3, day(9).Add(3 * time.Hour), w.backup(w.laptop, 3, day(9).Add(3*time.Hour-time.Minute), func(b *statement.Backup) {
+			b.Failed, b.Files, b.Bytes, b.Uploaded, b.Skipped = true, 0, 0, 0, 0
+		}), "", 0},
+		{statement.KindBackup, w.laptop, 4, day(10).Add(3 * time.Hour), w.backup(w.laptop, 4, day(10).Add(3*time.Hour-time.Minute), func(b *statement.Backup) { b.Partial = true }), "", 0},
+		{statement.KindBackup, w.bruno1, 1, day(7).Add(3 * time.Hour), w.backup(w.bruno1, 1, day(7).Add(3*time.Hour-time.Minute), func(b *statement.Backup) { b.Oldest = time.Time{} }), "", 0},
 	}
 }
 
@@ -283,7 +306,7 @@ func TestAReportThatChecks(t *testing.T) {
 	if !res.OK() {
 		t.Fatalf("a good report does not check: %q", res.Problems)
 	}
-	if len(res.Manifests) != 3 || res.Latest().Revision != 11 || len(res.Statements) != 8 {
+	if len(res.Manifests) != 3 || res.Latest().Revision != 11 || len(res.Statements) != 13 {
 		t.Fatalf("%d manifests, %d statements", len(res.Manifests), len(res.Statements))
 	}
 	// Each statement under the revision that was in force when the hub
@@ -319,7 +342,7 @@ func TestAReportThatChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(back.Record, f.Record) || !bytes.Equal(back.Signature, f.Signature) || len(back.Revisions) != 3 || len(back.Statements) != 8 {
+	if !bytes.Equal(back.Record, f.Record) || !bytes.Equal(back.Signature, f.Signature) || len(back.Revisions) != 3 || len(back.Statements) != 13 {
 		t.Fatalf("the report read back is another")
 	}
 	res = Verify(back, w.trust())
@@ -357,7 +380,12 @@ func TestAReportThatChecks(t *testing.T) {
 		"site    " + w.nas.ID().Short() + "  nas-one  client,storage  25          3.0.50",
 		"restore-test, number 3, of device " + w.laptop.ID().Short(),
 		"the 3 manifest revisions are signed by an operator you trust or by one the revision before names",
-		"the 8 statements are in the file as the record lists them",
+		"the 13 statements are in the file as the record lists them",
+		"BACKUPS  as each device signed them, a run of one backup set each",
+		"anna    " + w.laptop.ID().Short() + "  4     2           1        1       1 ",
+		"2026-12-02 04:59:00 UTC  5400 files, 43 GB  2, each backed up since 2026-12-10 06:59:00 UTC",
+		"bruno   " + w.bruno1.ID().Short() + "  1     1           0        0       1 ",
+		"2026-12-08 02:59:00 UTC  5320 files, 42 GB  2, not every one backed up yet",
 		"\nok\n",
 	} {
 		if !strings.Contains(text, want) {
@@ -413,7 +441,7 @@ func TestAReportThatChecks(t *testing.T) {
 	out.Reset()
 	res = Verify(empty, w.trust())
 	Print(&out, res)
-	if !res.OK() || strings.Count(out.String(), "  none\n") != 7 {
+	if !res.OK() || strings.Count(out.String(), "  none\n") != 8 {
 		t.Errorf("a report of a month with nothing in it: %q\n%s", res.Problems, out.String())
 	}
 }
@@ -637,7 +665,7 @@ func TestRecordsThatAreNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if base.V != 1 || base.Hub != w.hub.ID() || len(base.Statements) != 8 || !base.From.Equal(from) || !base.To.Equal(to) {
+	if base.V != 1 || base.Hub != w.hub.ID() || len(base.Statements) != 13 || !base.From.Equal(from) || !base.To.Equal(to) {
 		t.Fatalf("the record read back: %+v", base)
 	}
 	h := sha256.Sum256([]byte("x"))

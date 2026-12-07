@@ -147,6 +147,10 @@ type RunStatus struct {
 	LastAt   time.Time        `json:"last_at,omitempty"`
 	Last     *backup.Result   `json:"last,omitempty"`
 	LastErr  string           `json:"last_error,omitempty"`
+	// DoneAt is when the set's last run that ended well ended: a snapshot
+	// of everything it set out to store. A later run that failed or
+	// stopped part way leaves it as it is.
+	DoneAt time.Time `json:"done_at,omitzero"`
 	// Needs lists the set's folders the service cannot read right now,
 	// each with the setting to change; checked when the status is asked.
 	Needs []string `json:"needs,omitempty"`
@@ -221,6 +225,27 @@ type Tested struct {
 	Walk       *Coverage
 }
 
+// Ran is one run of a backup set, as a signed statement of the run tells
+// it: when it began and ended, what its snapshot holds, how it ended,
+// and what that leaves true of the device's sets together.
+type Ran struct {
+	// Started is when the run began: for a run with a snapshot, the
+	// moment the snapshot is known by.
+	Started time.Time
+	At      time.Time
+	// Failed says the run ended in an error: Result is nil then, since
+	// nothing is to be said of a snapshot, not even of one whose record
+	// may not have reached the servers. Partial says the run published
+	// what it had stored and no more.
+	Result  *backup.Result
+	Failed  bool
+	Partial bool
+	// Sets is the device's backup sets, and Oldest the oldest of their
+	// last runs that ended well, zero while a set has none.
+	Sets   int
+	Oldest time.Time
+}
+
 // Config wires the runner.
 type Config struct {
 	DataDir string
@@ -240,6 +265,8 @@ type Config struct {
 	// OnVerification is told of each restore test that ran: what a signed
 	// statement of the test says.
 	OnVerification func(t Tested)
+	// OnBackup is told of each run of a backup set, however it ended.
+	OnBackup func(ran Ran)
 	// Room is the free space of a directory, for the restore test, which
 	// passes over a file that would not fit where it reads back to; nil
 	// does not look.
@@ -815,10 +842,60 @@ func (r *Runner) runAll(ctx context.Context, only string) {
 
 // RunSet runs one set now, one job at a time.
 func (r *Runner) RunSet(ctx context.Context, s backup.Set, retention snapshot.Retention) *RunStatus {
+	rs, ran := r.runSet(ctx, s, retention)
+	if ran != nil && r.cfg.OnBackup != nil {
+		r.cfg.OnBackup(*ran)
+	}
+	return rs
+}
+
+// ended notes how a run of a set ended and answers what a statement of
+// it tells. The caller holds the lock.
+func (r *Runner) ended(rs *RunStatus, started time.Time, res *backup.Result, err error) *Ran {
+	now := r.cfg.Now()
+	ran := &Ran{Started: started, At: now, Sets: len(r.file.Sets)}
+	if err != nil || res == nil {
+		ran.Failed = true
+	} else {
+		ran.Result, ran.Partial = res, res.Snapshot.Partial
+		if !res.Snapshot.Started.IsZero() {
+			ran.Started = res.Snapshot.Started
+		}
+	}
+	if !ran.Failed && !ran.Partial {
+		rs.DoneAt = now
+	}
+	// Every set was backed up since the oldest of their last good runs,
+	// which is no time at all while one of them has none.
+	for i, set := range r.file.Sets {
+		done := time.Time{}
+		if other := r.runs[set.Name]; other != nil {
+			done = other.DoneAt
+		}
+		if done.IsZero() {
+			ran.Oldest = time.Time{}
+			break
+		}
+		if i == 0 || done.Before(ran.Oldest) {
+			ran.Oldest = done
+		}
+	}
+	// A clock that was set back leaves times after this one: nothing
+	// began or was backed up later than now, as far as a statement goes.
+	if ran.Started.After(now) {
+		ran.Started = now
+	}
+	if ran.Oldest.After(now) {
+		ran.Oldest = now
+	}
+	return ran
+}
+
+func (r *Runner) runSet(ctx context.Context, s backup.Set, retention snapshot.Retention) (*RunStatus, *Ran) {
 	r.mu.Lock()
 	if r.busy {
 		r.mu.Unlock()
-		return nil
+		return nil, nil
 	}
 	r.busy = true
 	rs := r.runs[s.Name]
@@ -827,6 +904,7 @@ func (r *Runner) RunSet(ctx context.Context, s backup.Set, retention snapshot.Re
 		r.runs[s.Name] = rs
 	}
 	rs.Running, rs.Progress = true, &backup.Progress{Phase: "starting"}
+	started := r.cfg.Now()
 	r.mu.Unlock()
 	if b := r.checkBudget(ctx); b != nil && b.Exhausted {
 		err := fmt.Errorf("backup: %w: %.1f of %d GB; prune snapshots or ask the operator for a larger allocation", ErrBudget, b.UsedGB, b.AllowedGB)
@@ -835,10 +913,11 @@ func (r *Runner) RunSet(ctx context.Context, s backup.Set, retention snapshot.Re
 		r.busy = false
 		rs.Running, rs.Progress, rs.LastAt, rs.LastErr = false, nil, r.cfg.Now(), err.Error()
 		r.log.Warn("backup refused", "set", s.Name, "err", err)
+		ran := r.ended(rs, started, nil, err)
 		if serr := saveRuns(r.cfg.DataDir, r.runs); serr != nil {
 			r.log.Warn("last run not saved", "err", serr)
 		}
-		return rs
+		return rs, ran
 	}
 	res, err := backup.Run(ctx, backup.Config{Engine: r.cfg.Engine, DB: r.cfg.DB, Member: r.cfg.Member, Device: r.cfg.Device, Set: s, Retention: retention,
 		Log: r.log, Now: r.cfg.Now, Progress: func(p backup.Progress) {
@@ -856,10 +935,11 @@ func (r *Runner) RunSet(ctx context.Context, s backup.Set, retention snapshot.Re
 		rs.LastErr = err.Error()
 		r.log.Warn("backup failed", "set", s.Name, "err", err)
 	}
+	ran := r.ended(rs, started, res, err)
 	if err := saveRuns(r.cfg.DataDir, r.runs); err != nil {
 		r.log.Warn("last run not saved", "err", err)
 	}
-	return rs
+	return rs, ran
 }
 
 // savedRun is one set's last run as runsFile keeps it.
@@ -868,6 +948,7 @@ type savedRun struct {
 	LastAt  time.Time      `json:"last_at"`
 	Last    *backup.Result `json:"last,omitempty"`
 	LastErr string         `json:"last_error,omitempty"`
+	DoneAt  time.Time      `json:"done_at,omitzero"`
 }
 
 func loadRuns(dir string) map[string]*RunStatus {
@@ -882,7 +963,13 @@ func loadRuns(dir string) map[string]*RunStatus {
 	}
 	for _, sr := range saved {
 		if sr.Set != "" {
-			runs[sr.Set] = &RunStatus{Set: sr.Set, LastAt: sr.LastAt, Last: sr.Last, LastErr: sr.LastErr}
+			rs := &RunStatus{Set: sr.Set, LastAt: sr.LastAt, Last: sr.Last, LastErr: sr.LastErr, DoneAt: sr.DoneAt}
+			// A file from before the field: a last run that ended well is
+			// the set's last good one.
+			if rs.DoneAt.IsZero() && rs.Last != nil && rs.LastErr == "" && !rs.Last.Snapshot.Partial {
+				rs.DoneAt = rs.LastAt
+			}
+			runs[sr.Set] = rs
 		}
 	}
 	return runs
@@ -892,7 +979,7 @@ func saveRuns(dir string, runs map[string]*RunStatus) error {
 	var saved []savedRun
 	for _, rs := range runs {
 		if !rs.LastAt.IsZero() {
-			saved = append(saved, savedRun{Set: rs.Set, LastAt: rs.LastAt, Last: rs.Last, LastErr: rs.LastErr})
+			saved = append(saved, savedRun{Set: rs.Set, LastAt: rs.LastAt, Last: rs.Last, LastErr: rs.LastErr, DoneAt: rs.DoneAt})
 		}
 	}
 	sort.Slice(saved, func(i, j int) bool { return saved[i].Set < saved[j].Set })

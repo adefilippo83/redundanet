@@ -1,7 +1,7 @@
 // Package statement is what a device signs about itself for a hub that
-// asks for it: the outcome of each restore test, and from a storage
-// device what its scrub did on each day and what it holds for each
-// member. A statement is a
+// asks for it: the outcome of each backup run and of each restore test,
+// and from a storage device what its scrub did on each day and what it
+// holds for each member. A statement is a
 // record under a domain of its own, signed with the device's key, and it
 // travels with the device's certificate, as a delete token does. Whoever
 // holds the network's manifest can check that a device of a listed member
@@ -25,13 +25,14 @@ const Version = 1
 // The kinds of statement. A kind's name is also the domain its statements
 // are signed under.
 const (
+	KindBackup      = "backup"          // a device's run of one of its backup sets
 	KindRestoreTest = "restore-test"    // a device's restore test
 	KindScrub       = "scrub"           // a storage device's scrub on one day
 	KindInventory   = "share-inventory" // what a storage device holds for each member
 )
 
 // kinds is every kind this program reads.
-var kinds = map[string]bool{KindRestoreTest: true, KindScrub: true, KindInventory: true}
+var kinds = map[string]bool{KindBackup: true, KindRestoreTest: true, KindScrub: true, KindInventory: true}
 
 // Known says whether this program signs and reads a kind.
 func Known(kind string) bool { return kinds[kind] }
@@ -73,6 +74,38 @@ type RestoreTest struct {
 	CycleBytes int64     `cbor:"cycle_bytes,omitempty"`
 	CycleDays  int       `cbor:"cycle_days,omitempty"` // the days within which a walk is meant to end
 }
+
+// Backup is what a device says of one run of one of its backup sets: when
+// it began, which is the moment its snapshot is known by, what the
+// snapshot it published holds, how much of that it had to send, and how
+// the run ended. It does not say which set, since a
+// set's name is the member's own text. What it says of the sets together
+// is how many there are and since when every one of them has a backup
+// that ended well.
+type Backup struct {
+	Head
+	Started time.Time `cbor:"started"` // when the run began
+	// Sets is the device's backup sets. Oldest is the oldest of their
+	// last backups that ended well: every set was backed up since then.
+	// It is absent while a set has none.
+	Sets   int       `cbor:"sets"`
+	Oldest time.Time `cbor:"oldest,omitzero"`
+	// What the snapshot of this run holds, zero when it published none.
+	Files    int64 `cbor:"files"`
+	Bytes    int64 `cbor:"bytes"`    // of the files, before encoding
+	Uploaded int64 `cbor:"uploaded"` // bytes of objects this run had to send
+	Skipped  int64 `cbor:"skipped"`  // files listed with a reason and not stored
+	// Partial says the run did not finish: what its snapshot lists is
+	// stored, and the rest is not. Failed says the run ended in an error,
+	// and the statement then says nothing of a snapshot. A run that ended
+	// well is neither.
+	Partial bool `cbor:"partial,omitempty"`
+	Failed  bool `cbor:"failed,omitempty"`
+}
+
+// Done says whether the run ended well: a snapshot of everything it set
+// out to store.
+func (b *Backup) Done() bool { return !b.Partial && !b.Failed }
 
 // Scrub is what a storage device says of one day, UTC: what it held when
 // the day was closed, how many shares its scrub read again that day, every
@@ -158,6 +191,41 @@ func SignRestoreTest(dev *identity.DeviceKey, cert *identity.SignedCertificate, 
 		st.CycleSince = st.CycleSince.UTC().Truncate(time.Second)
 	}
 	return seal(dev, cert, KindRestoreTest, st)
+}
+
+// SignBackup signs the statement of a backup run.
+func SignBackup(dev *identity.DeviceKey, cert *identity.SignedCertificate, st Backup) (*Signed, error) {
+	h, err := head(dev, cert, st.Head)
+	if err != nil {
+		return nil, err
+	}
+	st.Head, st.Started = h, st.Started.UTC().Truncate(time.Second)
+	if !st.Oldest.IsZero() {
+		st.Oldest = st.Oldest.UTC().Truncate(time.Second)
+	}
+	if err := st.check(); err != nil {
+		return nil, err
+	}
+	return seal(dev, cert, KindBackup, st)
+}
+
+// check is what makes a backup's statement one that says something: a
+// run that failed says nothing of a snapshot and is not also partial, no
+// count is below zero, and no run ends before it began.
+func (st *Backup) check() error {
+	if st.Sets < 0 || st.Files < 0 || st.Bytes < 0 || st.Uploaded < 0 || st.Skipped < 0 {
+		return errors.New("statement: a count of a backup is below zero")
+	}
+	if st.Failed && (st.Partial || st.Files != 0 || st.Bytes != 0 || st.Uploaded != 0 || st.Skipped != 0) {
+		return errors.New("statement: a backup that failed says nothing of a snapshot")
+	}
+	if st.Started.IsZero() || st.Started.After(st.At) {
+		return errors.New("statement: a backup began before it ended")
+	}
+	if !st.Oldest.IsZero() && st.Oldest.After(st.At) {
+		return errors.New("statement: no set was backed up after the statement was signed")
+	}
+	return nil
 }
 
 // SignScrub signs a storage device's statement of one day's scrub.
@@ -252,6 +320,12 @@ func (s *Signed) Verify(network string) (*Head, error) {
 	}
 	var h *Head
 	switch s.Kind {
+	case KindBackup:
+		st, err := s.Backup()
+		if err != nil {
+			return nil, err
+		}
+		h = &st.Head
 	case KindRestoreTest:
 		st, err := s.RestoreTest()
 		if err != nil {
@@ -281,6 +355,21 @@ func (s *Signed) Verify(network string) (*Head, error) {
 		return nil, errors.New("statement: a statement's number starts at one")
 	}
 	return h, nil
+}
+
+// Backup reads the body of a backup run's statement, strictly.
+func (s *Signed) Backup() (*Backup, error) {
+	if s.Kind != KindBackup {
+		return nil, fmt.Errorf("statement: %q is not a backup", s.Kind)
+	}
+	var st Backup
+	if err := identity.Unmarshal(s.Body, &st); err != nil {
+		return nil, fmt.Errorf("statement: backup: %w", err)
+	}
+	if err := st.check(); err != nil {
+		return nil, err
+	}
+	return &st, nil
 }
 
 // RestoreTest reads the body of a restore test's statement, strictly: a

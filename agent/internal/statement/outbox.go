@@ -15,8 +15,10 @@ import (
 const (
 	outboxFile = "statements.json"
 	// keepFor is how long a statement no hub acknowledged is kept, and
-	// keepMost how many of them at most: a device that is away from its
-	// hub for a season sends what it signed in the last hundred days.
+	// keepMost how many of each kind at most: a device that is away from
+	// its hub for a season sends what it signed in the last hundred days,
+	// and a kind it signs every hour does not push out one it signs once
+	// a week.
 	keepFor  = 100 * 24 * time.Hour
 	keepMost = 512
 )
@@ -155,17 +157,27 @@ func (o *Outbox) Waiting() int {
 	return len(o.st.Pending)
 }
 
-// prune drops what is older than keepFor and all but the newest keepMost.
+// prune drops what is older than keepFor and, of each kind, all but the
+// newest keepMost.
 func (o *Outbox) prune(now time.Time) {
 	sort.SliceStable(o.st.Pending, func(i, j int) bool { return o.st.Pending[i].At.Before(o.st.Pending[j].At) })
-	kept := o.st.Pending[:0]
+	have := map[string]int{}
 	for _, p := range o.st.Pending {
 		if now.Sub(p.At) <= keepFor {
-			kept = append(kept, p)
+			have[p.Kind]++
 		}
 	}
-	if len(kept) > keepMost {
-		kept = kept[len(kept)-keepMost:]
+	kept := o.st.Pending[:0]
+	for _, p := range o.st.Pending {
+		if now.Sub(p.At) > keepFor {
+			continue
+		}
+		// Oldest first: the ones over the most of a kind are its oldest.
+		if have[p.Kind] > keepMost {
+			have[p.Kind]--
+			continue
+		}
+		kept = append(kept, p)
 	}
 	o.st.Pending = kept
 }

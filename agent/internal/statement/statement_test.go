@@ -419,3 +419,184 @@ const (
 	inventoryKAT          = "a96176016261741a6b15f958636461796a323032362d31322d3036637365710c6664657669636558204fd099ccd47d7893dfe9ec24414ecb0d9b5420232aad30d91c465be33cbe65c4666d656d6265725820adfb803f5041e815299ec043d77aab56b6bdf4fb9b79d2ce327abf01ac57169e666f776e65727382a4646c6973745820aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa6562797465731b0000001180000000666d656d6265725820010000000000000000000000000000000000000000000000000000000000000066736861726573199c40a4646c6973745820bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb656279746573192ee0666d656d626572582002000000000000000000000000000000000000000000000000000000000000006673686172657303676e6574776f726b636b61746a67656e65726174696f6e1a00016062"
 	inventorySignatureKAT = "cbe7773339ff205547818aa4d9fd3776d5dc2a3f426d5a70d7fc6b9fe7388750701c4eb40f49b2cde2a7f189e4324047425289064912b382e4b4104fa7ebaa08"
 )
+
+// ran is a backup run as a device states it: the second set of two, which
+// ended well, as the twelfth statement of its kind.
+func ran() Backup {
+	at := time.Date(2026, 12, 7, 2, 14, 9, 0, time.UTC)
+	return Backup{Head: Head{Seq: 12, At: at}, Started: at.Add(-13 * time.Minute), Sets: 2, Oldest: at.Add(-9 * time.Minute),
+		Files: 5320, Bytes: 42_000_000_000, Uploaded: 310_000_000, Skipped: 3}
+}
+
+// The bytes of a backup's statement and its signature are pinned: a change
+// to them is a change of format.
+const (
+	backupKAT          = "ad6176016261741a6b161671637365710c6473657473026562797465731b00000009c76524006566696c65731914c86664657669636558204fd099ccd47d7893dfe9ec24414ecb0d9b5420232aad30d91c465be33cbe65c4666d656d6265725820adfb803f5041e815299ec043d77aab56b6bdf4fb9b79d2ce327abf01ac57169e666f6c646573741a6b161455676e6574776f726b636b617467736b69707065640367737461727465641a6b1613656875706c6f616465641a127a3980"
+	backupSignatureKAT = "b5cdf012baecebebdca104f3ba90ea4a9bcbee730c196b20a287461307b46fa34c28af048d725fc41053cc345457d4970ba6daf2d46c1a331285bb5c3faacc01"
+)
+
+func TestKnownAnswersOfABackup(t *testing.T) {
+	dev, cert := signer(t, "kat")
+	b, err := SignBackup(dev, cert, ran())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := hex.EncodeToString(b.Body), backupKAT; got != want {
+		t.Errorf("the backup's bytes:\n got %s\nwant %s", got, want)
+	}
+	if got, want := hex.EncodeToString(b.Signature), backupSignatureKAT; got != want {
+		t.Errorf("the backup's signature:\n got %s\nwant %s", got, want)
+	}
+	if got, want := strings.Join(keysOf(t, b.Body), " "), "at bytes device files member network oldest seq sets skipped started uploaded v"; got != want {
+		t.Errorf("the backup's fields:\n got %s\nwant %s", got, want)
+	}
+	// A run that stopped part way says so, one that failed says so and
+	// nothing of a snapshot, and a device with a set never backed up
+	// leaves out since when all were.
+	for name, c := range map[string]struct {
+		change func(*Backup)
+		fields string
+	}{
+		"partial":             {func(b *Backup) { b.Partial = true }, "at bytes device files member network oldest partial seq sets skipped started uploaded v"},
+		"failed":              {func(b *Backup) { b.Failed, b.Files, b.Bytes, b.Uploaded, b.Skipped = true, 0, 0, 0, 0 }, "at bytes device failed files member network oldest seq sets skipped started uploaded v"},
+		"a set without a run": {func(b *Backup) { b.Oldest = time.Time{} }, "at bytes device files member network seq sets skipped started uploaded v"},
+	} {
+		st := ran()
+		c.change(&st)
+		s, err := SignBackup(dev, cert, st)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := strings.Join(keysOf(t, s.Body), " "); got != c.fields {
+			t.Errorf("%s, the fields:\n got %s\nwant %s", name, got, c.fields)
+		}
+	}
+}
+
+func TestVerifyOfABackup(t *testing.T) {
+	dev, cert := signer(t, "kat")
+	b, err := SignBackup(dev, cert, ran())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := b.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := Decode(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, err := back.Verify("kat"); err != nil || h.Seq != 12 || h.Device != dev.ID() {
+		t.Fatalf("a backup: %+v, %v", h, err)
+	}
+	if _, err := back.Verify("other"); err == nil {
+		t.Error("a backup was taken for another network")
+	}
+	st, err := back.Backup()
+	if err != nil || !st.Done() || st.Sets != 2 || st.Files != 5320 || st.Bytes != 42_000_000_000 || st.Uploaded != 310_000_000 || st.Skipped != 3 ||
+		!st.Started.Equal(time.Date(2026, 12, 7, 2, 1, 9, 0, time.UTC)) || !st.Oldest.Equal(time.Date(2026, 12, 7, 2, 5, 9, 0, time.UTC)) {
+		t.Fatalf("the backup read back: %+v, %v", st, err)
+	}
+	if !Known(KindBackup) {
+		t.Error("the program does not know the kind it signs")
+	}
+	// One kind's body under another kind's name does not read, either way.
+	swapped := *back
+	swapped.Kind = KindRestoreTest
+	swapped.Signature = dev.Sign(KindRestoreTest, swapped.Body)
+	if _, err := swapped.Verify("kat"); err == nil {
+		t.Error("a backup was taken for a restore test")
+	}
+	if _, err := back.RestoreTest(); err == nil {
+		t.Error("a backup was read as a restore test")
+	}
+	if _, err := back.Scrub(); err == nil {
+		t.Error("a backup was read as a scrub")
+	}
+	if _, err := swapped.Backup(); err == nil {
+		t.Error("what calls itself a restore test was read as a backup")
+	}
+	// A clock reads finer than a second and a statement's times are whole
+	// seconds: a run that began and ended within one second, on a device
+	// whose only set it is, signs and reads.
+	within := ran()
+	within.Started, within.At = within.At.Add(700*time.Millisecond), within.At.Add(900*time.Millisecond)
+	within.Oldest = within.At
+	if s, err := SignBackup(dev, cert, within); err != nil {
+		t.Errorf("a run within one second: %v", err)
+	} else if st, err := s.Backup(); err != nil || !st.Started.Equal(ran().At) || !st.Oldest.Equal(ran().At) || !st.At.Equal(ran().At) {
+		t.Errorf("a run within one second reads %+v, %v", st, err)
+	}
+	// Signed under another domain, it is nobody's backup.
+	other := *back
+	other.Signature = dev.Sign(KindScrub, other.Body)
+	if _, err := other.Verify("kat"); err == nil {
+		t.Error("a backup signed under the scrub's domain was taken")
+	}
+	// How a run ended.
+	for name, c := range map[string]struct {
+		change func(*Backup)
+		done   bool
+	}{"ended well": {func(*Backup) {}, true}, "partial": {func(b *Backup) { b.Partial = true }, false},
+		"failed": {func(b *Backup) { b.Failed, b.Files, b.Bytes, b.Uploaded, b.Skipped = true, 0, 0, 0, 0 }, false}} {
+		st := ran()
+		c.change(&st)
+		s, err := SignBackup(dev, cert, st)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got, err := s.Backup()
+		if err != nil || got.Done() != c.done {
+			t.Errorf("%s: done %v, %v", name, got.Done(), err)
+		}
+	}
+	// What is not signed, and what a reader refuses when someone signed
+	// it all the same.
+	for name, change := range map[string]func(*Backup){
+		"a run that failed and holds files":  func(b *Backup) { b.Failed = true },
+		"a run that failed and is partial":   func(b *Backup) { b.Failed, b.Partial, b.Files, b.Bytes, b.Uploaded, b.Skipped = true, true, 0, 0, 0, 0 },
+		"a count below zero":                 func(b *Backup) { b.Files = -1 },
+		"bytes below zero":                   func(b *Backup) { b.Uploaded = -5 },
+		"fewer sets than none":               func(b *Backup) { b.Sets = -1 },
+		"files skipped, fewer than none":     func(b *Backup) { b.Skipped = -1 },
+		"a run that failed with bytes alone": func(b *Backup) { b.Failed, b.Files, b.Uploaded, b.Skipped = true, 0, 0, 0 },
+		"a run that failed and sent bytes":   func(b *Backup) { b.Failed, b.Files, b.Bytes, b.Skipped = true, 0, 0, 0 },
+		"a run that failed and skipped":      func(b *Backup) { b.Failed, b.Files, b.Bytes, b.Uploaded = true, 0, 0, 0 },
+		"a run that ended before it began":   func(b *Backup) { b.Started = b.At.Add(time.Second) },
+		"a run that never began":             func(b *Backup) { b.Started = time.Time{} },
+		"a set backed up after the signing":  func(b *Backup) { b.Oldest = b.At.Add(time.Second) },
+	} {
+		st := ran()
+		change(&st)
+		if _, err := SignBackup(dev, cert, st); err == nil {
+			t.Errorf("%s: signed", name)
+		}
+		h, err := head(dev, cert, st.Head)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Head = h
+		forced, err := seal(dev, cert, KindBackup, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := forced.Verify("kat"); err == nil {
+			t.Errorf("%s: read", name)
+		}
+	}
+	// A field this version does not have is an error.
+	var m map[string]any
+	if err := identity.UnmarshalLenient(b.Body, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["set"] = "accounts"
+	body, err := identity.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := &Signed{Kind: KindBackup, Body: body, Signature: dev.Sign(KindBackup, body), Certificate: b.Certificate}
+	if _, err := named.Verify("kat"); err == nil {
+		t.Error("a backup that names its set was read")
+	}
+}

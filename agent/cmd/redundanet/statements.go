@@ -60,6 +60,30 @@ func restoreTestStatement(out *statement.Outbox, dev *identity.DeviceKey, cert *
 	})
 }
 
+// backupStatement signs what a run of a backup set did, for a hub that
+// asked for such statements, and keeps it until a hub says it has it. It
+// answers the statement as it is sent, or nothing when no hub asked. What
+// goes in is times, counts and sizes: not the set's name, not a folder,
+// not why a file was skipped. A run that failed is signed too: that a
+// backup was tried and did not end well is as much to know as that one
+// did.
+func backupStatement(out *statement.Outbox, dev *identity.DeviceKey, cert *identity.SignedCertificate, ran jobs.Ran) ([]byte, error) {
+	if !out.Wanted(statement.KindBackup) {
+		return nil, nil
+	}
+	return out.Add(statement.KindBackup, ran.At, func(seq uint64) ([]byte, error) {
+		st := statement.Backup{Head: statement.Head{Seq: seq, At: ran.At}, Started: ran.Started, Sets: ran.Sets, Oldest: ran.Oldest, Partial: ran.Partial, Failed: ran.Failed}
+		if r := ran.Result; r != nil {
+			st.Files, st.Bytes, st.Uploaded, st.Skipped = r.Snapshot.Files, r.Snapshot.Bytes, r.Snapshot.Uploaded, r.Snapshot.Skipped
+		}
+		s, err := statement.SignBackup(dev, cert, st)
+		if err != nil {
+			return nil, err
+		}
+		return s.Encode()
+	})
+}
+
 // signedStatement is a statement as it is sent, with its kind.
 type signedStatement struct {
 	kind   string

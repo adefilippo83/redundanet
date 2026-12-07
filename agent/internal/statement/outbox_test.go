@@ -167,4 +167,24 @@ func TestOutboxForgets(t *testing.T) {
 	if o := Open(dir, device); o.Waiting() != 512 {
 		t.Fatalf("%d on disk", o.Waiting())
 	}
+	// The most is of each kind: a kind the device signs often, later than
+	// all of those, pushes none of them out, and loses its own oldest.
+	if err := o.Held(map[string]uint64{KindRestoreTest: 0, KindBackup: 0}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 600; i++ {
+		if _, err := o.Add(KindBackup, now.Add(time.Minute), numbered); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := now.Add(time.Minute)
+	if got := texts(o.Pending(asked, later)); len(got) != 512 || got[0] != "statement 93" || got[len(got)-1] != "statement 604" {
+		t.Fatalf("after many of another kind: %d kept, from %q to %q", len(got), got[0], got[len(got)-1])
+	}
+	if got := texts(o.Pending(map[string]uint64{KindBackup: 0}, later)); len(got) != 512 || got[0] != "statement 89" || got[len(got)-1] != "statement 600" {
+		t.Fatalf("of the other kind: %d kept, from %q to %q", len(got), got[0], got[len(got)-1])
+	}
+	if o := Open(dir, device); o.Waiting() != 1024 {
+		t.Fatalf("%d on disk", o.Waiting())
+	}
 }

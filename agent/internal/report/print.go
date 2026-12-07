@@ -120,6 +120,50 @@ func Print(w io.Writer, r *Result) {
 		fmt.Fprintln(w, line)
 	}
 
+	fmt.Fprintln(w, "\nBACKUPS  as each device signed them, a run of one backup set each")
+	if devices, by := perDevice(r, statement.KindBackup); len(devices) == 0 {
+		fmt.Fprintln(w, "  none")
+	} else {
+		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(t, "  MEMBER\tDEVICE\tRUNS\tENDED WELL\tPARTIAL\tFAILED\tDAYS WITH ONE THAT ENDED WELL\tLAST THAT ENDED WELL\tITS SNAPSHOT\tSETS")
+		for _, d := range devices {
+			var runs, done, partial, failed int
+			days := map[string]bool{}
+			var last, good *statement.Backup
+			for _, c := range by[d] {
+				st, err := c.Signed.Backup()
+				if err != nil {
+					continue
+				}
+				runs++
+				switch {
+				case st.Failed:
+					failed++
+				case st.Partial:
+					partial++
+				default:
+					done++
+					days[dayOf(st.At)] = true
+					good = st
+				}
+				last = st
+			}
+			if last == nil {
+				continue
+			}
+			when, holds := "none", "-"
+			if good != nil {
+				when, holds = moment(good.At), fmt.Sprintf("%d files, %s", good.Files, size(good.Bytes))
+			}
+			sets := fmt.Sprintf("%d, not every one backed up yet", last.Sets)
+			if !last.Oldest.IsZero() {
+				sets = fmt.Sprintf("%d, each backed up since %s", last.Sets, moment(last.Oldest))
+			}
+			fmt.Fprintf(t, "  %s\t%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", n.member(last.Member), d.Short(), runs, done, partial, failed, len(days), when, holds, sets)
+		}
+		_ = t.Flush()
+	}
+
 	fmt.Fprintln(w, "\nRESTORE TESTS  as each device signed them")
 	if devices, by := perDevice(r, statement.KindRestoreTest); len(devices) == 0 {
 		fmt.Fprintln(w, "  none")
