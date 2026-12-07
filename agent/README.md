@@ -609,7 +609,8 @@ one names a listed storage device.
   test adds `snapshot_at`, `sets`, `sets_tested`, `files`, `bytes`,
   `sampled`, `read`, `read_bytes`, `compared`, `failed`, and, from a test
   that walks through the data, `cycle_since`, `cycle_files`,
-  `cycle_bytes` and `cycle_days`: since when the walk runs, what was read
+  `cycle_bytes` and `cycle_days`: since when the walk runs, which is when
+  the test that began it began and never later than `at`, what was read
   back since then, and the days a walk is meant to take. From a walking
   test `files` and `bytes` are what the walk goes through, the files
   stored as objects of their own; from a test of a sample they are the
