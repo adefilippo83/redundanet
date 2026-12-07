@@ -1,9 +1,11 @@
 package collector
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // the placement table, pure Go
@@ -29,6 +31,13 @@ const (
 
 type placement struct {
 	db *sql.DB
+	// writes counts what this program wrote into the tables a computation
+	// reads, and last is the last computation with what it was made for:
+	// see computed. Both are the collector's, under its lock.
+	writes uint64
+	last   *computed
+	// passes counts the times the table was read through, for the tests.
+	passes int
 }
 
 // objectKey names an object: one owner's under a storage index. Members
@@ -299,12 +308,17 @@ func (p *placement) apply(device identity.Key, sc *wire.ShareCensus, now time.Ti
 		ON CONFLICT (device) DO UPDATE SET generation = excluded.generation, updated = excluded.updated`, device[:], g, ts); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	p.writes++
+	return nil
 }
 
 // forget drops everything a device reported: it was retired from the
 // manifest, so its shares count no more.
 func (p *placement) forget(device identity.Key) error {
+	p.writes++
 	for _, q := range []string{`DELETE FROM shares WHERE device = ?`, `DELETE FROM tombstones WHERE device = ?`, `DELETE FROM devices WHERE device = ?`} {
 		if _, err := p.db.Exec(q, device[:]); err != nil {
 			return err
@@ -415,12 +429,132 @@ type Conversion struct {
 // encodingOf is "k-of-n".
 func encodingOf(k, n int) string { return fmt.Sprintf("%d-of-%d", k, n) }
 
-// compute walks the table once and classifies every object. alive lists
-// the storage servers whose shares count, servers is how many there are;
-// a dead, retired or never-seen server's rows are skipped. enc is the
-// manifest's encoding and conv its transition, nil without one.
+// A computation reads every share the table holds, which on a grid of a
+// hundred and fifty thousand objects is seconds of a small server's time.
+// The page asks for one, and the repair scheduler for one every minute,
+// and most of the time nothing has changed between two of them. So the
+// last one is kept with what it was made for, and stands while all of
+// that holds:
+//
+//   - nothing was written to the table. Three counts say so: the writes
+//     this program made; the rows the database says its connection
+//     changed, which also sees a write made past this program's own
+//     functions; and the database's own version of the file, which moves
+//     when anything else wrote to it, a person mending it by hand
+//     included;
+//   - the same servers count, and as many;
+//   - the manifest's encoding and its transition are the same, and the
+//     transition's deadline has not passed since;
+//   - no object has grown out of its quiescence window, which is the one
+//     thing the clock alone changes.
+//
+// What is handed out of a kept computation is the same list of objects,
+// which nobody changes, and a copy of the summary, which the collector
+// adds to.
+type computed struct {
+	written
+	alive   string // the servers that count, their keys in order
+	servers int
+	enc     manifest.Encoding
+	conv    manifest.Transition
+	hasConv bool
+	// counting says the transition's deadline had passed.
+	counting bool
+	at       time.Time // when it was made
+	until    time.Time // the moment the first quiescing object is due; zero when none is
+
+	objects []Object
+	grid    Grid
+	// usage is what every server accounts to each owner under each
+	// encoding, dead or not: bytes, and the objects it holds a share of.
+	usage map[usageKey]usageSum
+}
+
+type usageKey struct {
+	owner identity.Key
+	k, nn int
+}
+
+type usageSum struct {
+	bytes   int64
+	objects int
+}
+
+// written is the three counts of what was written to the table.
+type written struct {
+	writes  uint64 // by this program's own functions
+	changes int64  // rows this connection changed
+	version int64  // the file's version, which another writer moves
+}
+
+func (p *placement) stamp() (written, error) {
+	w := written{writes: p.writes}
+	if err := p.db.QueryRow(`SELECT total_changes()`).Scan(&w.changes); err != nil {
+		return w, err
+	}
+	err := p.db.QueryRow(`PRAGMA data_version`).Scan(&w.version)
+	return w, err
+}
+
+// counts says the servers that count as one text: their keys in order.
+func counts(alive map[identity.Key]bool) string {
+	keys := make([]string, 0, len(alive))
+	for k, is := range alive {
+		if is {
+			keys = append(keys, string(k[:]))
+		}
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, "")
+}
+
+// copyOf is a summary the caller may add to without changing the kept
+// one.
+func (g *Grid) copyOf() *Grid {
+	out := *g
+	out.Copies = make(map[string]int, len(g.Copies))
+	for k, v := range g.Copies {
+		out.Copies[k] = v
+	}
+	if g.Conversion != nil {
+		c := *g.Conversion
+		out.Conversion = &c
+	}
+	return &out
+}
+
+// compute classifies every object of the table. alive lists the storage
+// servers whose shares count, servers is how many there are; a dead,
+// retired or never-seen server's rows are skipped. enc is the manifest's
+// encoding and conv its transition, nil without one.
+//
+// It reads the table once, and not at all when the last computation still
+// stands: see computed. The objects it answers are not the caller's to
+// change.
 func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers int, enc manifest.Encoding, conv *manifest.Transition) ([]Object, *Grid, error) {
-	rows, err := p.db.Query(`SELECT device, si, n, owner, size, k, nn, dhash FROM shares ORDER BY si, owner, n, device`)
+	want := computed{alive: counts(alive), servers: servers, enc: enc}
+	if conv != nil {
+		want.conv, want.hasConv = *conv, true
+		if d, err := conv.DeadlineTime(); err == nil && !now.Before(d) {
+			want.counting = true
+		}
+	}
+	var err error
+	if want.written, err = p.stamp(); err != nil {
+		return nil, nil, err
+	}
+	if c := p.last; c != nil && c.written == want.written && c.alive == want.alive && c.servers == want.servers &&
+		c.enc == want.enc && c.hasConv == want.hasConv && c.conv == want.conv && c.counting == want.counting &&
+		!now.Before(c.at) && (c.until.IsZero() || now.Before(c.until)) {
+		return c.objects, c.grid.copyOf(), nil
+	}
+	p.last = nil
+	p.passes++
+
+	// Every share, in the order the table has them, which costs the
+	// database no sorting: the objects are put in order here. A row of a
+	// server that does not count is kept for the usage and marked.
+	rows, err := p.db.Query(`SELECT device, si, n, owner, size, k, nn, dhash FROM shares`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -431,11 +565,12 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		k, nn  int
 		dhash  [32]byte
 		owner  identity.Key
+		counts bool
 	}
 	bySI := map[objectKey][]row{}
-	var order []objectKey
+	usage := map[usageKey]usageSum{}
 	for rows.Next() {
-		var dev, si, owner, dhash []byte
+		var dev, si, owner, dhash sql.RawBytes
 		var r row
 		var n int
 		if err := rows.Scan(&dev, &si, &n, &owner, &r.size, &r.k, &r.nn, &dhash); err != nil {
@@ -446,20 +581,58 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		copy(r.owner[:], owner)
 		copy(r.dhash[:], dhash)
 		r.n = uint8(n)
-		if !alive[r.device] {
-			continue
-		}
+		r.counts = alive[r.device]
 		key := objectKey{Owner: r.owner}
 		copy(key.StorageIndex[:], si)
-		if _, ok := bySI[key]; !ok {
-			order = append(order, key)
-		}
 		bySI[key] = append(bySI[key], r)
+		u := usage[usageKey{r.owner, r.k, r.nn}]
+		u.bytes += r.size
+		usage[usageKey{r.owner, r.k, r.nn}] = u
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
+	// The objects by storage index and owner, and each one's shares by
+	// number and server: the order the database gave them in when it was
+	// asked to sort.
+	order := make([]objectKey, 0, len(bySI))
+	for key, rs := range bySI {
+		sort.Slice(rs, func(i, j int) bool {
+			if rs[i].n != rs[j].n {
+				return rs[i].n < rs[j].n
+			}
+			return bytes.Compare(rs[i].device[:], rs[j].device[:]) < 0
+		})
+		// An owner's objects under an encoding: one for each storage
+		// index a server, dead or not, holds a share of under it.
+		for i, r := range rs {
+			first := true
+			for _, before := range rs[:i] {
+				if before.k == r.k && before.nn == r.nn {
+					first = false
+					break
+				}
+			}
+			if first {
+				u := usage[usageKey{key.Owner, r.k, r.nn}]
+				u.objects++
+				usage[usageKey{key.Owner, r.k, r.nn}] = u
+			}
+		}
+		for _, r := range rs {
+			if r.counts {
+				order = append(order, key)
+				break
+			}
+		}
+	}
+	sort.Slice(order, func(i, j int) bool {
+		if c := bytes.Compare(order[i].StorageIndex[:], order[j].StorageIndex[:]); c != 0 {
+			return c < 0
+		}
+		return bytes.Compare(order[i].Owner[:], order[j].Owner[:]) < 0
+	})
 	// A tombstone is one server's word, like every census row. Which
 	// servers report one, for which owner and descriptor, is kept apart
 	// until the object is known: see tombstoned.
@@ -474,7 +647,7 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		return nil, nil, err
 	}
 	for rows.Next() {
-		var dev, si, owner, dhash []byte
+		var dev, si, owner, dhash sql.RawBytes
 		if err := rows.Scan(&dev, &si, &owner, &dhash); err != nil {
 			rows.Close()
 			return nil, nil, err
@@ -491,6 +664,9 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		tomb[key] = append(tomb[key], t)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
 	history := map[objectKey]struct {
 		lastChange int64
 		reached    bool
@@ -500,7 +676,7 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		return nil, nil, err
 	}
 	for rows.Next() {
-		var owner, si []byte
+		var owner, si sql.RawBytes
 		var h struct {
 			lastChange int64
 			reached    bool
@@ -515,16 +691,20 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		history[key] = h
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
 
 	g := &Grid{Servers: servers, Copies: map[string]int{}}
 	if conv != nil {
-		g.Conversion = &Conversion{From: encodingOf(conv.From.K, conv.From.N), To: encodingOf(conv.To.K, conv.To.N), Deadline: conv.Deadline}
-		if d, err := conv.DeadlineTime(); err == nil && !now.Before(d) {
-			g.Conversion.Counting = true
-		}
+		g.Conversion = &Conversion{From: encodingOf(conv.From.K, conv.From.N), To: encodingOf(conv.To.K, conv.To.N), Deadline: conv.Deadline, Counting: want.counting}
 	}
 	var objects []Object
+	if len(order) > 0 {
+		objects = make([]Object, 0, len(order))
+	}
 	var reachedNow []objectKey
+	var until time.Time
 	for _, key := range order {
 		rs := bySI[key]
 		si := key.StorageIndex
@@ -533,6 +713,9 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		// server cannot outvote the others by reporting more shares.
 		votes := map[[32]byte]map[identity.Key]bool{}
 		for _, r := range rs {
+			if !r.counts {
+				continue
+			}
 			if votes[r.dhash] == nil {
 				votes[r.dhash] = map[identity.Key]bool{}
 			}
@@ -549,7 +732,7 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		distinct := map[uint8]bool{}
 		total := 0
 		for _, r := range rs {
-			if r.dhash != best {
+			if !r.counts || r.dhash != best {
 				continue
 			}
 			o.Owner, o.K, o.N = r.owner, r.k, r.nn
@@ -611,6 +794,11 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 			o.Need = "repair"
 		default:
 			o.Need = "quiescing"
+			// The clock alone makes it due: what is kept of this
+			// computation stands until the first of them is.
+			if due := o.LastChange.Add(quiescence); until.IsZero() || due.Before(until) {
+				until = due
+			}
 		}
 		objects = append(objects, o)
 		g.Objects++
@@ -669,8 +857,15 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		if err := tx.Commit(); err != nil {
 			return nil, nil, err
 		}
+		// What was just written is in the objects already: the count is
+		// taken after it, so that this computation stands.
+		if want.written, err = p.stamp(); err != nil {
+			return nil, nil, err
+		}
 	}
-	return objects, g, nil
+	want.at, want.until, want.objects, want.grid, want.usage = now, until, objects, *g, usage
+	p.last = &want
+	return objects, g.copyOf(), nil
 }
 
 // usage sums what every storage node accounts to each owner, and the
@@ -679,8 +874,30 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 // With an encoding being retired before its deadline, its shares are
 // accounted at zero, as the servers do, and reported apart; the objects
 // still under it are counted per owner.
+//
+// The sums are the last computation's while the table is as it was then,
+// and asked of the database otherwise.
 func (p *placement) usage(old *manifest.Encoding, counting bool) (bytes, oldBytes map[identity.Key]int64, objects, oldObjects map[identity.Key]int, err error) {
 	bytes, oldBytes, objects, oldObjects = map[identity.Key]int64{}, map[identity.Key]int64{}, map[identity.Key]int{}, map[identity.Key]int{}
+	add := func(key identity.Key, k, nn int, b int64, n int) {
+		objects[key] += n
+		if old != nil && k == old.K && nn == old.N {
+			oldBytes[key] += b
+			oldObjects[key] += n
+			if !counting {
+				return
+			}
+		}
+		bytes[key] += b
+	}
+	if c := p.last; c != nil {
+		if now, err := p.stamp(); err == nil && c.written == now {
+			for u, sum := range c.usage {
+				add(u.owner, u.k, u.nn, sum.bytes, sum.objects)
+			}
+			return bytes, oldBytes, objects, oldObjects, nil
+		}
+	}
 	rows, err := p.db.Query(`SELECT owner, k, nn, SUM(size), COUNT(DISTINCT si) FROM shares GROUP BY owner, k, nn`)
 	if err != nil {
 		return nil, nil, nil, nil, err
@@ -696,15 +913,7 @@ func (p *placement) usage(old *manifest.Encoding, counting bool) (bytes, oldByte
 		}
 		var key identity.Key
 		copy(key[:], owner)
-		objects[key] += n
-		if old != nil && k == old.K && nn == old.N {
-			oldBytes[key] += b
-			oldObjects[key] += n
-			if !counting {
-				continue
-			}
-		}
-		bytes[key] += b
+		add(key, k, nn, b, n)
 	}
 	return bytes, oldBytes, objects, oldObjects, rows.Err()
 }

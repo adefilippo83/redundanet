@@ -299,6 +299,7 @@ a live network, and `object check CAP` from any device of the owner
 prints the storage index and the holders to pick from.
 The collector serves the status page and `status.json` on
 `--status`, both from one status computed at most once in thirty seconds, counted from when it was ready: a request is answered from the last status at once while the next is computed, and waits only when the last is older than two minutes.
+A status, and the repair scheduler's round every minute, classify every object of the placement table. That takes one reading of the table, the usage summed in the same reading, and the result is kept: it is answered again without reading anything while nothing was written to the table, the same servers count, the manifest's encoding and transition are the same, and no object has grown out of its quiescence window. On a table of 150,000 objects that is about a second of a laptop's time when something changed, where it was three for every status, and none when nothing did. `BenchmarkPlacement` in `internal/collector` measures it, and `TestOneReadingSaysWhatTwoSaid` holds the result to what the two readings before it gave.
 It takes nothing from another host and sends the page nowhere.
 A hub entry in the manifest names its QUIC relay as `relay: host:port` and,
 when its TLS carrier is not on port 443 of the same host, `tcp: host:port`.

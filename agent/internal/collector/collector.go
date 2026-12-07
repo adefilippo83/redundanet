@@ -193,7 +193,10 @@ func (c *Collector) RecordShares(peer identity.Peer, sc *wire.ShareCensus) {
 }
 
 // Objects classifies every object the placement table knows, with the
-// grid summary: what the repair scheduler and the page work from.
+// grid summary: what the repair scheduler and the page work from. The
+// objects are the ones kept from the last reading of the table while
+// nothing changed, and not the caller's to change; the summary is the
+// caller's own.
 func (c *Collector) Objects() ([]Object, *Grid, error) {
 	now := c.cfg.Now()
 	m := c.cfg.Manifest()
@@ -511,14 +514,16 @@ func (c *Collector) Status() Status {
 			counting = true
 		}
 	}
-	usedBytes, oldBytes, usedObjects, oldObjects, err := c.pl.usage(old, counting)
-	if err != nil {
-		c.log.Warn("usage not computed", "err", err)
-	}
 	alive, servers := c.aliveServers(now, m)
 	objects, grid, err := c.pl.compute(now, alive, servers, enc, conv)
 	if err != nil {
 		c.log.Warn("placement not computed", "err", err)
+	}
+	// After the placement: the usage is then summed in the same reading
+	// of the table.
+	usedBytes, oldBytes, usedObjects, oldObjects, err := c.pl.usage(old, counting)
+	if err != nil {
+		c.log.Warn("usage not computed", "err", err)
 	}
 	if grid != nil && m != nil {
 		grid.RepairRunning, grid.RepairDone, grid.RepairFailed = c.taskCounts(now)

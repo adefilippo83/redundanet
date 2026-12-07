@@ -1,0 +1,300 @@
+package collector
+
+import (
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/manifest"
+)
+
+// The computation of the placement as it was until agent 3.0.51, kept as
+// it was: two queries over the whole table for every status, the shares
+// sorted by the database. What replaced it reads the table once and keeps
+// the result while nothing changed; the tests hold it to what this says,
+// object for object, on tables made at random.
+
+func (p *placement) computeReference(now time.Time, alive map[identity.Key]bool, servers int, enc manifest.Encoding, conv *manifest.Transition) ([]Object, *Grid, error) {
+	rows, err := p.db.Query(`SELECT device, si, n, owner, size, k, nn, dhash FROM shares ORDER BY si, owner, n, device`)
+	if err != nil {
+		return nil, nil, err
+	}
+	type row struct {
+		device identity.Key
+		n      uint8
+		size   int64
+		k, nn  int
+		dhash  [32]byte
+		owner  identity.Key
+	}
+	bySI := map[objectKey][]row{}
+	var order []objectKey
+	for rows.Next() {
+		var dev, si, owner, dhash []byte
+		var r row
+		var n int
+		if err := rows.Scan(&dev, &si, &n, &owner, &r.size, &r.k, &r.nn, &dhash); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		copy(r.device[:], dev)
+		copy(r.owner[:], owner)
+		copy(r.dhash[:], dhash)
+		r.n = uint8(n)
+		if !alive[r.device] {
+			continue
+		}
+		key := objectKey{Owner: r.owner}
+		copy(key.StorageIndex[:], si)
+		if _, ok := bySI[key]; !ok {
+			order = append(order, key)
+		}
+		bySI[key] = append(bySI[key], r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	// A tombstone is one server's word, like every census row. Which
+	// servers report one, for which owner and descriptor, is kept apart
+	// until the object is known: see tombstoned.
+	type tombRow struct {
+		device identity.Key
+		owner  identity.Key
+		dhash  [32]byte
+	}
+	tomb := map[objectKey][]tombRow{}
+	rows, err = p.db.Query(`SELECT device, si, owner, dhash FROM tombstones`)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		var dev, si, owner, dhash []byte
+		if err := rows.Scan(&dev, &si, &owner, &dhash); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		var t tombRow
+		copy(t.device[:], dev)
+		copy(t.owner[:], owner)
+		copy(t.dhash[:], dhash)
+		if !alive[t.device] {
+			continue
+		}
+		key := objectKey{Owner: t.owner}
+		copy(key.StorageIndex[:], si)
+		tomb[key] = append(tomb[key], t)
+	}
+	rows.Close()
+	history := map[objectKey]struct {
+		lastChange int64
+		reached    bool
+	}{}
+	rows, err = p.db.Query(`SELECT owner, si, last_change, reached FROM objects_owned`)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		var owner, si []byte
+		var h struct {
+			lastChange int64
+			reached    bool
+		}
+		if err := rows.Scan(&owner, &si, &h.lastChange, &h.reached); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		var key objectKey
+		copy(key.Owner[:], owner)
+		copy(key.StorageIndex[:], si)
+		history[key] = h
+	}
+	rows.Close()
+
+	g := &Grid{Servers: servers, Copies: map[string]int{}}
+	if conv != nil {
+		g.Conversion = &Conversion{From: encodingOf(conv.From.K, conv.From.N), To: encodingOf(conv.To.K, conv.To.N), Deadline: conv.Deadline}
+		if d, err := conv.DeadlineTime(); err == nil && !now.Before(d) {
+			g.Conversion.Counting = true
+		}
+	}
+	var objects []Object
+	var reachedNow []objectKey
+	for _, key := range order {
+		rs := bySI[key]
+		si := key.StorageIndex
+		// The descriptor the holders agree on: the one most servers
+		// report. A server has one vote however many rows it sends, so one
+		// server cannot outvote the others by reporting more shares.
+		votes := map[[32]byte]map[identity.Key]bool{}
+		for _, r := range rs {
+			if votes[r.dhash] == nil {
+				votes[r.dhash] = map[identity.Key]bool{}
+			}
+			votes[r.dhash][r.device] = true
+		}
+		var best [32]byte
+		bestN := -1
+		for h, devs := range votes {
+			if n := len(devs); n > bestN || (n == bestN && string(h[:]) < string(best[:])) {
+				best, bestN = h, n
+			}
+		}
+		o := Object{StorageIndex: si, Hash: best, Holders: map[identity.Key][]uint8{}, Conflict: len(votes) > 1}
+		distinct := map[uint8]bool{}
+		total := 0
+		for _, r := range rs {
+			if r.dhash != best {
+				continue
+			}
+			o.Owner, o.K, o.N = r.owner, r.k, r.nn
+			if r.size > o.Size {
+				o.Size = r.size
+			}
+			o.Holders[r.device] = append(o.Holders[r.device], r.n)
+			distinct[r.n] = true
+			total++
+			g.Bytes += r.size
+		}
+		for n := range distinct {
+			o.Shares = append(o.Shares, n)
+		}
+		sort.Slice(o.Shares, func(i, j int) bool { return o.Shares[i] < o.Shares[j] })
+		for n := 0; n < o.N; n++ {
+			if !distinct[uint8(n)] {
+				o.Missing = append(o.Missing, uint8(n))
+			}
+		}
+		// Deleted, for the hub, is what most of the servers concerned say:
+		// those that hold a share of the object and those that report a
+		// tombstone for this owner and this descriptor. One server's
+		// tombstone does not take an object out of repair; a real deletion
+		// that has reached only a minority shows as under-placed until the
+		// owner's next cleanup has sent the token to the rest, and a repair
+		// scheduled meanwhile is refused by the servers that have it.
+		concerned := map[identity.Key]bool{}
+		for dev := range o.Holders {
+			concerned[dev] = true
+		}
+		reporting := map[identity.Key]bool{}
+		for _, t := range tomb[key] {
+			if t.owner == o.Owner && t.dhash == best {
+				concerned[t.device] = true
+				reporting[t.device] = true
+			}
+		}
+		o.Tombstoned = 2*len(reporting) > len(concerned)
+		o.Spread = len(o.Holders)
+		o.Target = min(o.N, servers)
+		o.Placed = len(o.Shares) == o.N && o.Spread >= o.Target
+		o.Readable = len(o.Shares) >= o.K
+		if total > o.N {
+			o.Surplus = total - o.N
+		}
+		h := history[key]
+		o.Reached = h.reached
+		o.LastChange = time.Unix(h.lastChange, 0)
+		if o.Placed && !h.reached {
+			o.Reached = true
+			reachedNow = append(reachedNow, key)
+		}
+		switch {
+		case o.Tombstoned, o.Placed:
+		case o.Reached:
+			o.Need = "repair" // it had every share: a server died or a share failed its check
+		case now.Sub(o.LastChange) >= quiescence:
+			o.Need = "repair"
+		default:
+			o.Need = "quiescing"
+		}
+		objects = append(objects, o)
+		g.Objects++
+		// A deleted object is neither placed nor under-placed: it counts
+		// as tombstoned while a server still reports a share of it, and a
+		// record kept after the purge is bookkeeping.
+		if o.Tombstoned {
+			g.Tombstoned++
+			continue
+		}
+		if c := g.Conversion; c != nil {
+			c.Objects++
+			if o.K == enc.K && o.N == enc.N {
+				c.Converted++
+			} else {
+				c.OldBytes += o.Size * int64(len(o.Shares))
+			}
+		}
+		g.Copies[fmt.Sprint(len(o.Shares))]++
+		if o.Placed {
+			g.Placed++
+		} else {
+			g.UnderPlaced++
+		}
+		if !o.Readable {
+			g.Unreadable++
+		}
+		if o.Surplus > 0 {
+			g.Surplus++
+		}
+		if o.Conflict {
+			g.Conflicts++
+		}
+		switch o.Need {
+		case "quiescing":
+			g.Quiescing++
+		case "repair":
+			if o.Readable {
+				g.Repair++
+			} else {
+				g.BeyondRepair++
+			}
+		}
+	}
+	if len(reachedNow) > 0 {
+		tx, err := p.db.Begin()
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, key := range reachedNow {
+			if _, err := tx.Exec(`UPDATE objects_owned SET reached = 1 WHERE owner = ? AND si = ?`, key.Owner[:], key.StorageIndex[:]); err != nil {
+				_ = tx.Rollback()
+				return nil, nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, nil, err
+		}
+	}
+	return objects, g, nil
+}
+
+func (p *placement) usageReference(old *manifest.Encoding, counting bool) (bytes, oldBytes map[identity.Key]int64, objects, oldObjects map[identity.Key]int, err error) {
+	bytes, oldBytes, objects, oldObjects = map[identity.Key]int64{}, map[identity.Key]int64{}, map[identity.Key]int{}, map[identity.Key]int{}
+	rows, err := p.db.Query(`SELECT owner, k, nn, SUM(size), COUNT(DISTINCT si) FROM shares GROUP BY owner, k, nn`)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var owner []byte
+		var k, nn int
+		var b int64
+		var n int
+		if err := rows.Scan(&owner, &k, &nn, &b, &n); err != nil {
+			return nil, nil, nil, nil, err
+		}
+		var key identity.Key
+		copy(key[:], owner)
+		objects[key] += n
+		if old != nil && k == old.K && nn == old.N {
+			oldBytes[key] += b
+			oldObjects[key] += n
+			if !counting {
+				continue
+			}
+		}
+		bytes[key] += b
+	}
+	return bytes, oldBytes, objects, oldObjects, rows.Err()
+}
