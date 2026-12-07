@@ -150,6 +150,14 @@ func TestWalkGoesThroughEverything(t *testing.T) {
 			v.Bytes != want.bytes || v.Tested != want.sets || v.Snapshot == "" || !v.SnapshotAt.Equal(w.snaps[0].Started) {
 			t.Fatalf("test %d read %q: %+v", i+1, got, v)
 		}
+		// Each file is noted with the moment the test began, though the
+		// clock moved on between them: nothing is noted after it.
+		if got := w.read(v.At); got != want.read {
+			t.Fatalf("test %d, which began at %s, noted then %q", i+1, v.At, got)
+		}
+		if got := w.read(v.At.Add(time.Second)); got != "" {
+			t.Fatalf("test %d, which began at %s, noted later %q", i+1, v.At, got)
+		}
 	}
 	// A test with all the time there is reads each file once and stops.
 	began := w.at.Add(time.Hour)
@@ -167,9 +175,9 @@ func TestWalkGoesThroughEverything(t *testing.T) {
 func TestWalkEnds(t *testing.T) {
 	w := newWalked(t)
 	w.set("docs", map[string]int{"a": 1000, "b": 1000, "c": 1000, "d": 1000, "e": 1000, "f": 1000, "g": 1000, "h": 1000})
-	// Ten minutes, with a clock that moves a minute each time it is read:
-	// once at the start, twice for each file.
-	v, err := w.run(WalkOptions{Min: 1, For: 10 * time.Minute}, time.Minute)
+	// Ten minutes, with a clock that moves two minutes each time it is
+	// read: once at the start and once after each file.
+	v, err := w.run(WalkOptions{Min: 1, For: 10 * time.Minute}, 2*time.Minute)
 	if err != nil || v.Sampled != 5 {
 		t.Fatalf("ten minutes at two minutes a file: %+v, %v", v, err)
 	}
@@ -187,6 +195,30 @@ func TestWalkEnds(t *testing.T) {
 	v, err = w.run(WalkOptions{Min: 4, For: time.Hour, Share: 0.01}, time.Second)
 	if err != nil || v.Sampled != 4 {
 		t.Fatalf("four files whatever the share: %+v, %v", v, err)
+	}
+}
+
+// A clock set back while a test runs does not make the test read a file
+// twice: what it read is noted with the moment it began, and a file noted
+// then is one this very test read.
+func TestWalkOnAClockSetBack(t *testing.T) {
+	w := newWalked(t)
+	w.set("docs", map[string]int{"a": 1000, "b": 1000, "c": 1000})
+	began := w.at.Add(time.Hour)
+	readings := 0
+	v, err := Walk(context.Background(), w.eng, w.db, w.snaps, WalkOptions{Min: 100, For: time.Hour, Now: func() time.Time {
+		// The first reading is the test's beginning; every later one is
+		// a day before it.
+		if readings++; readings == 1 {
+			return began
+		}
+		return began.Add(-24 * time.Hour)
+	}})
+	if err != nil || v.Sampled != 3 || v.Verified != 3 || len(v.Failed) != 0 || !v.At.Equal(began) {
+		t.Fatalf("three files on a clock set back: %+v, %v", v, err)
+	}
+	if got := w.read(began); got != "docs/a docs/b docs/c" {
+		t.Fatalf("noted with the test's beginning: %q", got)
 	}
 }
 

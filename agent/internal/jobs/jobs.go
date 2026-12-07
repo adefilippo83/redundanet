@@ -1071,6 +1071,15 @@ func (r *Runner) verify(ctx context.Context) {
 			r.mu.Unlock()
 		} else if v != nil {
 			told.Walk = r.coverage(snaps)
+			// A walk did not begin after the test that tells of it. A
+			// test notes what it reads back at the moment it began, so
+			// the walk it begins has that moment; the count says a later
+			// one when the test read nothing back, which makes the walk
+			// begin as the count is made, or when the clock was set
+			// back since the files were read.
+			if at := v.At.UTC().Truncate(time.Second); told.Walk.Since.After(at) {
+				told.Walk.Since = at
+			}
 			told.Files, told.Bytes = told.Walk.Files, told.Walk.Bytes
 		}
 		if err != nil {
