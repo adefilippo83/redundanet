@@ -42,7 +42,7 @@ The binary, package by package:
 | `internal/snapshot` | The snapshot format (phase 2, M4): directory objects with versioned entries (file, directory, symlink, skipped; inline bytes under 256 B; chunk capabilities above 64 MiB), the index object listing a device's snapshots, and retention | Done, with tests |
 | `internal/backup` | The backup job against the engine interface: scan with the per-platform change key, the rolling re-hash and the rolling confirmation (unchanged files' objects asked of the servers every two weeks, stored again when fewer than k shares are left and no more servers are silent than the encoding spares shares), default excludes, per-file failures counted and listed, dedup through the local database and the engine, chunking, directory and index objects bottom-up, the root published even after an interruption as a partial snapshot; the change-detection key with the file id and change time on every platform (a handle per file on Windows), cloud placeholders skipped and counted (iCloud's evicted files on macOS, OneDrive's online-only files on Windows), the privacy probe that reports a folder the service cannot read with the setting to change before a run, default excludes for macOS, Windows and Linux, and the progress of a run: a count before it (names, sizes and the scan cache, no contents, given up after ten minutes), then a percentage that weighs everything the run does by about the time it takes and moves while an object is sent, with the time left from the pace observed | Done, with tests on the fake engine |
 | `internal/restore` | List a member's device roots and indexes, browse a snapshot without fetching what is not asked for, restore through a root opened on the target folder (no name, `..` or symlink takes a write out of it) with temporary names and renames, mtime and permission bits after the data, name mapping and a report that is complete with exceptions, and the unattended restore test, which walks: the files no test read back for longest, from every set's newest snapshot, each reached through the snapshot's directories, for a bounded time | Done, with tests |
-| `internal/statement` | What a device signs about itself for a hub that asks for it: the statement of a restore test (counts, sizes and times under the domain `restore-test`, with the device's certificate), a storage server's of one day's scrub (`scrub`) and of what it holds per member (`share-inventory`), their check, and the outbox, `statements.json`, that keeps what no hub acknowledged and the next number of each kind | Done, with tests and known answers |
+| `internal/statement` | What a device signs about itself for a hub that asks for it: the statement of a run of a backup set (`backup`: times, counts, sizes and how the run ended) and of a restore test (counts, sizes and times under the domain `restore-test`, with the device's certificate), a storage server's of one day's scrub (`scrub`) and of what it holds per member (`share-inventory`), their check, and the outbox, `statements.json`, that keeps what no hub acknowledged and the next number of each kind | Done, with tests and known answers |
 | `internal/report` | A hub's monthly evidence report, for whoever has to check one: the record a hub signs under the domain `evidence-report`, the tar file it travels in with the manifests and the statements, and `Verify`, which checks all of it against the operator keys the reader trusts and reads nothing else. `redundanet report verify` prints the result. No hub of this program writes a report: `Seal` and `Write` are there for the tests and for a hub that does | Done, with tests and a known answer |
 | `internal/jobs` | The agent's job runner: `backup.yaml` with the sets, the schedule (daily runs, weekly restore test), one run at a time, restore in the background, and the status the page and the census show | Done, with tests |
 | `internal/semver` | Version strings: MAJOR.MINOR.PATCH with an optional pre-release suffix such as `-alpha.1`, ordered as Semantic Versioning orders them, shared by the release index, the manifest's `min_version` and the running-version check | Done, with tests |
@@ -593,12 +593,19 @@ one names a listed storage device.
   inviter's device under the domains `invite` and `invite-confirmation`; the
   manifest keeps the nonce, the expiry and both signatures in `vouched_by`.
 - Statements: a deterministic CBOR record signed by a device under the
-  domain that is its kind's name: `restore-test`, `scrub`,
+  domain that is its kind's name: `backup`, `restore-test`, `scrub`,
   `share-inventory`. It travels as
   `{kind, body, signature, certificate}`: the body is the bytes that were
   signed, the certificate the device's, signed by its member. Every body
   begins with `v` (1), `network`, `member`, `device`, `seq` (one higher
-  with each statement of the kind from the device) and `at`; a restore
+  with each statement of the kind from the device) and `at`. A `backup`,
+  one for each run of a backup set, adds `started` (the moment the run's
+  snapshot is known by), `sets` (the device's backup sets), `oldest`
+  (the oldest of the sets' last runs that ended well, absent while a
+  set has none), `files`, `bytes`, `uploaded` and `skipped` of the run's
+  snapshot, and `partial` or `failed` when the run did not end well: a
+  partial run published what it had stored, a failed one ended in an
+  error and its counts are zero. It names no set. A restore
   test adds `snapshot_at`, `sets`, `sets_tested`, `files`, `bytes`,
   `sampled`, `read`, `read_bytes`, `compared`, `failed`, and, from a test
   that walks through the data, `cycle_since`, `cycle_files`,
@@ -615,8 +622,9 @@ one names a listed storage device.
   shares in the order of storage index and share number, each as the 16
   bytes of the index, one byte of the number and the 32 bytes of the
   descriptor hash. Times are whole seconds. A reader takes
-  a version it knows and no field beyond it; `TestKnownAnswers` in
-  `internal/statement` pins the bytes and the signature. On the channel a
+  a version it knows and no field beyond it; `TestKnownAnswers`,
+  `TestKnownAnswersOfABackup` and `TestKnownAnswersOfAStorageDevice` in
+  `internal/statement` pin the bytes and the signatures. On the channel a
   hub names the kinds it takes in its welcome, each with the highest
   `seq` it holds from the device; frame 16 carries a statement to such a
   hub and frame 17 the hub's acknowledgement.

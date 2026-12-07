@@ -643,6 +643,7 @@ func runAgent(args []string) error {
 	var statementsFor func(map[string]uint64) [][]byte
 	var onStatementAck func(wire.StatementAck)
 	var onVerification func(jobs.Tested)
+	var onBackup func(jobs.Ran)
 	if !*probation {
 		statements := statement.Open(rc.dataDir, rc.device)
 		statementsFor, onStatementAck = statementHooks(statements, rc.log)
@@ -664,6 +665,21 @@ func runAgent(args []string) error {
 				}
 			}
 			daysClosed.Store(&closed)
+		}
+		onBackup = func(ran jobs.Ran) {
+			signed, err := backupStatement(statements, devKey, &rc.state.Certificate, ran)
+			if err != nil {
+				rc.log.Warn("backup: its statement was not signed", "err", err)
+				return
+			}
+			if signed == nil {
+				return // no hub asked for it
+			}
+			sent := 0
+			if e := current(); e != nil {
+				sent = e.SendStatement(statement.KindBackup, signed)
+			}
+			rc.log.Info("backup: statement signed", "hubs_sent", sent)
 		}
 		onVerification = func(t jobs.Tested) {
 			signed, err := restoreTestStatement(statements, devKey, &rc.state.Certificate, t)
@@ -774,7 +790,7 @@ func runAgent(args []string) error {
 		}
 		runner, err = jobs.New(jobs.Config{DataDir: rc.dataDir, Engine: eng, DB: ldb, Member: rc.state.Member, Device: rc.device, Revocations: revocations,
 			OnLimits: func(up, down int) { upCap.SetKBps(up); downCap.SetKBps(down) },
-			Manifest: rc.current, OnVerification: onVerification, SpoolDir: spoolDir, Log: rc.log,
+			Manifest: rc.current, OnVerification: onVerification, OnBackup: onBackup, SpoolDir: spoolDir, Log: rc.log,
 			Room: func(dir string) (int64, error) {
 				free, _, err := diskfree.Free(dir)
 				return int64(free), err

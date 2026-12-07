@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -626,5 +627,241 @@ func TestTheTestWithoutRecordsTakesASample(t *testing.T) {
 	}
 	if len(tests) != 1 || tests[0].Walk != nil || tests[0].Files != 2 || tests[0].Bytes != 12000 || tests[0].Sets != 1 || tests[0].SetsTested != 1 {
 		t.Fatalf("told of the sample: %+v", tests)
+	}
+}
+
+// rootless is an engine that can be told to fail when a run publishes its
+// record, as servers that do not take it would make it.
+type rootless struct {
+	*engine.Fake
+	fail bool
+}
+
+func (e *rootless) PutRoot(ctx context.Context, root engine.Root) (uint64, error) {
+	if e.fail {
+		return 7, errors.New("no server took the record")
+	}
+	return e.Fake.PutRoot(ctx, root)
+}
+
+// Whoever signs a statement of a backup run is told of each one, however
+// it ended: when it began and ended, what its snapshot holds, and since
+// when every set of the device has a backup that ended well.
+func TestEachRunOfASetIsTold(t *testing.T) {
+	var member, device identity.Key
+	member[0], device[0] = 1, 2
+	now := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
+	// The clock stands still unless a step makes each reading a tick later.
+	var tick time.Duration
+	clock := func() time.Time { now = now.Add(tick); return now }
+	fake := engine.NewFake(member, device, 2, 4)
+	eng := &rootless{Fake: fake}
+	dir := t.TempDir()
+	db, err := localdb.Open(dir, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	man := &manifest.Manifest{Network: manifest.Network{Name: "testnet", Encoding: manifest.Encoding{K: 2, N: 4}, ReservePercent: 15},
+		Members: []manifest.Member{{Name: "m", Key: member, ContributionGB: 100, Status: manifest.StatusActive}}}
+	var told []Ran
+	open := func() *Runner {
+		t.Helper()
+		r, err := New(Config{DataDir: dir, Engine: eng, DB: db, Member: member, Device: device, Now: clock, Manifest: func() *manifest.Manifest { return man },
+			OnBackup: func(ran Ran) { told = append(told, ran) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := open()
+	sets := map[string]backup.Set{}
+	for _, name := range []string{"docs", "photos"} {
+		files := map[string]int{"docs": 2, "photos": 3}[name]
+		src := filepath.Join(t.TempDir(), name)
+		_ = os.MkdirAll(src, 0o755)
+		for i := 0; i < files; i++ {
+			_ = os.WriteFile(filepath.Join(src, fmt.Sprint("f", i, ".bin")), bytes.Repeat([]byte{byte(i + 1)}, 5000+i), 0o644)
+		}
+		sets[name] = backup.Set{Name: name, Folders: []string{src}}
+		if err := r.AddSet(sets[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(r *Runner, ctx context.Context, name string) Ran {
+		t.Helper()
+		before := len(told)
+		if rs := r.RunSet(ctx, sets[name], snapshot.DefaultRetention); rs == nil {
+			t.Fatalf("the run of %s did not start", name)
+		}
+		if len(told) != before+1 {
+			t.Fatalf("a run of %s was told %d times", name, len(told)-before)
+		}
+		return told[len(told)-1]
+	}
+	first := now
+	// The first set: it ended well, and the other has no backup yet.
+	ran := run(r, context.Background(), "docs")
+	if ran.Failed || ran.Partial || ran.Result == nil || ran.Result.Snapshot.Files != 2 || ran.Result.Snapshot.Bytes != 10001 || ran.Result.Snapshot.Uploaded == 0 ||
+		!ran.Started.Equal(first) || !ran.At.Equal(first) || ran.Sets != 2 || !ran.Oldest.IsZero() {
+		t.Fatalf("the first run: %+v", ran)
+	}
+	// The second, an hour later: every set is backed up since the first.
+	now = now.Add(time.Hour)
+	second := now
+	if ran = run(r, context.Background(), "photos"); ran.Failed || ran.Partial || ran.Result.Snapshot.Files != 3 || !ran.Started.Equal(second) || ran.Sets != 2 || !ran.Oldest.Equal(first) {
+		t.Fatalf("the second set's run: %+v", ran)
+	}
+	// A run that is refused, the allocation being used up: it failed, it
+	// published nothing, and the sets are as fresh as they were.
+	now = now.Add(time.Hour)
+	fake.UsageBytes = 100e9
+	if ran = run(r, context.Background(), "docs"); !ran.Failed || ran.Partial || ran.Result != nil || !ran.Started.Equal(now) || !ran.Oldest.Equal(first) {
+		t.Fatalf("a run that was refused: %+v", ran)
+	}
+	fake.UsageBytes = 0
+	// A run that is stopped before it ends: what it publishes is partial,
+	// and it is not the set's good run.
+	now = now.Add(time.Hour)
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	ran = run(r, stopped, "docs")
+	if ran.Failed == ran.Partial || !ran.Oldest.Equal(first) {
+		t.Fatalf("a run that was stopped is neither failed nor partial, or counts as a good one: %+v", ran)
+	}
+	if ran.Partial && ran.Result == nil || ran.Failed && ran.Result != nil {
+		t.Fatalf("a run that was stopped: %+v", ran)
+	}
+	// A run whose record the servers did not take ended in an error: the
+	// runner keeps what it has of it, and the statement says nothing of a
+	// snapshot. It is not the set's good run.
+	now = now.Add(time.Hour)
+	eng.fail = true
+	if ran = run(r, context.Background(), "docs"); !ran.Failed || ran.Partial || ran.Result != nil || !ran.Oldest.Equal(first) {
+		t.Fatalf("a run whose record was not taken: %+v", ran)
+	}
+	eng.fail = false
+	seen := false
+	for _, rs := range r.Status().Runs {
+		if rs.Set != "docs" {
+			continue
+		}
+		if seen = true; rs.Last == nil || rs.LastErr == "" || !rs.DoneAt.Equal(first) || !rs.LastAt.Equal(now) {
+			t.Fatalf("the status after it: %+v", rs)
+		}
+	}
+	if !seen {
+		t.Fatal("the status has no run of the set")
+	}
+	// After a restart the runner still knows each set's last good run,
+	// which for the first set is not its last run.
+	r = open()
+	for _, rs := range r.Status().Runs {
+		if want := map[string]time.Time{"docs": first, "photos": second}[rs.Set]; !rs.DoneAt.Equal(want) {
+			t.Fatalf("after a restart the last good run of %s is said to be %s, and it is %s", rs.Set, rs.DoneAt, want)
+		}
+	}
+	now = now.Add(time.Hour)
+	third := now
+	if ran = run(r, context.Background(), "docs"); ran.Failed || ran.Partial || !ran.Oldest.Equal(second) {
+		t.Fatalf("after a restart, a good run of the first set: %+v", ran)
+	}
+	now = now.Add(time.Hour)
+	if ran = run(r, context.Background(), "photos"); !ran.Oldest.Equal(third) {
+		t.Fatalf("then one of the second: %+v", ran)
+	}
+	if st := r.Status(); len(st.Runs) != 2 {
+		t.Fatalf("the status: %+v", st.Runs)
+	} else {
+		for _, rs := range st.Runs {
+			if want := map[string]time.Time{"docs": third, "photos": now}[rs.Set]; !rs.DoneAt.Equal(want) {
+				t.Errorf("the last good run of %s is said to be %s, and it is %s", rs.Set, rs.DoneAt, want)
+			}
+		}
+	}
+	// A set taken away is no longer one of the device's.
+	if err := r.RemoveSet("photos"); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Hour)
+	if ran = run(r, context.Background(), "docs"); ran.Sets != 1 || !ran.Oldest.Equal(now) {
+		t.Fatalf("with one set left: %+v", ran)
+	}
+	// A run is known by the moment its snapshot is known by, which is
+	// not the moment the runner took it up, and it ends after it began.
+	before := now
+	tick = time.Second
+	ran = run(r, context.Background(), "docs")
+	tick = 0
+	if ran.Result == nil || !ran.Started.Equal(ran.Result.Snapshot.Started) || !ran.Started.After(before.Add(time.Second)) || !ran.At.After(ran.Started) || !ran.Oldest.Equal(ran.At) {
+		t.Fatalf("a run on a clock that moves, from %s: %+v", before, ran)
+	}
+
+	// A file of last runs from before the runner noted the last good one:
+	// a last run that ended well is it, one that did not is not.
+	old := t.TempDir()
+	saved := `[{"set":"good","last_at":"2026-12-01T03:00:00Z","last":{"snapshot":{"id":"x","files":4},"root_version":1}},
+		{"set":"partial","last_at":"2026-12-02T03:00:00Z","last":{"snapshot":{"id":"y","files":4,"partial":true},"root_version":1}},
+		{"set":"failed","last_at":"2026-12-03T03:00:00Z","last_error":"no server answered"}]`
+	if err := os.WriteFile(filepath.Join(old, runsFile), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runs := loadRuns(old)
+	if len(runs) != 3 || !runs["good"].DoneAt.Equal(time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)) || !runs["partial"].DoneAt.IsZero() || !runs["failed"].DoneAt.IsZero() {
+		t.Fatalf("a file from before: %+v %+v %+v", runs["good"], runs["partial"], runs["failed"])
+	}
+}
+
+// A device's clock can be set back, between runs or in the middle of one.
+// What is told of a run then has no time after the run's own end, so that
+// a statement of it can be signed.
+func TestARunOnAClockThatWentBack(t *testing.T) {
+	var member, device identity.Key
+	member[0], device[0] = 1, 2
+	now := time.Date(2026, 12, 7, 2, 0, 0, 0, time.UTC)
+	var tick time.Duration
+	clock := func() time.Time { now = now.Add(tick); return now }
+	eng := &rootless{Fake: engine.NewFake(member, device, 2, 4)}
+	dir := t.TempDir()
+	db, err := localdb.Open(dir, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var told []Ran
+	r, err := New(Config{DataDir: dir, Engine: eng, DB: db, Member: member, Device: device, Now: clock, OnBackup: func(ran Ran) { told = append(told, ran) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "docs")
+	_ = os.MkdirAll(src, 0o755)
+	_ = os.WriteFile(filepath.Join(src, "a.bin"), make([]byte, 5000), 0o644)
+	set := backup.Set{Name: "docs", Folders: []string{src}}
+	if err := r.AddSet(set); err != nil {
+		t.Fatal(err)
+	}
+	if rs := r.RunSet(context.Background(), set, snapshot.DefaultRetention); rs == nil || rs.LastErr != "" || len(told) != 1 || !told[0].Oldest.Equal(now) {
+		t.Fatalf("the first run: %+v, told %+v", rs, told)
+	}
+	// Set back an hour, and the next run ends in an error: the set's good
+	// run is an hour ahead of the clock, and is told as now.
+	now = now.Add(-time.Hour)
+	eng.fail = true
+	if rs := r.RunSet(context.Background(), set, snapshot.DefaultRetention); rs == nil || len(told) != 2 {
+		t.Fatalf("the second run: %+v", rs)
+	}
+	if ran := told[1]; !ran.Failed || !ran.Oldest.Equal(now) || !ran.At.Equal(now) || ran.Started.After(ran.At) {
+		t.Fatalf("a run after the clock was set back: %+v at %s", ran, now)
+	}
+	eng.fail = false
+	// Going back while a run is under way: it began no later than it ended.
+	tick = -time.Second
+	rs := r.RunSet(context.Background(), set, snapshot.DefaultRetention)
+	tick = 0
+	if rs == nil || rs.LastErr != "" || len(told) != 3 {
+		t.Fatalf("the third run: %+v", rs)
+	}
+	if ran := told[2]; ran.Failed || ran.Result == nil || !ran.Result.Snapshot.Started.After(ran.At) || !ran.Started.Equal(ran.At) || ran.Oldest.After(ran.At) {
+		t.Fatalf("a run on a clock going back: %+v", ran)
 	}
 }

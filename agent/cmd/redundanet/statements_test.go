@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adefilippo83/redundanet/agent/internal/backup"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/jobs"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/restore"
+	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 	"github.com/adefilippo83/redundanet/agent/internal/statement"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
@@ -387,4 +389,101 @@ func TestAStorageDevicesDay(t *testing.T) {
 	if len(signed) != 2 {
 		t.Fatalf("the same day gave %d statements", len(signed))
 	}
+}
+
+// A device signs what each run of a backup set did, once a hub asked for
+// such statements: times, counts and sizes, and how the run ended. It
+// says neither which set it was nor where its folders are, and a run that
+// failed is signed as one.
+func TestBackupStatement(t *testing.T) {
+	dir := t.TempDir()
+	seed, err := identity.NewSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := identity.NewDeviceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := identity.Issue(seed, identity.Certificate{Network: "lab", Device: dev.ID(), Roles: []string{identity.RoleClient}, IssuedAt: time.Now(), Serial: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 7, 2, 14, 9, 0, time.UTC)
+	good := jobs.Ran{Started: at.Add(-13 * time.Minute), At: at, Sets: 2, Oldest: at.Add(-20 * time.Hour),
+		Result: &backup.Result{Snapshot: snapshot.Snapshot{ID: "2026-12-07T02:01:09Z", Started: at.Add(-13 * time.Minute), Finished: at, Set: "payroll-of-the-office",
+			Folders: []string{"/home/anna/documents"}, Top: "a capability nobody else may have", Files: 5320, Bytes: 42_000_000_000, Uploaded: 310_000_000, Skipped: 3},
+			Reasons: map[string]int64{"permission denied": 3}}}
+
+	out := statement.Open(dir, dev.ID())
+	if signed, err := backupStatement(out, dev, cert, good); err != nil || signed != nil {
+		t.Fatalf("a statement for a hub that did not ask: %v, %d bytes", err, len(signed))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "statements.json")); err == nil {
+		t.Fatal("a file was written on a device no hub asked")
+	}
+	// A hub that asks for restore tests alone gets no backup's.
+	if err := out.Held(map[string]uint64{statement.KindRestoreTest: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if signed, err := backupStatement(out, dev, cert, good); err != nil || signed != nil {
+		t.Fatalf("a statement of a kind the hub did not ask for: %v, %d bytes", err, len(signed))
+	}
+	if err := out.Held(map[string]uint64{statement.KindRestoreTest: 4, statement.KindBackup: 30}); err != nil {
+		t.Fatal(err)
+	}
+	signed, err := backupStatement(out, dev, cert, good)
+	if err != nil || signed == nil {
+		t.Fatalf("the statement: %v", err)
+	}
+	read := func(signed []byte) (*statement.Head, *statement.Backup) {
+		t.Helper()
+		s, err := statement.Decode(signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := s.Verify("lab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := s.Backup()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, st
+	}
+	h, st := read(signed)
+	if h.Seq != 31 || !h.At.Equal(at) || h.Device != dev.ID() || h.Member != seed.MemberKey() || !st.Started.Equal(good.Started) || st.Sets != 2 || !st.Oldest.Equal(good.Oldest) ||
+		st.Files != 5320 || st.Bytes != 42_000_000_000 || st.Uploaded != 310_000_000 || st.Skipped != 3 || st.Partial || st.Failed || !st.Done() {
+		t.Fatalf("the statement says %+v", st)
+	}
+	for _, private := range []string{"payroll", "office", "anna", "documents", "home", "capability", "permission", "denied", "2026-12-07T02:01:09Z"} {
+		if bytes.Contains(signed, []byte(private)) {
+			t.Errorf("the statement carries %q", private)
+		}
+	}
+	// A run that published what it had and stopped, and one that failed
+	// and published nothing; a device with a set never backed up.
+	partial := good
+	partial.Partial, partial.At = true, at.Add(time.Hour)
+	if h, st := read(mustSign(t, out, dev, cert, partial)); h.Seq != 32 || !st.Partial || st.Failed || st.Done() || st.Files != 5320 {
+		t.Errorf("a run that stopped part way: number %d, %+v", h.Seq, st)
+	}
+	failed := jobs.Ran{Started: at.Add(2 * time.Hour), At: at.Add(2*time.Hour + time.Second), Failed: true, Sets: 2}
+	if h, st := read(mustSign(t, out, dev, cert, failed)); h.Seq != 33 || !st.Failed || st.Partial || st.Done() || st.Files != 0 || st.Bytes != 0 || !st.Oldest.IsZero() || st.Sets != 2 {
+		t.Errorf("a run that failed: number %d, %+v", h.Seq, st)
+	}
+	// They wait for the hub in the order they were signed.
+	if got := out.Pending(map[string]uint64{statement.KindBackup: 30}, at.Add(3*time.Hour)); len(got) != 3 || !bytes.Equal(got[0], signed) {
+		t.Fatalf("%d statements wait for the hub", len(got))
+	}
+}
+
+func mustSign(t *testing.T, out *statement.Outbox, dev *identity.DeviceKey, cert *identity.SignedCertificate, ran jobs.Ran) []byte {
+	t.Helper()
+	signed, err := backupStatement(out, dev, cert, ran)
+	if err != nil || signed == nil {
+		t.Fatalf("the statement: %v", err)
+	}
+	return signed
 }
