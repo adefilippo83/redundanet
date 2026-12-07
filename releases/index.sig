@@ -1,5 +1,5 @@
-revision: 76
-issued_at: 2026-12-07T09:06:16Z
-sha256: 3b886a18c00b9ba106737c7aaef558334c52ed233c5d5e33884729ff2bb70b70
+revision: 77
+issued_at: 2026-12-07T11:47:35Z
+sha256: 0e02d62a1ed411837192c925beade16163b268e75bef986fe760ab3547d03b32
 signer: ullhlnovqlnxchcvfsdcdb6lrohxsucw5na6oevl7cedin227l4a
-signature: F0dMwi8ZjKoVxQFX/xYK7F8RRi3fqeUHl2zJS31Hp2/VWK3vhj1mmPyROR60nr3fWJ7saRlnQZTMXTWJijARDA==
+signature: ykCqMh50lPMoAUrsTCONuJ8kA0MaIMTBE2faORF1ZYfTfnH1SnOKUNJbD+P4zkq3gHkc1sDk+M9jwq6YyslWDA==
