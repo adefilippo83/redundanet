@@ -47,7 +47,8 @@ type WalkOptions struct {
 
 // Walk is the restore test that walks through a device's data: it reads
 // back the files that no test read back for longest, from the newest
-// snapshot of every set, and notes each one read. Run after run it goes
+// snapshot of every set, and notes each one read, with the moment the
+// test began. Run after run it goes
 // through everything the snapshots hold as objects of their own. A file
 // is reached through the snapshot's directories as the servers hold them,
 // each read once, and compared with its source when the source has not
@@ -127,7 +128,12 @@ func Walk(ctx context.Context, e engine.Engine, db Records, snaps []*snapshot.Sn
 			} else {
 				v.Verified++
 				v.Bytes += en.Size
-				if err := db.MarkRestored(next.Path, o.Now()); err != nil {
+				// Noted at the moment the test began, not at the moment
+				// the file came back: the walk a test begins then began
+				// when that test did, which is the time its statement
+				// has, and a clock set back while the test runs cannot
+				// make a file look unread to the test that read it.
+				if err := db.MarkRestored(next.Path, start); err != nil {
 					return v, err
 				}
 				// The source, when it still looks like the snapshot's file.

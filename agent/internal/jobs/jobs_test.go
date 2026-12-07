@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
+	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 )
 
@@ -863,5 +865,132 @@ func TestARunOnAClockThatWentBack(t *testing.T) {
 	}
 	if ran := told[2]; ran.Failed || ran.Result == nil || !ran.Result.Snapshot.Started.After(ran.At) || !ran.Started.Equal(ran.At) || ran.Oldest.After(ran.At) {
 		t.Fatalf("a run on a clock going back: %+v", ran)
+	}
+}
+
+// unread is an engine that can be told not to give objects of one size
+// back, as servers that lost a file's shares would.
+type unread struct {
+	*engine.Fake
+	size uint64
+}
+
+func (e *unread) Get(ctx context.Context, rc object.ReadCap, w io.Writer, rng *engine.Range) error {
+	if e.size != 0 && rc.Size == e.size {
+		return errors.New("too few servers hold it")
+	}
+	return e.Fake.Get(ctx, rc, w, rng)
+}
+
+// A walk begins when the test that begins it does. Whoever signs a
+// statement of a test is told a beginning of the walk that is never after
+// the test's own: the same moment for the test that begins the walk,
+// though it reads its files seconds later, and the test's own moment when
+// the device's records would say a later one, because the test read
+// nothing back or because the clock was set back since.
+func TestAWalkBeginsWithItsTest(t *testing.T) {
+	var member, device identity.Key
+	member[0], device[0] = 1, 2
+	// Every reading of the clock is in a later second than the one
+	// before, so a test never ends in the second it began in.
+	now := time.Date(2026, 12, 7, 15, 54, 35, 0, time.UTC)
+	clock := func() time.Time { now = now.Add(1500 * time.Millisecond); return now }
+	second := func(at time.Time) time.Time { return at.UTC().Truncate(time.Second) }
+	device1 := func(files map[string]int) (*Runner, *unread, string, *[]Tested, func()) {
+		t.Helper()
+		eng := &unread{Fake: engine.NewFake(member, device, 2, 4)}
+		dir := t.TempDir()
+		db, err := localdb.Open(dir, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := filepath.Join(t.TempDir(), "docs")
+		if err := os.MkdirAll(src, 0o755); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		for name, size := range files {
+			if err := os.WriteFile(filepath.Join(src, name), make([]byte, size), 0o644); err != nil {
+				db.Close()
+				t.Fatal(err)
+			}
+		}
+		tests := &[]Tested{}
+		r, err := New(Config{DataDir: dir, Engine: eng, DB: db, Member: member, Device: device, Now: clock, OnVerification: func(x Tested) { *tests = append(*tests, x) }})
+		if err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		if err := r.AddSet(backup.Set{Name: "docs", Folders: []string{src}}); err != nil {
+			db.Close()
+			t.Fatal(err)
+		}
+		if rs := r.RunSet(context.Background(), r.Status().Sets[0], snapshot.DefaultRetention); rs == nil || rs.LastErr != "" {
+			db.Close()
+			t.Fatalf("the backup: %+v", rs)
+		}
+		return r, eng, src, tests, func() { db.Close() }
+	}
+
+	// A test that reads both files back: the walk began when it did, and
+	// the clock has gone on to a later second by the time it is told.
+	r, eng, src, tests, done := device1(map[string]int{"a.bin": 5000, "c.bin": 9000})
+	defer done()
+	v := r.Verify(context.Background())
+	if v == nil || v.Verified != 2 || len(*tests) != 1 || (*tests)[0].Walk == nil {
+		t.Fatalf("a test of two files: %+v, told %+v", v, *tests)
+	}
+	if w := (*tests)[0].Walk; !w.Since.Equal(second(v.At)) || w.DoneFiles != 2 || !second(now).After(second(v.At)) {
+		t.Errorf("the test began at %s and its walk at %s, with %d files read back by %s", v.At, w.Since, w.DoneFiles, now)
+	}
+	first := (*tests)[0].Walk.Since
+
+	// A new file that does not come back, on a clock set back a day: the
+	// records have the two files read at a moment that is now ahead, and
+	// the walk the statement tells of did not begin after its test.
+	if err := os.WriteFile(filepath.Join(src, "d.bin"), make([]byte, 7000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rs := r.RunSet(context.Background(), r.Status().Sets[0], snapshot.DefaultRetention); rs == nil || rs.LastErr != "" {
+		t.Fatalf("the second backup: %+v", rs)
+	}
+	eng.size = 7000
+	now = now.Add(-24 * time.Hour)
+	v = r.Verify(context.Background())
+	if v == nil || v.Sampled != 1 || v.Verified != 0 || len(v.Failed) != 1 || len(*tests) != 2 || (*tests)[1].Walk == nil {
+		t.Fatalf("a test of a file that does not come back: %+v, told %d", v, len(*tests))
+	}
+	if w := (*tests)[1].Walk; !w.Since.Equal(second(v.At)) || !first.After(second(v.At)) {
+		t.Errorf("on a clock set back the test began at %s and its walk at %s; the files were read at %s", v.At, w.Since, first)
+	}
+
+	// A device with more files than one test reads: the second test goes
+	// on with the walk the first began, and tells the same beginning.
+	many := map[string]int{}
+	for i := 0; i < 60; i++ {
+		many[fmt.Sprintf("f%02d.bin", i)] = 3000
+	}
+	r3, _, _, tests3, done3 := device1(many)
+	defer done3()
+	one := r3.Verify(context.Background())
+	two := r3.Verify(context.Background())
+	if one == nil || two == nil || one.Verified != 20 || two.Verified != 20 || len(*tests3) != 2 || (*tests3)[0].Walk == nil || (*tests3)[1].Walk == nil {
+		t.Fatalf("two tests of sixty files: %+v, %+v, told %d", one, two, len(*tests3))
+	}
+	if a, b := (*tests3)[0].Walk, (*tests3)[1].Walk; !a.Since.Equal(second(one.At)) || !b.Since.Equal(a.Since) || a.DoneFiles != 20 || b.DoneFiles != 40 || !second(two.At).After(a.Since) {
+		t.Errorf("the walk began at %s by its first test, which began at %s, and at %s by its second: %d and %d files read back", a.Since, one.At, b.Since, a.DoneFiles, b.DoneFiles)
+	}
+
+	// A device whose first test reads nothing back: the walk begins with
+	// that test, not when the count was made after it.
+	r2, eng2, _, tests2, done2 := device1(map[string]int{"a.bin": 5000})
+	defer done2()
+	eng2.size = 5000
+	v = r2.Verify(context.Background())
+	if v == nil || v.Sampled != 1 || v.Verified != 0 || len(*tests2) != 1 || (*tests2)[0].Walk == nil {
+		t.Fatalf("a first test that reads nothing back: %+v, told %d", v, len(*tests2))
+	}
+	if w := (*tests2)[0].Walk; !w.Since.Equal(second(v.At)) || w.DoneFiles != 0 || !second(now).After(second(v.At)) {
+		t.Errorf("the test began at %s and its walk at %s, with %d files read back by %s", v.At, w.Since, w.DoneFiles, now)
 	}
 }
