@@ -37,6 +37,7 @@ var commands = []command{
 	{"open", "open the local page in the browser, with a one-time link; with a DEVICE, on the view of that device of yours", runOpen},
 	{"logs", "the running agent's recent log lines", runLogs},
 	{"diagnostics", "write the bundle to send when something is wrong; works with the agent down", runDiagnostics},
+	{"report", "check a hub's monthly evidence report offline, with the file and the operator keys you trust: verify", runReport},
 	{"migrate-node", "retire the RedundaNet 2 stack on this node, as root: --dry-run, --force, --rollback", runMigrateNode},
 	{"version", "print the version", func([]string) error { fmt.Println(versionString()); return nil }},
 }

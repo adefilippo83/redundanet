@@ -1,0 +1,289 @@
+package report
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/statement"
+)
+
+func size(n int64) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d B", n)
+	}
+	v, unit := float64(n), ""
+	for _, u := range []string{"kB", "MB", "GB", "TB", "PB"} {
+		v, unit = v/1000, u
+		if v < 999.5 {
+			break
+		}
+	}
+	if v < 9.95 {
+		return fmt.Sprintf("%.1f %s", v, unit)
+	}
+	return fmt.Sprintf("%.0f %s", v, unit)
+}
+
+func moment(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") }
+
+func dayOf(t time.Time) string { return t.UTC().Format("2006-01-02") }
+
+// names turns keys into the names the report's last manifest gives them.
+// A key the manifest does not know is shown as its first characters.
+type names struct{ r *Result }
+
+func (n names) member(k identity.Key) string {
+	if m := n.r.Latest(); m != nil {
+		if mem := m.MemberByKey(k); mem != nil {
+			return mem.Name
+		}
+	}
+	return k.Short()
+}
+
+func (n names) storage(device identity.Key) string {
+	if m := n.r.Latest(); m != nil {
+		for _, s := range m.Storage {
+			if s.Device == device {
+				return s.Name
+			}
+		}
+	}
+	return "-"
+}
+
+func (n names) hub(k identity.Key) string {
+	if m := n.r.Latest(); m != nil {
+		if h := m.HubByKey(k); h != nil && h.Name != "" {
+			return h.Name + " (" + k.Short() + ")"
+		}
+	}
+	return k.Short()
+}
+
+// perDevice gathers the statements of one kind by device, in the order of
+// their numbers, leaving out the ones that do not read.
+func perDevice(r *Result, kind string) (devices []identity.Key, by map[identity.Key][]Checked) {
+	by = map[identity.Key][]Checked{}
+	for _, c := range r.Statements {
+		if c.Listed.Kind != kind || c.Signed == nil {
+			continue
+		}
+		if _, seen := by[c.Listed.Device]; !seen {
+			devices = append(devices, c.Listed.Device)
+		}
+		by[c.Listed.Device] = append(by[c.Listed.Device], c)
+	}
+	return devices, by
+}
+
+// Print writes a report for a person: what was checked and what it says.
+// A report that does not check is printed too, under a line that says so,
+// since what a file claims is worth seeing beside why it is not believed.
+func Print(w io.Writer, r *Result) {
+	if r.Record == nil {
+		fmt.Fprintln(w, "This file does not check as an evidence report.")
+		printProblems(w, r)
+		return
+	}
+	rec, n := r.Record, names{r}
+	if !r.OK() {
+		fmt.Fprintln(w, "THIS REPORT DOES NOT CHECK. What follows is what the file says, not what was verified; the problems are at the end.")
+		fmt.Fprintln(w)
+	}
+	fmt.Fprintf(w, "Evidence report of the network %s for %s (UTC)\n", rec.Network, rec.From.UTC().Format("January 2006"))
+	fmt.Fprintf(w, "signed by the hub %s on %s\n", n.hub(rec.Hub), moment(rec.Made))
+	if rec.Made.Before(rec.To) {
+		fmt.Fprintln(w, "made before the month ended: it says what the hub had until then")
+	}
+	if !rec.Recorded.IsZero() && rec.Recorded.After(rec.From) {
+		fmt.Fprintf(w, "the hub's daily records begin on %s: the days devices were heard and the deletions are counted from then\n", dayOf(rec.Recorded))
+	}
+
+	fmt.Fprintln(w, "\nMANIFEST  the revisions in force in the month")
+	for i, v := range rec.Revisions {
+		line := fmt.Sprintf("  revision %d", v.Revision)
+		if i < len(r.Signed) {
+			line += "  signed " + moment(r.Signed[i])
+		}
+		if !v.Since.IsZero() {
+			line += "  served by the hub since " + moment(v.Since)
+		}
+		if i < len(r.Signed) && !r.Began(i).After(rec.From) {
+			line += "  in force when the month began"
+		}
+		fmt.Fprintln(w, line)
+	}
+
+	fmt.Fprintln(w, "\nRESTORE TESTS  as each device signed them")
+	if devices, by := perDevice(r, statement.KindRestoreTest); len(devices) == 0 {
+		fmt.Fprintln(w, "  none")
+	} else {
+		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(t, "  MEMBER\tDEVICE\tTESTS\tPASSED\tLAST SIGNED\tREAD BACK\tOF\tWALK")
+		for _, d := range devices {
+			tests, passed := 0, 0
+			var last *statement.RestoreTest
+			for _, c := range by[d] {
+				st, err := c.Signed.RestoreTest()
+				if err != nil {
+					continue
+				}
+				tests++
+				if st.Sampled > 0 && st.Read == st.Sampled && st.Failed == 0 {
+					passed++
+				}
+				last = st
+			}
+			if last == nil {
+				continue
+			}
+			walk := "-"
+			if !last.CycleSince.IsZero() {
+				walk = fmt.Sprintf("%d files, %s since %s, of a walk of %d days", last.CycleFiles, size(last.CycleBytes), dayOf(last.CycleSince), last.CycleDays)
+			}
+			fmt.Fprintf(t, "  %s\t%s\t%d\t%d\t%s\t%d of %d, %s\t%d files, %s\t%s\n", n.member(last.Member), d.Short(), tests, passed, moment(last.At),
+				last.Read, last.Sampled, size(last.ReadBytes), last.Files, size(last.Bytes), walk)
+		}
+		_ = t.Flush()
+	}
+
+	fmt.Fprintln(w, "\nSCRUBS  as each storage device signed them, a day each")
+	if devices, by := perDevice(r, statement.KindScrub); len(devices) == 0 {
+		fmt.Fprintln(w, "  none")
+	} else {
+		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(t, "  STORAGE\tDEVICE\tDAYS\tCHECKED\tFAILED\tUNREADABLE\tLAST DAY\tHELD THEN\tALL CHECKED SINCE")
+		for _, d := range devices {
+			var days, checked, failed, unreadable int64
+			var last *statement.Scrub
+			for _, c := range by[d] {
+				st, err := c.Signed.Scrub()
+				if err != nil {
+					continue
+				}
+				days, checked, failed, unreadable = days+1, checked+st.Checked, failed+st.Failed, unreadable+st.Unreadable
+				last = st
+			}
+			if last == nil {
+				continue
+			}
+			since := "not yet"
+			if !last.AllSince.IsZero() {
+				since = dayOf(last.AllSince)
+			}
+			fmt.Fprintf(t, "  %s\t%s\t%d\t%d\t%d\t%d\t%s\t%d shares, %s\t%s\n", n.storage(d), d.Short(), days, checked, failed, unreadable, last.Day, last.Shares, size(last.Bytes), since)
+		}
+		_ = t.Flush()
+	}
+
+	fmt.Fprintln(w, "\nINVENTORIES  what each storage device signed that it holds, beside the hub's own table of its shares")
+	if devices, by := perDevice(r, statement.KindInventory); len(devices) == 0 {
+		fmt.Fprintln(w, "  none")
+	} else {
+		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(t, "  STORAGE\tDEVICE\tSIGNED\tAGREE\tDIFFER\tNOT COMPARED\tLAST DAY\tHELD THEN")
+		for _, d := range devices {
+			var signed, agree, differ, not int
+			var last *statement.Inventory
+			for _, c := range by[d] {
+				st, err := c.Signed.Inventory()
+				if err != nil {
+					continue
+				}
+				signed++
+				switch c.Listed.Compared {
+				case ComparedAgrees:
+					agree++
+				case ComparedDiffers:
+					differ++
+				default:
+					not++
+				}
+				last = st
+			}
+			if last == nil {
+				continue
+			}
+			var shares, bytes int64
+			for _, o := range last.Owners {
+				shares, bytes = shares+o.Shares, bytes+o.Bytes
+			}
+			fmt.Fprintf(t, "  %s\t%s\t%d\t%d\t%d\t%d\t%s\t%d shares of %d members, %s\n", n.storage(d), d.Short(), signed, agree, differ, not, last.Day, shares, len(last.Owners), size(bytes))
+		}
+		_ = t.Flush()
+	}
+
+	fmt.Fprintln(w, "\nPLACEMENT  each member's objects when the report was made, as the hub's table had them")
+	if len(rec.Placement) == 0 {
+		fmt.Fprintln(w, "  none")
+	} else {
+		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(t, "  MEMBER\tOBJECTS\tFULLY PLACED\tUNDER-PLACED\tUNREADABLE\tSIZE BEFORE CODING")
+		for _, p := range rec.Placement {
+			fmt.Fprintf(t, "  %s\t%d\t%d\t%d\t%d\t%s\n", n.member(p.Member), p.Objects, p.Placed, p.UnderPlaced, p.Unreadable, size(p.Bytes))
+		}
+		_ = t.Flush()
+	}
+
+	fmt.Fprintf(w, "\nREPAIRS  ordered by the hub in the month: %d; done: %d; ended badly: %d\n", rec.Repairs.Ordered, rec.Repairs.Done, rec.Repairs.Failed)
+
+	fmt.Fprintln(w, "\nDELETIONS  objects that storage devices first reported deleted in the month")
+	if len(rec.Deletions) == 0 {
+		fmt.Fprintln(w, "  none")
+	}
+	for _, d := range rec.Deletions {
+		fmt.Fprintf(w, "  %s: %d\n", n.member(d.Member), d.Objects)
+	}
+
+	fmt.Fprintln(w, "\nDEVICES  heard by the hub in the month")
+	if len(rec.Devices) == 0 {
+		fmt.Fprintln(w, "  none")
+	} else {
+		devices := append([]Device{}, rec.Devices...)
+		sort.SliceStable(devices, func(i, j int) bool { return n.member(devices[i].Member) < n.member(devices[j].Member) })
+		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(t, "  MEMBER\tDEVICE\tSTORAGE\tROLES\tDAYS HEARD\tVERSION")
+		for _, d := range devices {
+			fmt.Fprintf(t, "  %s\t%s\t%s\t%s\t%d\t%s\n", n.member(d.Member), d.Device.Short(), n.storage(d.Device), strings.Join(d.Roles, ","), d.Days, d.Version)
+		}
+		_ = t.Flush()
+	}
+
+	fmt.Fprintln(w, "\nMISSING  statements a device numbered that the hub did not have in the month")
+	if len(rec.Missing) == 0 {
+		fmt.Fprintln(w, "  none")
+	}
+	for _, m := range rec.Missing {
+		which := fmt.Sprintf("numbers %d to %d", m.First, m.Last)
+		if m.First == m.Last {
+			which = fmt.Sprintf("number %d", m.First)
+		}
+		fmt.Fprintf(w, "  %s, %s, of device %s\n", m.Kind, which, m.Device.Short())
+	}
+
+	fmt.Fprintln(w, "\nCHECKED")
+	if r.OK() {
+		fmt.Fprintf(w, "  the %d manifest revisions are signed by an operator you trust or by one the revision before names\n", len(rec.Revisions))
+		fmt.Fprintln(w, "  the hub is a hub of those manifests, and the record is signed with its key")
+		fmt.Fprintf(w, "  the %d statements are in the file as the record lists them, each signed by a device its member certified, the member in the manifest in force, the device not revoked\n", len(rec.Statements))
+		fmt.Fprintln(w, "  nothing is in the file that the record does not list")
+		fmt.Fprintln(w, "ok")
+		return
+	}
+	printProblems(w, r)
+}
+
+func printProblems(w io.Writer, r *Result) {
+	for _, p := range r.Problems {
+		fmt.Fprintf(w, "  problem: %s\n", p)
+	}
+	if r.More > 0 {
+		fmt.Fprintf(w, "  and %d more\n", r.More)
+	}
+}

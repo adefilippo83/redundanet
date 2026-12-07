@@ -48,6 +48,7 @@ The Go module is `agent/`; the table in [../agent/README.md](../agent/README.md)
 | `internal/engine` | The client engine over the storage protocol: put, get, has, check, repair, roots, delete tokens |
 | `internal/snapshot`, `internal/backup`, `internal/restore`, `internal/jobs` | Snapshots and retention, the backup job, restores and the restore test, the scheduler |
 | `internal/statement` | What a device signs about itself for a hub that asks: the statement of each restore test, a storage server's statements of its scrub and of what it holds, and the file they wait in until a hub has them |
+| `internal/report` | A hub's monthly evidence report: the record a hub signs, the file it travels in, and the check `redundanet report verify` makes with the file and the operator keys the reader trusts. No hub of this program writes one |
 | `internal/cleanup`, `internal/rebalance`, `internal/repair` | Deletion of unreferenced objects, k-of-n conversion, repair without the owner |
 | `internal/localdb`, `internal/diskfree`, `internal/diag`, `internal/semver`, `internal/version` | The local database, free space, the diagnostics bundle, version ordering, the build's version |
 | `cmd/redundanet` | The binary: every command in [cli.md](cli.md) |

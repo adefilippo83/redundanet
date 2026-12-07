@@ -43,6 +43,7 @@ The binary, package by package:
 | `internal/backup` | The backup job against the engine interface: scan with the per-platform change key, the rolling re-hash and the rolling confirmation (unchanged files' objects asked of the servers every two weeks, stored again when fewer than k shares are left and no more servers are silent than the encoding spares shares), default excludes, per-file failures counted and listed, dedup through the local database and the engine, chunking, directory and index objects bottom-up, the root published even after an interruption as a partial snapshot; the change-detection key with the file id and change time on every platform (a handle per file on Windows), cloud placeholders skipped and counted (iCloud's evicted files on macOS, OneDrive's online-only files on Windows), the privacy probe that reports a folder the service cannot read with the setting to change before a run, default excludes for macOS, Windows and Linux, and the progress of a run: a count before it (names, sizes and the scan cache, no contents, given up after ten minutes), then a percentage that weighs everything the run does by about the time it takes and moves while an object is sent, with the time left from the pace observed | Done, with tests on the fake engine |
 | `internal/restore` | List a member's device roots and indexes, browse a snapshot without fetching what is not asked for, restore through a root opened on the target folder (no name, `..` or symlink takes a write out of it) with temporary names and renames, mtime and permission bits after the data, name mapping and a report that is complete with exceptions, and the unattended restore test, which walks: the files no test read back for longest, from every set's newest snapshot, each reached through the snapshot's directories, for a bounded time | Done, with tests |
 | `internal/statement` | What a device signs about itself for a hub that asks for it: the statement of a restore test (counts, sizes and times under the domain `restore-test`, with the device's certificate), a storage server's of one day's scrub (`scrub`) and of what it holds per member (`share-inventory`), their check, and the outbox, `statements.json`, that keeps what no hub acknowledged and the next number of each kind | Done, with tests and known answers |
+| `internal/report` | A hub's monthly evidence report, for whoever has to check one: the record a hub signs under the domain `evidence-report`, the tar file it travels in with the manifests and the statements, and `Verify`, which checks all of it against the operator keys the reader trusts and reads nothing else. `redundanet report verify` prints the result. No hub of this program writes a report: `Seal` and `Write` are there for the tests and for a hub that does | Done, with tests and a known answer |
 | `internal/jobs` | The agent's job runner: `backup.yaml` with the sets, the schedule (daily runs, weekly restore test), one run at a time, restore in the background, and the status the page and the census show | Done, with tests |
 | `internal/semver` | Version strings: MAJOR.MINOR.PATCH with an optional pre-release suffix such as `-alpha.1`, ordered as Semantic Versioning orders them, shared by the release index, the manifest's `min_version` and the running-version check | Done, with tests |
 | `internal/version` | The build's version string | Done |
@@ -618,6 +619,32 @@ one names a listed storage device.
   hub names the kinds it takes in its welcome, each with the highest
   `seq` it holds from the device; frame 16 carries a statement to such a
   hub and frame 17 the hub's acknowledgement.
+- Evidence report: a deterministic CBOR record a hub signs with its key
+  under the domain `evidence-report`, for one calendar month, UTC: `v`
+  (1), `network`, `hub`, `from`, `to`, `made`, `recorded` (since when
+  the hub kept its daily records, absent when that is before the month),
+  and seven lists, each in a fixed order with nothing twice.
+  `revisions`, by number: `revision`, `sha256` of the manifest file and
+  `since`, when the hub began to serve it; absent where the hub did not
+  note the time, and a reader then goes by when the revision was signed,
+  which its signature file says. `statements`, by kind, device
+  and number: `kind`, `device`, `seq`, `sha256` of the statement as the
+  device sent it, `received`, and for an inventory `compared` (`agrees`,
+  `differs`, `not compared` or `waiting`) with `differing`, the members
+  the hub's table held something else for. `missing`, runs of numbers
+  the hub did not have in the month, between the last it had before and
+  the last it had in it: `kind`, `device`, `first`, `last`. `placement`, by
+  member: `member`, `objects`, `placed`, `under_placed`, `unreadable`,
+  `bytes` before coding. `repairs`: `ordered`, `done`, `failed`.
+  `deletions`, by member: `member`, `objects`. `devices`, by key:
+  `device`, `member`, `roles`, `days` heard and `version`. Times are
+  whole seconds. The file is a tar archive: `report.cbor`, `report.sig`
+  (the signature in base64, one line),
+  `revisions/NUMBER/manifest.yaml` and `manifest.sig` for each revision
+  listed, and `statements/KIND/DEVICE-NUMBER.cbor` for each statement
+  listed, and nothing else. A reader takes a version it knows and no
+  field beyond it; `TestKnownAnswer` in `internal/report` pins the
+  bytes and the signature.
 - TLS: 1.3 only, ALPN `redundanet/1`, no resumption, a self-signed Ed25519
   leaf with the device certificate in a critical extension under the
   project's OID 1.3.6.1.4.1.67508.1.1 (IANA private enterprise number
