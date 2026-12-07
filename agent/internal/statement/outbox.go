@@ -87,7 +87,7 @@ func (o *Outbox) Held(held map[string]uint64) error {
 	changed := false
 	for kind, have := range held {
 		if !kinds[kind] {
-			continue
+			continue // a kind a later agent signs
 		}
 		if next, ok := o.st.Next[kind]; !ok || next <= have {
 			o.st.Next[kind], changed = max(have+1, 1), true

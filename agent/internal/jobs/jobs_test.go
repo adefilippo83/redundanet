@@ -17,7 +17,6 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
-	"github.com/adefilippo83/redundanet/agent/internal/restore"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 )
 
@@ -36,16 +35,9 @@ func TestRunnerRunsVerifiesAndRestores(t *testing.T) {
 	_ = os.MkdirAll(src, 0o755)
 	_ = os.WriteFile(filepath.Join(src, "a.bin"), make([]byte, 5000), 0o644)
 	_ = os.WriteFile(filepath.Join(src, "b.txt"), []byte("hello"), 0o644)
-	type told struct {
-		v            *restore.Verification
-		snap         *snapshot.Snapshot
-		sets, tested int
-	}
-	var tests []told
+	var tests []Tested
 	r, err := New(Config{DataDir: dir, Engine: fake, DB: db, Member: member, Device: device, Now: func() time.Time { return now },
-		OnVerification: func(v *restore.Verification, snap *snapshot.Snapshot, sets, tested int) {
-			tests = append(tests, told{v, snap, sets, tested})
-		}})
+		OnVerification: func(t Tested) { tests = append(tests, t) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,15 +64,24 @@ func TestRunnerRunsVerifiesAndRestores(t *testing.T) {
 		t.Fatalf("last backup %v partial %v", at, partial)
 	}
 	v := r.Verify(context.Background())
-	if v == nil || v.Sampled != 2 || v.Verified != 2 || v.Compared != 2 {
+	if v == nil || v.Sampled != 1 || v.Verified != 1 || v.Compared != 1 {
 		t.Fatalf("verify: %+v", v)
 	}
 	// Whoever signs a statement of the test is told of it once: what it
-	// found, with the size of what was read back, the snapshot it read
-	// from, and the one set of the one the device has.
-	if len(tests) != 1 || tests[0].v != v || v.Bytes != 5005 || tests[0].snap == nil || tests[0].snap.Files != 2 || tests[0].snap.Set != "docs" ||
-		tests[0].sets != 1 || tests[0].tested != 1 {
+	// found, with the size of what was read back and when the snapshot
+	// was made, the one set of the one the device has, and how far the
+	// walk is. The file of five bytes is kept in its directory and is not
+	// one the walk counts: the one of 5000 is all there is to walk
+	// through, and it was read.
+	if len(tests) != 1 || tests[0].V != v || v.Sampled != 1 || v.Bytes != 5000 || v.Tested != 1 || !v.SnapshotAt.Equal(now) ||
+		tests[0].Sets != 1 || tests[0].SetsTested != 1 || tests[0].Files != 1 || tests[0].Bytes != 5000 {
 		t.Fatalf("told of the restore test: %+v, %d bytes read back", tests, v.Bytes)
+	}
+	if w := tests[0].Walk; w == nil || w.Days != 90 || w.Files != 1 || w.DoneFiles != 1 || w.DoneBytes != 5000 || !w.Since.Equal(now) {
+		t.Fatalf("how far the walk is: %+v", w)
+	}
+	if st := r.Status(); st.Coverage == nil || st.Coverage.DoneFiles != 1 || st.Coverage.Files != 1 || st.VerifyFor != "10m0s" {
+		t.Fatalf("the status says of the walk: %+v, a test reads for %s", st.Coverage, st.VerifyFor)
 	}
 	target := filepath.Join(t.TempDir(), "out")
 	if err := r.StartRestore(device, rs.Last.Snapshot.ID, src, target, false); err != nil {
@@ -573,5 +574,57 @@ func TestAJobThatDidNotCompleteIsTriedAgainAfterADay(t *testing.T) {
 	now = t0.Add(25 * time.Hour)
 	if !r.cleanupDue() {
 		t.Fatal("a failed cleanup is not tried again after a day")
+	}
+}
+
+// A device whose records name no file, as after its local database was
+// lost, tests a sample of its newest snapshot as the servers hold it, and
+// says nothing of a walk.
+func TestTheTestWithoutRecordsTakesASample(t *testing.T) {
+	var member, device identity.Key
+	member[0], device[0] = 1, 2
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	fake := engine.NewFake(member, device, 2, 4)
+	dir := t.TempDir()
+	db, err := localdb.Open(dir, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "docs")
+	_ = os.MkdirAll(src, 0o755)
+	_ = os.WriteFile(filepath.Join(src, "a.bin"), make([]byte, 5000), 0o644)
+	_ = os.WriteFile(filepath.Join(src, "b.bin"), make([]byte, 7000), 0o644)
+	r, err := New(Config{DataDir: dir, Engine: fake, DB: db, Member: member, Device: device, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddSet(backup.Set{Name: "docs", Folders: []string{src}}); err != nil {
+		t.Fatal(err)
+	}
+	set, _ := Load(dir)
+	if rs := r.RunSet(context.Background(), set.Sets[0], snapshot.DefaultRetention); rs == nil || rs.LastErr != "" {
+		t.Fatalf("run: %+v", rs)
+	}
+	db.Close()
+
+	// The same device with a local database that is new: the snapshot is
+	// on the servers, and nothing here says which files it has.
+	fresh, err := localdb.Open(t.TempDir(), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	var tests []Tested
+	again, err := New(Config{DataDir: dir, Engine: fake, DB: fresh, Member: member, Device: device, Now: func() time.Time { return now },
+		OnVerification: func(t Tested) { tests = append(tests, t) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := again.Verify(context.Background())
+	if v == nil || v.Sampled != 2 || v.Verified != 2 || v.Compared != 2 || v.Bytes != 12000 || v.Tested != 1 {
+		t.Fatalf("the sample: %+v", v)
+	}
+	if len(tests) != 1 || tests[0].Walk != nil || tests[0].Files != 2 || tests[0].Bytes != 12000 || tests[0].Sets != 1 || tests[0].SetsTested != 1 {
+		t.Fatalf("told of the sample: %+v", tests)
 	}
 }

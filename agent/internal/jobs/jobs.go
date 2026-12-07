@@ -34,6 +34,7 @@ type File struct {
 	Sets         []backup.Set       `yaml:"sets"`
 	Every        time.Duration      `yaml:"every"`         // between runs of each set; default 24h
 	VerifyEvery  time.Duration      `yaml:"verify_every"`  // between restore tests; default 7 days
+	VerifyFor    time.Duration      `yaml:"verify_for"`    // how long one restore test goes on reading; default 10 minutes
 	CleanupEvery time.Duration      `yaml:"cleanup_every"` // between cleanups of unreferenced objects; default 7 days
 	Retention    snapshot.Retention `yaml:"retention"`
 	// The bandwidth caps (RFC F8) on this device's mesh traffic, in
@@ -67,7 +68,13 @@ const (
 const (
 	fileVersion        = 2
 	defaultVerifyEvery = 7 * 24 * time.Hour
-	oldVerifyEvery     = 30 * 24 * time.Hour // the default files of version 1 were saved with
+	// A restore test reads verifyFiles files whatever the time, and then
+	// goes on for defaultVerifyFor, or until it has read its part of a
+	// walk through everything in walkWithin.
+	verifyFiles      = 20
+	defaultVerifyFor = 10 * time.Minute
+	walkWithin       = 90 * 24 * time.Hour
+	oldVerifyEvery   = 30 * 24 * time.Hour // the default files of version 1 were saved with
 )
 
 // Load reads the configuration; a missing file is an empty one. A file
@@ -75,7 +82,7 @@ const (
 // defaulted to moves to the weekly one: the month the G2 gate measures
 // is made of weekly tests.
 func Load(dir string) (*File, error) {
-	f := &File{Version: fileVersion, Every: 24 * time.Hour, VerifyEvery: defaultVerifyEvery, CleanupEvery: 7 * 24 * time.Hour, Retention: snapshot.DefaultRetention}
+	f := &File{Version: fileVersion, Every: 24 * time.Hour, VerifyEvery: defaultVerifyEvery, VerifyFor: defaultVerifyFor, CleanupEvery: 7 * 24 * time.Hour, Retention: snapshot.DefaultRetention}
 	b, err := os.ReadFile(filepath.Join(dir, fileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return f, nil
@@ -96,6 +103,9 @@ func Load(dir string) (*File, error) {
 	}
 	if f.VerifyEvery <= 0 {
 		f.VerifyEvery = defaultVerifyEvery
+	}
+	if f.VerifyFor <= 0 {
+		f.VerifyFor = defaultVerifyFor
 	}
 	if f.CleanupEvery <= 0 {
 		f.CleanupEvery = 7 * 24 * time.Hour
@@ -159,6 +169,7 @@ type Status struct {
 	Sets         []backup.Set       `json:"sets"`
 	Every        string             `json:"every"`
 	VerifyEvery  string             `json:"verify_every"`
+	VerifyFor    string             `json:"verify_for"`
 	UploadKBps   int                `json:"upload_kbps"`
 	DownloadKBps int                `json:"download_kbps"`
 	CleanupEvery string             `json:"cleanup_every"`
@@ -173,10 +184,41 @@ type Status struct {
 	// one, counting back from this week.
 	Verifications []localdb.Verification `json:"verifications,omitempty"`
 	VerifyStreak  int                    `json:"verify_streak"`
-	Restore       *RestoreStatus         `json:"restore,omitempty"`
-	LastCleanup   *cleanup.Report        `json:"last_cleanup,omitempty"`
-	Cleaning      bool                   `json:"cleaning"`
-	Rebalance     *rebalance.Status      `json:"rebalance,omitempty"` // the conversion running or last run
+	// Coverage is how far the restore tests have walked through what the
+	// sets hold; nil before the first backup.
+	Coverage    *Coverage         `json:"coverage,omitempty"`
+	Restore     *RestoreStatus    `json:"restore,omitempty"`
+	LastCleanup *cleanup.Report   `json:"last_cleanup,omitempty"`
+	Cleaning    bool              `json:"cleaning"`
+	Rebalance   *rebalance.Status `json:"rebalance,omitempty"` // the conversion running or last run
+}
+
+// Coverage is how far the restore tests have walked through the files
+// the device's sets hold as objects of their own: of so many files and
+// bytes, so many were read back since the walk began. A walk is meant to
+// end within Days; Since is its beginning, or Days ago when it began
+// before that.
+type Coverage struct {
+	Since     time.Time `json:"since"`
+	Days      int       `json:"days"`
+	Files     int64     `json:"files"`
+	Bytes     int64     `json:"bytes"`
+	DoneFiles int64     `json:"done_files"`
+	DoneBytes int64     `json:"done_bytes"`
+}
+
+// Tested is a restore test that ran, as whoever signs a statement of it
+// is told: what it found, how many backup sets the device has and from
+// how many the test read, what the snapshots it read from hold, and how
+// far the walk is. Walk is nil for a test that took a sample of one
+// snapshot, which is what a device does whose records name no file.
+type Tested struct {
+	V          *restore.Verification
+	Sets       int
+	SetsTested int
+	Files      int64
+	Bytes      int64
+	Walk       *Coverage
 }
 
 // Config wires the runner.
@@ -195,14 +237,16 @@ type Config struct {
 	// Manifest is the current manifest, for the conversion job; nil means
 	// no conversion ever runs.
 	Manifest func() *manifest.Manifest
-	// OnVerification is told of each restore test that ran, with the
-	// snapshot it read from, how many backup sets the device has and from
-	// how many of them the test read: what a signed statement of the test
-	// says.
-	OnVerification func(v *restore.Verification, snap *snapshot.Snapshot, sets, tested int)
-	SpoolDir       string
-	Log            *slog.Logger
-	Now            func() time.Time
+	// OnVerification is told of each restore test that ran: what a signed
+	// statement of the test says.
+	OnVerification func(t Tested)
+	// Room is the free space of a directory, for the restore test, which
+	// passes over a file that would not fit where it reads back to; nil
+	// does not look.
+	Room     func(dir string) (int64, error)
+	SpoolDir string
+	Log      *slog.Logger
+	Now      func() time.Time
 }
 
 // Runner schedules and runs the jobs.
@@ -227,6 +271,10 @@ type Runner struct {
 	// When this process last started a restore test and a cleanup, for
 	// the pause after one that did not complete.
 	verifyTried, cleanupTried time.Time
+	// cover is the restore tests' coverage as the status last counted it,
+	// and covered when that was.
+	cover   *Coverage
+	covered time.Time
 }
 
 // New loads the configuration.
@@ -327,6 +375,17 @@ func (r *Runner) SetSchedule(every, verifyEvery, cleanupEvery time.Duration) err
 	return nil
 }
 
+// SetVerifyFor changes how long one restore test goes on reading.
+func (r *Runner) SetVerifyFor(d time.Duration) error {
+	if d < time.Minute || d > 24*time.Hour {
+		return errors.New("jobs: a restore test reads for a minute at least and a day at most")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.file.VerifyFor = d
+	return r.file.Save(r.cfg.DataDir)
+}
+
 // SetRetention changes the retention policy for the next run.
 func (r *Runner) SetRetention(ret snapshot.Retention) error {
 	if ret.Days < 1 || ret.Daily < 0 || ret.Weekly < 0 || ret.Monthly < 0 {
@@ -408,7 +467,8 @@ func streak(tests []localdb.Verification, now time.Time) int {
 func (r *Runner) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	st := Status{Sets: append([]backup.Set{}, r.file.Sets...), Every: r.file.Every.String(), VerifyEvery: r.file.VerifyEvery.String(), LastVerify: r.lastVerify, LastCleanup: r.lastCleanup, Cleaning: r.cleaning,
+	st := Status{Sets: append([]backup.Set{}, r.file.Sets...), Every: r.file.Every.String(), VerifyEvery: r.file.VerifyEvery.String(), VerifyFor: r.file.VerifyFor.String(),
+		LastVerify: r.lastVerify, LastCleanup: r.lastCleanup, Cleaning: r.cleaning, Coverage: r.coverageLocked(),
 		UploadKBps: r.file.UploadKBps, DownloadKBps: r.file.DownloadKBps, CleanupEvery: r.file.CleanupEvery.String(), Retention: r.file.Retention, Budget: r.budget}
 	if vs, err := r.cfg.DB.Verifications(8); err == nil {
 		st.Verifications = vs
@@ -885,32 +945,120 @@ func (r *Runner) verify(ctx context.Context) {
 		if d.Device != r.cfg.Device || d.Index == nil || d.Index.Latest() == nil {
 			continue
 		}
-		snap := d.Index.Latest()
-		v, err := restore.Verify(ctx, r.cfg.Engine, snap, 20, r.cfg.Now())
+		r.mu.Lock()
+		names := map[string]bool{}
+		for _, s := range r.file.Sets {
+			names[s.Name] = true
+		}
+		every, lasting := r.file.VerifyEvery, r.file.VerifyFor
+		r.mu.Unlock()
+		// The newest snapshot of every set the device has, as the servers
+		// hold the index.
+		var snaps []*snapshot.Snapshot
+		for i := len(d.Index.Snapshots) - 1; i >= 0; i-- {
+			if s := &d.Index.Snapshots[i]; names[s.Set] {
+				snaps = append(snaps, s)
+				delete(names, s.Set)
+			}
+		}
+		// The test walks: the files no test read back for longest, from
+		// every set, for its time or until it has done its part of a walk
+		// through everything in walkWithin.
+		var v *restore.Verification
+		told := Tested{}
+		err := restore.ErrNothingToWalk
+		if len(snaps) > 0 {
+			v, err = restore.Walk(ctx, r.cfg.Engine, r.cfg.DB, snaps, restore.WalkOptions{Min: verifyFiles, For: lasting,
+				Share: float64(every) / float64(walkWithin), Now: r.cfg.Now, Room: r.cfg.Room})
+		}
+		if errors.Is(err, restore.ErrNothingToWalk) {
+			// The device's records name no file: a sample of the newest
+			// snapshot, as before the test walked.
+			snap := d.Index.Latest()
+			v, err = restore.Verify(ctx, r.cfg.Engine, snap, verifyFiles, r.cfg.Now())
+			told.Files, told.Bytes = snap.Files, snap.Bytes
+			r.mu.Lock()
+			if r.file.Find(snap.Set) == nil && v != nil {
+				v.Tested = 0 // the snapshot's set was removed since: none of the sets the device has
+			}
+			r.mu.Unlock()
+		} else if v != nil {
+			told.Walk = r.coverage(snaps)
+			told.Files, told.Bytes = told.Walk.Files, told.Walk.Bytes
+		}
 		if err != nil {
 			r.log.Warn("restore test failed to run", "err", err)
 		}
 		r.mu.Lock()
 		r.lastVerify = v
-		// The test reads one snapshot, so one set: none of those the
-		// device has when the snapshot's set was removed since.
-		sets, tested := len(r.file.Sets), 0
-		for _, s := range r.file.Sets {
-			if s.Name == snap.Set {
-				tested = 1
-			}
-		}
+		r.covered = time.Time{} // the status counts the coverage again
+		told.Sets = len(r.file.Sets)
 		r.mu.Unlock()
 		if v != nil {
 			if err := r.cfg.DB.RememberVerification(toRecord(v)); err != nil {
 				r.log.Warn("restore test not recorded", "err", err)
 			}
 			if r.cfg.OnVerification != nil {
-				r.cfg.OnVerification(v, snap, sets, tested)
+				told.V, told.SetsTested = v, v.Tested
+				r.cfg.OnVerification(told)
 			}
-			r.log.Info("restore test", "sampled", v.Sampled, "verified", v.Verified, "compared", v.Compared, "failed", len(v.Failed), "weeks_in_a_row", r.VerifyStreak())
+			r.log.Info("restore test", "sampled", v.Sampled, "verified", v.Verified, "compared", v.Compared, "failed", len(v.Failed), "bytes", v.Bytes, "sets", v.Tested, "weeks_in_a_row", r.VerifyStreak())
 		}
 	}
+}
+
+// coverage counts how far the walk is through the files of some
+// snapshots, as the device's records have them.
+func (r *Runner) coverage(snaps []*snapshot.Snapshot) *Coverage {
+	now := r.cfg.Now()
+	since := now.Add(-walkWithin)
+	c := &Coverage{Days: int(walkWithin / (24 * time.Hour))}
+	var first time.Time
+	for _, s := range snaps {
+		got, err := r.cfg.DB.RestoreCoverage(s.Folders, s.Started, since)
+		if err != nil {
+			r.log.Warn("restore test: coverage not counted", "err", err)
+			continue
+		}
+		c.Files, c.Bytes, c.DoneFiles, c.DoneBytes = c.Files+got.Files, c.Bytes+got.Bytes, c.DoneFiles+got.DoneFiles, c.DoneBytes+got.DoneBytes
+		if !got.First.IsZero() && (first.IsZero() || got.First.Before(first)) {
+			first = got.First
+		}
+	}
+	// The walk began with the earliest read-back the records still have,
+	// or Days ago when that is longer ago; with nothing read back, now.
+	switch {
+	case first.IsZero():
+		c.Since = now
+	case first.After(since):
+		c.Since = first
+	default:
+		c.Since = since
+	}
+	c.Since = c.Since.UTC().Truncate(time.Second)
+	return c
+}
+
+// coverageLocked is the coverage for the status: of the last run of each
+// set, as this device recorded it, counted at most once a minute. The
+// caller holds the lock.
+func (r *Runner) coverageLocked() *Coverage {
+	now := r.cfg.Now()
+	if r.cover != nil && !r.covered.IsZero() && now.Sub(r.covered) >= 0 && now.Sub(r.covered) < time.Minute {
+		return r.cover
+	}
+	var snaps []*snapshot.Snapshot
+	for _, set := range r.file.Sets {
+		if rs := r.runs[set.Name]; rs != nil && rs.Last != nil {
+			snap := rs.Last.Snapshot
+			snaps = append(snaps, &snap)
+		}
+	}
+	if len(snaps) == 0 {
+		return nil
+	}
+	r.cover, r.covered = r.coverage(snaps), now
+	return r.cover
 }
 
 // VerifyStreak is the weeks in a row with a passing restore test, for the

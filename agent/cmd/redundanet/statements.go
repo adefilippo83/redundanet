@@ -1,13 +1,15 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
-	"github.com/adefilippo83/redundanet/agent/internal/restore"
-	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
+	"github.com/adefilippo83/redundanet/agent/internal/jobs"
 	"github.com/adefilippo83/redundanet/agent/internal/statement"
+	"github.com/adefilippo83/redundanet/agent/internal/store"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
 )
 
@@ -35,20 +37,94 @@ func statementHooks(out *statement.Outbox, log *slog.Logger) (send func(held map
 // restoreTestStatement signs what a restore test found, for a hub that
 // asked for such statements, and keeps it until a hub says it has it. It
 // answers the statement as it is sent, or nothing when no hub asked. What
-// goes in is counts, sizes and two times: the paths of files that failed
-// stay with the test's record on the device.
-func restoreTestStatement(out *statement.Outbox, dev *identity.DeviceKey, cert *identity.SignedCertificate,
-	v *restore.Verification, snap *snapshot.Snapshot, sets, tested int) ([]byte, error) {
+// goes in is counts, sizes and times: the paths of files that failed stay
+// with the test's record on the device. A test that walks says how far
+// the walk is; one that took a sample of a snapshot leaves that out.
+func restoreTestStatement(out *statement.Outbox, dev *identity.DeviceKey, cert *identity.SignedCertificate, t jobs.Tested) ([]byte, error) {
 	if !out.Wanted(statement.KindRestoreTest) {
 		return nil, nil
 	}
+	v := t.V
 	return out.Add(statement.KindRestoreTest, v.At, func(seq uint64) ([]byte, error) {
-		s, err := statement.SignRestoreTest(dev, cert, statement.RestoreTest{
-			Head: statement.Head{Seq: seq, At: v.At}, SnapshotAt: snap.Started, Sets: sets, SetsTested: tested, Files: snap.Files, Bytes: snap.Bytes,
-			Sampled: v.Sampled, Read: v.Verified, ReadBytes: v.Bytes, Compared: v.Compared, Failed: len(v.Failed)})
+		st := statement.RestoreTest{
+			Head: statement.Head{Seq: seq, At: v.At}, SnapshotAt: v.SnapshotAt, Sets: t.Sets, SetsTested: t.SetsTested, Files: t.Files, Bytes: t.Bytes,
+			Sampled: v.Sampled, Read: v.Verified, ReadBytes: v.Bytes, Compared: v.Compared, Failed: len(v.Failed)}
+		if w := t.Walk; w != nil {
+			st.CycleSince, st.CycleFiles, st.CycleBytes, st.CycleDays = w.Since, w.DoneFiles, w.DoneBytes, w.Days
+		}
+		s, err := statement.SignRestoreTest(dev, cert, st)
 		if err != nil {
 			return nil, err
 		}
 		return s.Encode()
 	})
+}
+
+// signedStatement is a statement as it is sent, with its kind.
+type signedStatement struct {
+	kind   string
+	signed []byte
+}
+
+// holds is what a storage device's store says it holds.
+type holds interface {
+	Inventory() (generation uint64, owners []store.OwnerInventory, err error)
+}
+
+// A statement travels in one frame of the hub's channel. An inventory
+// grows with the members a device holds shares of, about ninety bytes
+// each: one too long to travel is not signed.
+const statementMost = wire.MaxFrame - 1024
+
+// storageStatements signs what a storage device says of the days its
+// scrub closed, for a hub that asked: the scrub of each day, oldest
+// first, and what the store holds, once, for the last of them. Each is
+// kept until a hub says it has it. A kind no hub asked for is not signed.
+func storageStatements(out *statement.Outbox, dev *identity.DeviceKey, cert *identity.SignedCertificate, st holds, days []store.ScrubDay, now time.Time) ([]signedStatement, error) {
+	var signed []signedStatement
+	var failed error
+	if out.Wanted(statement.KindScrub) {
+		for _, d := range days {
+			b, err := out.Add(statement.KindScrub, now, func(seq uint64) ([]byte, error) {
+				s, err := statement.SignScrub(dev, cert, statement.Scrub{Head: statement.Head{Seq: seq, At: now}, Day: d.Day,
+					Shares: d.Shares, Bytes: d.Bytes, Checked: d.Checked, Failed: d.Failed, Unreadable: d.Unreadable, AllSince: d.AllSince})
+				if err != nil {
+					return nil, err
+				}
+				return s.Encode()
+			})
+			if err != nil {
+				failed = errors.Join(failed, fmt.Errorf("the scrub of %s: %w", d.Day, err))
+				continue
+			}
+			signed = append(signed, signedStatement{statement.KindScrub, b})
+		}
+	}
+	if len(days) > 0 && out.Wanted(statement.KindInventory) {
+		generation, owners, err := st.Inventory()
+		if err != nil {
+			return signed, errors.Join(failed, fmt.Errorf("the inventory: %w", err))
+		}
+		inv := statement.Inventory{Head: statement.Head{At: now}, Day: days[len(days)-1].Day, Generation: generation}
+		for _, o := range owners {
+			inv.Owners = append(inv.Owners, statement.InventoryOwner{Member: o.Owner, Shares: o.Shares, Bytes: o.Bytes, List: o.List[:]})
+		}
+		b, err := out.Add(statement.KindInventory, now, func(seq uint64) ([]byte, error) {
+			inv.Seq = seq
+			s, err := statement.SignInventory(dev, cert, inv)
+			if err != nil {
+				return nil, err
+			}
+			b, err := s.Encode()
+			if err == nil && len(b) > statementMost {
+				return nil, fmt.Errorf("it is %d bytes for %d members, and a statement travels in %d", len(b), len(owners), statementMost)
+			}
+			return b, err
+		})
+		if err != nil {
+			return signed, errors.Join(failed, fmt.Errorf("the inventory: %w", err))
+		}
+		signed = append(signed, signedStatement{statement.KindInventory, b})
+	}
+	return signed, failed
 }

@@ -25,14 +25,14 @@ Each set runs daily, the first time two minutes after the agent starts. `redunda
 The local page has a Settings card, and every setting has a command:
 
 ```
-redundanet backup schedule --every 24h --verify-every 168h --cleanup-every 168h
+redundanet backup schedule --every 24h --verify-every 168h --verify-for 10m --cleanup-every 168h
 redundanet backup retention --days 7 --daily 30 --weekly 12 --monthly 12
 redundanet backup exclude NAME --exclude "*.iso,cache/"
 redundanet backup limit --upload 2000 --download 0
 redundanet update channel stable
 ```
 
-Backups run at most hourly, restore tests and cleanups at most daily; a changed schedule takes effect at once. Retention keeps everything for the first days, then one snapshot a day, a week, a month. Excludes are base-name globs or relative prefixes beside the defaults, per set. The channel choice is kept on the device and wins over the way the service was installed.
+Backups run at most hourly, restore tests and cleanups at most daily; a changed schedule takes effect at once. `--verify-for` is how long one restore test goes on reading ([Restore tests](#restore-tests)). Retention keeps everything for the first days, then one snapshot a day, a week, a month. Excludes are base-name globs or relative prefixes beside the defaults, per set. The channel choice is kept on the device and wins over the way the service was installed.
 
 ## Your allocation
 
@@ -94,9 +94,13 @@ A restore runs in the background. Files are written under temporary names and re
 
 ## Restore tests
 
-Every week the agent restores a sample of a snapshot to a scratch location, verifies it, and compares what it read with sources that have not changed since. `redundanet backup verify` asks for one now. `backup list` shows the last verified restore, every test kept, and how many weeks in a row have passed; the status page shows the streak per member. The test never asks for the phrase.
+Every week the agent reads files back from the storage servers into a scratch location, verifies each against its capability, and compares what it read with sources that have not changed since. `redundanet backup verify` asks for a test now. `backup list` shows the last verified restore, every test kept, and how many weeks in a row have passed; the status page shows the streak per member. The test never asks for the phrase.
 
-A hub can ask a device for a signed statement of each restore test. The hub says so when the device connects, and only then does the device sign one after each test and send it: when the test ran and which snapshot's time it read from, how many backup sets the device has and from how many the test read, the files and bytes in that snapshot, and how many files it set out to read, read back, compared with an unchanged source, and failed, with the size of what it read back. It carries no path, no file or folder name and no set's name; the paths of files that failed stay on the device, in the test's own record. The statement is signed with the device's key and travels with the device's certificate, so anyone who holds the network's manifest can check that a device of a listed member made it. The device keeps a statement until a hub says it has it, for at most 100 days, and sends what is waiting when its channel to the hub comes up. The community's hub does not ask, and a device nobody asked signs nothing.
+The test walks through the data: each one reads the files that no test read back for longest, from the newest snapshot of every backup set, and the device notes each file it read. So test after test goes through everything the sets hold, and then begins again. One test reads at least 20 files, and goes on until it has read its part of a walk through everything in 90 days (about a thirteenth of the data when tests are weekly) or until its time is up, 10 minutes unless `backup schedule --verify-for` says otherwise, from one minute to a day. The time is looked at between files, so the file being read when it is up is read to its end. On a fast connection a test reads its whole part; on a slow one it reads what ten minutes allow, and the walk takes longer than 90 days. `backup list` and the local page say how far the walk is: how many of the files were read back since it began.
+
+A file is reached through the snapshot's own directories as the servers hold them, so the test proves the way a restore on another machine would go: the device's root, its index, the directories, the file. What it walks through is the files stored as objects of their own. A file under 256 bytes is kept inside its directory and is read back whenever that directory is; it is not counted among the files of the walk. A file is read back whole, into the system's temporary directory, and removed again: one that would not fit there is passed over. A file that changed since the snapshot is read back when its turn comes like any other, and is not compared, since its source has moved on. A device whose local database was lost and not yet rebuilt by a backup has no record to walk by, and tests a sample of 20 files of its newest snapshot, as every device did up to 3.0.49.
+
+A hub can ask a device for a signed statement of each restore test. The hub says so when the device connects, and only then does the device sign one after each test and send it: when the test ran and which snapshot's time it read from, how many backup sets the device has and from how many the test read, the files and bytes the test walks through, and how many files it set out to read, read back, compared with an unchanged source, and failed, with the size of what it read back; and how far the walk is: since when, how many files and bytes were read back since then, and the 90 days a walk is meant to take. It carries no path, no file or folder name and no set's name; the paths of files that failed stay on the device, in the test's own record. The statement is signed with the device's key and travels with the device's certificate, so anyone who holds the network's manifest can check that a device of a listed member made it. The device keeps a statement until a hub says it has it, for at most 100 days, and sends what is waiting when its channel to the hub comes up. The community's hub does not ask, and a device nobody asked signs nothing.
 
 ## Cleanup and the 30-day window
 

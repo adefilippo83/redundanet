@@ -74,6 +74,22 @@ func Open(dir string, now func() time.Time) (*DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("localdb: %w", err)
 	}
+	// last_restored came with the restore test that walks: a row from
+	// before it was never read back in a test, which is what zero says.
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('scan') WHERE name = 'last_restored'`).Scan(&has); err == nil && has == 0 {
+		_, err = db.Exec(`ALTER TABLE scan ADD COLUMN last_restored INTEGER NOT NULL DEFAULT 0`)
+		if err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("localdb: %w", err)
+		}
+	} else if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("localdb: %w", err)
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS scan_restored ON scan(last_restored, path)`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("localdb: %w", err)
+	}
 	return d, nil
 }
 
@@ -436,6 +452,111 @@ func (d *DB) OldestHashed(limit int) (map[string]bool, error) {
 		out[p] = true
 	}
 	return out, rows.Err()
+}
+
+// Untested is a file a restore test may read back: its path, its size as
+// the last backup saw it, and when a test last read it back, zero for
+// never.
+type Untested struct {
+	Path     string
+	Size     int64
+	Restored time.Time
+}
+
+// under is the condition that a path is one of the folders or below one,
+// with its arguments: a range of the primary key for each folder, so no
+// pattern has to be escaped.
+func under(folders []string) (string, []any) {
+	if len(folders) == 0 {
+		return "0", nil
+	}
+	cond, args := "", []any{}
+	for i, f := range folders {
+		if i > 0 {
+			cond += " OR "
+		}
+		f = strings.TrimRight(f, string(filepath.Separator))
+		cond += "path = ? OR (path >= ? AND path < ?)"
+		args = append(args, f, f+string(filepath.Separator), f+string(filepath.Separator+1))
+	}
+	return "(" + cond + ")", args
+}
+
+// LeastRestored lists the files under the folders that a backup saw at or
+// after seen and stored as objects, the ones a restore test read back
+// longest ago first and never-read ones before all, then by path: at most
+// limit of them, after the one a previous call ended with. So a caller
+// that goes on from where it stopped is given each file once, in that
+// order. A file too small to be an object of its own is not among them:
+// it is kept in its directory, has no row here, and is read back whenever
+// its directory is.
+func (d *DB) LeastRestored(folders []string, seen time.Time, after *Untested, limit int) ([]Untested, error) {
+	cond, args := under(folders)
+	q := `SELECT path, size, last_restored FROM scan WHERE ` + cond + ` AND last_seen >= ? AND (cap <> '' OR chunks <> '')`
+	args = append(args, seen.Unix())
+	if after != nil {
+		q += ` AND (last_restored > ? OR (last_restored = ? AND path > ?))`
+		at := int64(0)
+		if !after.Restored.IsZero() {
+			at = after.Restored.Unix()
+		}
+		args = append(args, at, at, after.Path)
+	}
+	rows, err := d.db.Query(q+` ORDER BY last_restored ASC, path ASC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Untested
+	for rows.Next() {
+		var u Untested
+		var at int64
+		if err := rows.Scan(&u.Path, &u.Size, &at); err != nil {
+			return nil, err
+		}
+		if at > 0 {
+			u.Restored = time.Unix(at, 0)
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// MarkRestored notes that a restore test read a file back.
+func (d *DB) MarkRestored(path string, at time.Time) error {
+	_, err := d.db.Exec(`UPDATE scan SET last_restored = ? WHERE path = ?`, at.Unix(), path)
+	return err
+}
+
+// Coverage is how far the restore tests have gone through the files
+// stored as objects under some folders: how many there are and their size, how many
+// of them a test read back at or after a time, and when the earliest of
+// the read-backs it still knows of was, zero when no file was ever read
+// back.
+type Coverage struct {
+	Files, Bytes         int64
+	DoneFiles, DoneBytes int64
+	First                time.Time
+}
+
+// RestoreCoverage counts, among the files under the folders that a backup
+// saw at or after seen and stored as objects, the ones a restore test
+// read back at or after since.
+func (d *DB) RestoreCoverage(folders []string, seen, since time.Time) (Coverage, error) {
+	cond, args := under(folders)
+	var c Coverage
+	var bytes, doneFiles, doneBytes, first sql.NullInt64
+	err := d.db.QueryRow(`SELECT COUNT(*), SUM(size), SUM(last_restored >= ? AND last_restored > 0), SUM(CASE WHEN last_restored >= ? AND last_restored > 0 THEN size ELSE 0 END),
+		MIN(CASE WHEN last_restored > 0 THEN last_restored END) FROM scan WHERE `+cond+` AND last_seen >= ? AND (cap <> '' OR chunks <> '')`,
+		append([]any{since.Unix(), since.Unix()}, append(args, seen.Unix())...)...).Scan(&c.Files, &bytes, &doneFiles, &doneBytes, &first)
+	if err != nil {
+		return c, err
+	}
+	c.Bytes, c.DoneFiles, c.DoneBytes = bytes.Int64, doneFiles.Int64, doneBytes.Int64
+	if first.Valid && first.Int64 > 0 {
+		c.First = time.Unix(first.Int64, 0)
+	}
+	return c, nil
 }
 
 func joinChunks(c []string) string {

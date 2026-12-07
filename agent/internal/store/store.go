@@ -208,6 +208,11 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
 		`INSERT OR IGNORE INTO meta (key, value) VALUES ('gen', 0)`,
 		`CREATE TABLE IF NOT EXISTS missing (member BLOB PRIMARY KEY, since INTEGER NOT NULL)`,
+		// What the scrub did on each day, UTC, and what the store held when
+		// the day was closed: see scrubday.go.
+		`CREATE TABLE IF NOT EXISTS scrub_days (day TEXT PRIMARY KEY, checked INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+			unreadable INTEGER NOT NULL DEFAULT 0, shares INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, all_since INTEGER,
+			closed INTEGER NOT NULL DEFAULT 0)`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.Exec(q); err != nil {
@@ -1150,6 +1155,7 @@ func (s *Store) Scrub(ctx context.Context, limit int) (checked, failed int, err 
 		sh, err := s.OpenShare(k.owner, k.si, k.n)
 		if err != nil {
 			failed++
+			s.scrubbed(0, 0, 1)
 			_ = s.Remove(k.owner, k.si, k.n, "unreadable: "+err.Error())
 			continue
 		}
@@ -1158,9 +1164,11 @@ func (s *Store) Scrub(ctx context.Context, limit int) (checked, failed int, err 
 		checked++
 		if verr != nil {
 			failed++
+			s.scrubbed(1, 1, 0)
 			_ = s.Remove(k.owner, k.si, k.n, "integrity: "+verr.Error())
 			continue
 		}
+		s.scrubbed(1, 0, 0)
 		if _, err := s.db.Exec(`UPDATE shares SET verified = ? WHERE owner = ? AND si = ? AND n = ?`, s.now().Unix(), k.owner[:], k.si[:], k.n); err != nil {
 			return checked, failed, err
 		}

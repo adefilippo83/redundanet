@@ -578,6 +578,7 @@ func (s *Server) apiBackupLimit(w http.ResponseWriter, r *http.Request) {
 type Settings struct {
 	Every        *string             `json:"every,omitempty"`
 	VerifyEvery  *string             `json:"verify_every,omitempty"`
+	VerifyFor    *string             `json:"verify_for,omitempty"`
 	CleanupEvery *string             `json:"cleanup_every,omitempty"`
 	Retention    *snapshot.Retention `json:"retention,omitempty"`
 	UploadKBps   *int                `json:"upload_kbps,omitempty"`
@@ -598,6 +599,16 @@ func (s *Server) applySettings(in Settings) (string, error) {
 			return "", err
 		}
 		changed = append(changed, "schedule")
+	}
+	if in.VerifyFor != nil {
+		d, err := time.ParseDuration(*in.VerifyFor)
+		if err != nil {
+			return "", err
+		}
+		if err := j.SetVerifyFor(d); err != nil {
+			return "", err
+		}
+		changed = append(changed, "restore test")
 	}
 	if in.Retention != nil {
 		if err := j.SetRetention(*in.Retention); err != nil {

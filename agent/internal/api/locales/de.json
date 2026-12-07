@@ -93,6 +93,7 @@
   "tile.verify.detail": "%d von %d Stichprobendateien zurückgelesen",
   "tile.verify.none": "Noch ist kein Test gelaufen. Jede Woche wird eine Stichprobe von Dateien zurückgelesen.",
   "tile.verify.streak": "Bestandene Wochen in Folge: %d",
+  "tile.verify.walk": "Von den Tests bisher zurückgelesen: %d von %d Dateien. Ein Durchgang durch alle soll %d Tage dauern.",
   "tile.space": "Ihr Speicherplatz",
   "tile.space.partial": "Auf %d von %d Speichergeräten gezählt, dies ist also ein Mindestwert.",
   "tile.space.unknown": "Noch nicht gemessen",

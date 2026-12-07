@@ -93,6 +93,7 @@
   "tile.verify.detail": "サンプルファイル %[2]d 件のうち %[1]d 件を読み戻し",
   "tile.verify.none": "まだテストは実行されていません。毎週、一部のファイルをサンプルとして読み戻します。",
   "tile.verify.streak": "連続合格週数: %d",
+  "tile.verify.walk": "これまでのテストで読み戻したファイル: %[2]d 件のうち %[1]d 件。すべてを一巡する目安は %[3]d 日です。",
   "tile.space": "あなたの容量",
   "tile.space.partial": "ストレージデバイス %[2]d 台のうち %[1]d 台での集計のため、これは最小値です。",
   "tile.space.unknown": "まだ計測されていません",
