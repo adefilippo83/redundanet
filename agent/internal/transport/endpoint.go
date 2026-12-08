@@ -182,9 +182,9 @@ func Start(ctx context.Context, cfg Config) (*Endpoint, error) {
 		go ep.portMap(ctx)
 	}
 	for _, h := range cfg.Hubs {
-		c := &hubClient{ep: ep, hub: h}
+		c := ep.newHub(h)
 		ep.hubs = append(ep.hubs, c)
-		go c.run(ctx)
+		go c.run()
 	}
 	ep.log.Info("endpoint up", "udp", udp.LocalAddr(), "device", cfg.Device.Short())
 	return ep, nil
@@ -204,6 +204,57 @@ func (e *Endpoint) Close() error {
 	// candidate.
 	_ = e.udp.Close()
 	return err
+}
+
+func (e *Endpoint) newHub(h HubAddr) *hubClient {
+	ctx, cancel := context.WithCancel(e.ctx)
+	return &hubClient{ep: e, hub: h, ctx: ctx, cancel: cancel}
+}
+
+// SetHubs makes the hub channels those of a newly signed manifest, in its
+// order: a channel is opened to a hub it adds, the one to a hub it no
+// longer lists is closed with a goodbye, and a hub whose addresses changed
+// is left and dialled at the new ones. A hub listed as before keeps the
+// channel it has.
+func (e *Endpoint) SetHubs(hubs []HubAddr) {
+	e.mu.Lock()
+	if e.ctx.Err() != nil {
+		e.mu.Unlock()
+		return
+	}
+	kept := map[*hubClient]bool{}
+	var next, added []*hubClient
+	for _, h := range hubs {
+		var c *hubClient
+		for _, have := range e.hubs {
+			if have.hub == h && !kept[have] {
+				c = have
+				break
+			}
+		}
+		if c == nil {
+			c = e.newHub(h)
+			added = append(added, c)
+		}
+		kept[c] = true
+		next = append(next, c)
+	}
+	var left []*hubClient
+	for _, have := range e.hubs {
+		if !kept[have] {
+			left = append(left, have)
+		}
+	}
+	e.hubs = next
+	e.mu.Unlock()
+	for _, c := range left {
+		e.log.Info("hub left: the manifest no longer lists it as it was", "hub", c.hub.Key.Short())
+		c.leave()
+	}
+	for _, c := range added {
+		e.log.Info("hub added by the manifest", "hub", c.hub.Key.Short())
+		go c.run()
+	}
 }
 
 // LocalAddr is the UDP socket's address.

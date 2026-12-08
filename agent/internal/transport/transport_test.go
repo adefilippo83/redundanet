@@ -3,6 +3,7 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -888,5 +889,198 @@ func TestStatementsGoToAHubThatAsks(t *testing.T) {
 	})
 	if sent := c.SendStatement("restore-test", []byte{1}); sent != 0 || asked {
 		t.Fatalf("a hub that cannot keep statements was sent %d", sent)
+	}
+}
+
+// anotherHub starts one more hub of the test network, under the same
+// policy, and answers it with where a device reaches it.
+func (n *testNet) anotherHub(s byte) (*hub.Server, HubAddr) {
+	n.t.Helper()
+	hd, hid := device(n.t, seed(s), identity.RoleHub)
+	n.permit(hd.ID())
+	h, err := hub.Start(n.ctx, hub.Config{Identity: hid, Device: hd.ID(), Allow: n.allow, UDP: "127.0.0.1:0", Log: n.log})
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	n.t.Cleanup(func() { _ = h.Close() })
+	return h, HubAddr{Key: hd.ID(), UDP: h.UDPAddr().String()}
+}
+
+// on says whether a hub has a device's channel.
+func on(h *hub.Server, k identity.Key) bool {
+	for _, c := range h.Status().Clients {
+		if c.Device == k.String() {
+			return true
+		}
+	}
+	return false
+}
+
+// hubsOf is an endpoint's hub channels as its status has them: each hub's
+// short key, in order, with "down" after one whose channel is not up.
+func hubsOf(e *Endpoint) string {
+	var out string
+	for _, h := range e.Status().Hubs {
+		out += " " + h.Hub
+		if !h.Up {
+			out += " down"
+		}
+	}
+	return out
+}
+
+// The hubs of a running endpoint are the manifest's as it is now: one a
+// revision adds is dialled without a restart, one it takes off is told
+// goodbye and dialled no more, and a hub that stays keeps the channel it
+// has. Until this, a device learned of a second hub at its next start.
+func TestTheHubsFollowTheManifest(t *testing.T) {
+	n := newTestNet(t, false)
+	second, secondAt := n.anotherHub(101)
+	a, ak := n.endpoint(seed(1), true, nil)
+	b, bk := n.endpoint(seed(2), true, nil)
+	firstAt := a.cfg.Hubs[0]
+	first, two := " "+firstAt.Key.Short(), " "+firstAt.Key.Short()+" "+secondAt.Key.Short()
+	eventually(t, 10*time.Second, "both devices on the first hub", func() bool { return on(n.hub, ak) && on(n.hub, bk) })
+	if on(second, ak) || hubsOf(a) != first {
+		t.Fatalf("before any revision lists the second hub: on it %v, hubs%s", on(second, ak), hubsOf(a))
+	}
+	since := a.Status().Hubs[0].Since
+
+	// A revision lists one more.
+	a.SetHubs([]HubAddr{firstAt, secondAt})
+	eventually(t, 10*time.Second, "a channel to the hub the revision added", func() bool { return on(second, ak) && hubsOf(a) == two })
+	if st := a.Status().Hubs[0]; !st.Since.Equal(since) || st.Reconnects != 0 {
+		t.Errorf("the first hub's channel was not kept: up since %s, was %s; %d reconnects", st.Since, since, st.Reconnects)
+	}
+	if on(second, bk) || hubsOf(b) != first {
+		t.Errorf("a device that was told nothing: on the second hub %v, hubs%s", on(second, bk), hubsOf(b))
+	}
+	// The same list again, as every revision that changes something else
+	// gives it: both channels stay.
+	sinceSecond := a.Status().Hubs[1].Since
+	a.SetHubs([]HubAddr{firstAt, secondAt})
+	time.Sleep(300 * time.Millisecond)
+	if st := a.Status().Hubs; len(st) != 2 || !st[0].Since.Equal(since) || !st[1].Since.Equal(sinceSecond) || st[0].Reconnects+st[1].Reconnects != 0 {
+		t.Errorf("the same hubs listed again: %+v", st)
+	}
+	// The order is the manifest's: the first hub that is up is the one
+	// asked for a peer.
+	a.SetHubs([]HubAddr{secondAt, firstAt})
+	if got, want := hubsOf(a), " "+secondAt.Key.Short()+" "+firstAt.Key.Short(); got != want {
+		t.Errorf("the hubs in another order:%s, want%s", got, want)
+	}
+	if st := a.Status().Hubs; !st[0].Since.Equal(sinceSecond) || !st[1].Since.Equal(since) {
+		t.Errorf("a channel was opened again for a change of order: %+v", st)
+	}
+
+	// A revision takes the first hub off: it hears the goodbye, well
+	// before the half minute after which it would give a silent device
+	// up, and the devices reach each other through the second.
+	b.SetHubs([]HubAddr{firstAt, secondAt})
+	eventually(t, 10*time.Second, "the other device on the second hub", func() bool { return on(second, bk) })
+	a.SetHubs([]HubAddr{secondAt})
+	b.SetHubs([]HubAddr{secondAt})
+	eventually(t, 10*time.Second, "the first hub to hear both devices go", func() bool { return !on(n.hub, ak) && !on(n.hub, bk) })
+	if got := hubsOf(a); got != " "+secondAt.Key.Short() {
+		t.Errorf("after the first hub was taken off:%s", got)
+	}
+	a.Connect(bk)
+	roundTrip(t, a, bk, "through the hub that is left")
+	// It is not dialled again.
+	time.Sleep(1500 * time.Millisecond)
+	if on(n.hub, ak) || on(n.hub, bk) {
+		t.Error("a hub the manifest no longer lists was dialled again")
+	}
+
+	// A hub listed at another address is left where it was and dialled
+	// there: at this one a socket is bound and nothing answers, and the
+	// status says so.
+	deaf, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deaf.Close()
+	gone := secondAt
+	gone.UDP = deaf.LocalAddr().String()
+	a.SetHubs([]HubAddr{gone})
+	eventually(t, 10*time.Second, "the second hub to hear the device go", func() bool { return !on(second, ak) })
+	if got := hubsOf(a); got != " "+secondAt.Key.Short()+" down" {
+		t.Errorf("a hub listed where nothing answers:%s", got)
+	}
+	a.SetHubs([]HubAddr{secondAt})
+	eventually(t, 10*time.Second, "the hub at its address again", func() bool { return on(second, ak) && hubsOf(a) == " "+secondAt.Key.Short() })
+
+	// No hub at all, which no manifest that validates gives: every channel
+	// closes. And an endpoint that closed takes no hubs.
+	a.SetHubs(nil)
+	eventually(t, 10*time.Second, "the last hub to hear the device go", func() bool { return !on(second, ak) })
+	if got := hubsOf(a); got != "" {
+		t.Errorf("no hubs listed:%s", got)
+	}
+	_ = a.Close()
+	a.SetHubs([]HubAddr{firstAt, secondAt})
+	time.Sleep(500 * time.Millisecond)
+	if on(n.hub, ak) || on(second, ak) || hubsOf(a) != "" {
+		t.Errorf("a closed endpoint dialled a hub: hubs%s", hubsOf(a))
+	}
+}
+
+// A hub that was left while its welcome was awaited is left all the same:
+// the carrier closes. The read that waits for the welcome does not look at
+// the context, so without that the channel would stay for as long as the
+// hub kept it, sending nothing, with the agent's status not listing it.
+func TestAHubLeftBeforeItsWelcome(t *testing.T) {
+	n := newTestNet(t, true)
+	hd, hid := device(t, seed(102), identity.RoleHub)
+	n.permit(hd.ID())
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", hid.ServerConfig(n.allow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	// It takes the device's hello and says nothing: opened counts the
+	// carriers it has, closed the ones the device closed.
+	opened, closed := make(chan struct{}, 8), make(chan struct{}, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				if err := c.(*tls.Conn).Handshake(); err != nil {
+					return
+				}
+				if _, _, err := wire.ReadFrame(c); err != nil {
+					return
+				}
+				opened <- struct{}{}
+				_, _ = io.Copy(io.Discard, c)
+				closed <- struct{}{}
+			}()
+		}
+	}()
+	silent := HubAddr{Key: hd.ID(), TCP: ln.Addr().String()}
+	a, _ := n.endpoint(seed(1), true, func(c *Config) { c.TCPOnly = true })
+	a.SetHubs([]HubAddr{a.cfg.Hubs[0], silent})
+	select {
+	case <-opened:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the hub that says nothing was not dialled")
+	}
+	eventually(t, 10*time.Second, "the first hub's channel beside one that gives no welcome", func() bool {
+		return hubsOf(a) == " "+n.hubKey.Short()+" "+hd.ID().Short()+" down"
+	})
+	a.SetHubs([]HubAddr{a.cfg.Hubs[0]})
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the carrier to a hub that was left stayed open")
+	}
+	select {
+	case <-opened:
+		t.Fatal("a hub that was left was dialled again")
+	case <-time.After(2500 * time.Millisecond):
 	}
 }

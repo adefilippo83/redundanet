@@ -7,6 +7,7 @@ import (
 
 	"github.com/adefilippo83/redundanet/agent/internal/hub"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/transport"
 )
 
 func TestHubHealthy(t *testing.T) {
@@ -108,6 +109,34 @@ func TestPeersBack(t *testing.T) {
 	}
 	if ok, _ := peersBack(keys[:2], have(keys[1]), nil, probationGrace); !ok {
 		t.Fatal("one of two back after the grace is half")
+	}
+}
+
+// The rule a candidate is judged by on its hubs: every hub answers and it
+// passes at once; after the grace one hub is enough, so a hub that is down
+// does not keep every device of the network from an update; with no hub
+// it never passes.
+func TestHubsBack(t *testing.T) {
+	up, down := transport.HubStatus{Up: true}, transport.HubStatus{}
+	for _, c := range []struct {
+		name    string
+		hubs    []transport.HubStatus
+		elapsed time.Duration
+		ok      bool
+	}{
+		{"the only hub up", []transport.HubStatus{up}, 0, true},
+		{"the only hub down", []transport.HubStatus{down}, probationDeadline, false},
+		{"both hubs up", []transport.HubStatus{up, up}, 0, true},
+		{"the second hub down, before the grace", []transport.HubStatus{up, down}, probationGrace - time.Second, false},
+		{"the second hub down, after the grace", []transport.HubStatus{up, down}, probationGrace, true},
+		{"the first hub down, after the grace", []transport.HubStatus{down, up}, probationGrace, true},
+		{"one hub of three up, after the grace", []transport.HubStatus{down, down, up}, probationGrace, true},
+		{"both hubs down", []transport.HubStatus{down, down}, probationDeadline, false},
+		{"no hub listed", nil, probationDeadline, false},
+	} {
+		if ok := hubsBack(c.hubs, c.elapsed); ok != c.ok {
+			t.Errorf("%s: %v", c.name, ok)
+		}
 	}
 }
 

@@ -24,10 +24,14 @@ type HubAddr struct {
 	TCP string // host:port of the TLS carrier, "" if none
 }
 
-// hubClient keeps one device's channel to one hub, reconnecting as needed.
+// hubClient keeps one device's channel to one hub, reconnecting as needed,
+// until the endpoint closes or the manifest no longer lists the hub.
 type hubClient struct {
 	ep  *Endpoint
 	hub HubAddr
+	// ctx ends with the endpoint, or before it when the hub is left.
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	mu       sync.Mutex
 	w        *wire.Writer
@@ -94,6 +98,13 @@ func (c *hubClient) goodbye() {
 	}
 }
 
+// leave ends the channel for good: the hub is told goodbye, nothing dials
+// it again, and what rode through it as a relay closes with it.
+func (c *hubClient) leave() {
+	c.cancel()
+	c.goodbye()
+}
+
 func (c *hubClient) sendMessage(typ byte, v any) error {
 	c.mu.Lock()
 	w := c.w
@@ -143,7 +154,8 @@ func (c *hubClient) sendRelay(peer identity.Key, pkt []byte) error {
 	}
 }
 
-func (c *hubClient) run(ctx context.Context) {
+func (c *hubClient) run() {
+	ctx := c.ctx
 	// The relay transport lives as long as the client: relayed connections
 	// survive a channel reconnect as long as QUIC's idle timeout allows.
 	c.relay = newRelayConn(c.ep.udp.LocalAddr(), c.sendRelay)
@@ -155,13 +167,17 @@ func (c *hubClient) run(ctx context.Context) {
 	}
 	c.relayLn = ln
 	go c.ep.acceptLoop(ctx, ln, PathRelay)
+	// However the client ends, between two dials as well: a hub that was
+	// left keeps no listener and no relayed connection behind.
+	defer func() {
+		_ = ln.Close()
+		_ = c.relayTr.Close()
+	}()
 
 	backoff := time.Second
 	for {
 		err := c.session(ctx)
 		if ctx.Err() != nil {
-			_ = ln.Close()
-			_ = c.relayTr.Close()
 			return
 		}
 		c.mu.Lock()
@@ -196,6 +212,10 @@ func (c *hubClient) session(ctx context.Context) error {
 		return err
 	}
 	defer car.stop()
+	// The carrier closes when the client ends, wherever the session is: a
+	// read does not look at the context, and a hub that was left while its
+	// welcome was awaited would be kept for as long as it kept the carrier.
+	defer context.AfterFunc(ctx, car.stop)()
 	w := wire.NewWriter(car.rw)
 	if err := w.Message(wire.FrameHello, wire.Hello{Locals: c.ep.localCandidates()}); err != nil {
 		return fmt.Errorf("hello: %w", err)
