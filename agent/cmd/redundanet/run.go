@@ -469,6 +469,22 @@ func peersBack(wanted []identity.Key, have map[string]bool, storage map[string]b
 	return back >= (len(wanted)+1)/2, missing
 }
 
+// hubsBack is the rule for the hubs of a network that lists several:
+// every one answers, or, once probationGrace has passed, one of them does.
+// A hub that is down is not the candidate's doing, and a device with one
+// hub is on the network; held to every hub, no device would take an
+// update for as long as one hub stayed away, which is when a second hub
+// is there for.
+func hubsBack(hubs []transport.HubStatus, elapsed time.Duration) bool {
+	up := 0
+	for _, h := range hubs {
+		if h.Up {
+			up++
+		}
+	}
+	return up > 0 && (up == len(hubs) || elapsed >= probationGrace)
+}
+
 // storageDevices is the set of device keys the manifest lists under
 // storage, as strings; empty when there is no manifest yet.
 func storageDevices(m *manifest.Manifest) map[string]bool {
@@ -561,9 +577,12 @@ func runAgent(args []string) error {
 		ep   *transport.Endpoint
 	)
 	current := func() *transport.Endpoint { epMu.Lock(); defer epMu.Unlock(); return ep }
-	rc, err := loadRuntime(ctx, *dir, *network, *mPath, *sigPath, *verbose, func(*manifest.Manifest) {
+	rc, err := loadRuntime(ctx, *dir, *network, *mPath, *sigPath, *verbose, func(man *manifest.Manifest) {
 		if e := current(); e != nil {
 			e.Recheck()
+			// The hubs are the manifest's as well: a revision that lists
+			// one more is dialled now, not at the agent's next start.
+			e.SetHubs(hubAddrs(man))
 		}
 	})
 	if err != nil {
@@ -891,10 +910,7 @@ func runAgent(args []string) error {
 	}
 	start := func() (*transport.Endpoint, error) {
 		man := rc.current()
-		var hubs []transport.HubAddr
-		for _, h := range man.Hubs {
-			hubs = append(hubs, transport.HubAddr{Key: h.Key, UDP: h.Relay, TCP: h.TCPAddr()})
-		}
+		hubs := hubAddrs(man)
 		udpPort := 0
 		for _, s := range man.Storage {
 			if s.Device == rc.device {
@@ -1339,11 +1355,18 @@ func (p *manifestPolicy) OwnerCap(owner identity.Key) int64 {
 	return m.OwnerCap(owner, p.rc.device)
 }
 
-// runProbation is the candidate's side: healthy means every hub channel is
-// up and every peer named is connected, within the supervisor's deadline.
-// runProbation is the candidate agent's side of a self-update: every hub
-// answers, and the peers the previous agent had are back, by the rule
-// peersBack applies.
+// hubAddrs is where a manifest's hubs are reached, in its order.
+func hubAddrs(man *manifest.Manifest) []transport.HubAddr {
+	var hubs []transport.HubAddr
+	for _, h := range man.Hubs {
+		hubs = append(hubs, transport.HubAddr{Key: h.Key, UDP: h.Relay, TCP: h.TCPAddr()})
+	}
+	return hubs
+}
+
+// runProbation is the candidate agent's side of a self-update: the hubs
+// answer, by the rule hubsBack applies, and the peers the previous agent
+// had are back, by the rule peersBack applies.
 func runProbation(ctx context.Context, ep *transport.Endpoint, peers []identity.Key, storage map[string]bool) error {
 	start := time.Now()
 	deadline := time.After(probationDeadline)
@@ -1357,16 +1380,13 @@ func runProbation(ctx context.Context, ep *transport.Endpoint, peers []identity.
 			return ctx.Err()
 		case <-deadline:
 			if !hubsUp {
-				return errors.New("probation: not every hub answered within the deadline")
+				return errors.New("probation: no hub answered within the deadline")
 			}
 			return fmt.Errorf("probation: %d of %d peers did not come back within the deadline: %s", len(missing), len(peers), strings.Join(missing, ", "))
 		case <-t.C:
 		}
 		st := ep.Status()
-		hubsUp = len(st.Hubs) > 0
-		for _, h := range st.Hubs {
-			hubsUp = hubsUp && h.Up
-		}
+		hubsUp = hubsBack(st.Hubs, time.Since(start))
 		have := map[string]bool{}
 		for _, s := range st.Sessions {
 			if s.Relay || s.Direct != "" {

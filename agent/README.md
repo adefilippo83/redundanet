@@ -105,7 +105,10 @@ Both long-lived commands need this device's identity file and a joined
 network; they refresh the manifest every five minutes, and at once when
 a command run beside them has kept a higher revision in the data
 directory, apply a newer signed revision on the spot, and close connections to devices the new
-policy no longer admits. Every agent sends each hub a census heartbeat when
+policy no longer admits. The hub channels follow the revision as well
+(`Endpoint.SetHubs`): a hub it adds is dialled at once, a hub it no longer
+lists is told goodbye and dialled no more, one listed at other addresses is
+left and dialled there, and a hub listed as before keeps its channel. Every agent sends each hub a census heartbeat when
 the channel comes up and every minute after: version, uptime, platform,
 roles, the manifest revision it applied, free space on `--storage-path` for
 a storage device, and which peers it reaches directly or through a relay.
@@ -352,8 +355,11 @@ agent checks the signed index hourly and on start. When a newer release
 fits its channel, or the manifest's `min_version` requires one, it
 downloads the asset, checks its hash and size, closes its own endpoint,
 starts the candidate as `agent --probation` on the same identity, and waits
-up to two minutes for the candidate to report that every hub answered and
-the peers the agent had came back: all of them, or after thirty seconds
+up to two minutes for the candidate to report that the hubs answered and
+the peers the agent had came back. The hubs: every one, or after thirty
+seconds one of them, so that a hub that is down does not keep every
+device of a network with two hubs from an update (`hubsBack`). The
+peers: all of them, or after thirty seconds
 at least half of all and at least half of the storage devices among them,
 so a laptop that went to sleep meanwhile does not fail the update and no
 single storage device decides it, unless it is the only one the agent had
