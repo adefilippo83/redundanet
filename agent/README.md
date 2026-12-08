@@ -111,7 +111,10 @@ lists is told goodbye and dialled no more, one listed at other addresses is
 left and dialled there, and a hub listed as before keeps its channel. Every agent sends each hub a census heartbeat when
 the channel comes up and every minute after: version, uptime, platform,
 roles, the manifest revision it applied, free space on `--storage-path` for
-a storage device, and which peers it reaches directly or through a relay.
+a storage device, which peers it reaches directly or through a relay, and,
+on a network with several hubs, which of them it has a channel to: a
+change there is told at the next look, five seconds at most, as a peer
+reached or lost is.
 A storage device also opens its store in the `redundanet3` directory of
 `--storage-path`, serves the storage protocol on the mesh, scrubs its shares
 at a rate that covers them monthly, drops from its index once a day the
@@ -391,6 +394,13 @@ keys signed; a signature older than `signature_max_age_days` keeps the
 node working for devices it has already admitted and refuses new ones
 until an operator re-signs; a revocation is applied at once, persisted, and
 survives every later manifest.
+
+With several hubs, a session asks them in the manifest's order, one at a
+time (`session.ask`): a hub that says the peer is not with it has had its
+turn and the next is asked at once; so has a hub that said the peer is
+with it when nothing connected through it for fifteen seconds; when every
+hub had its turn the round begins again with the first. What a hub that
+has the peer said stands when another says it has not.
 
 How a session comes up: the agent asks a hub for the peer's candidates; the
 device the hub names dials through the relay at once, both punch the

@@ -147,6 +147,18 @@ type Census struct {
 	Backup   *CensusBackup  `cbor:"backup,omitempty" json:"backup,omitempty"`
 	Worker   bool           `cbor:"worker,omitempty" json:"worker,omitempty"` // volunteers as a repair worker
 	NAT      *CensusNAT     `cbor:"nat,omitempty" json:"nat,omitempty"`       // what the device learned about its router
+	// Hubs is the hubs the device keeps a channel to, in the manifest's
+	// order, each with whether the channel is up: how a hub knows that a
+	// device is on it and not on another, when the two cannot be found
+	// through each other. A device of a network with one hub says none:
+	// the hub it tells is the one.
+	Hubs []CensusHub `cbor:"hubs,omitempty" json:"hubs,omitempty"`
+}
+
+// CensusHub is one hub of a heartbeat's list.
+type CensusHub struct {
+	Hub identity.Key `cbor:"hub" json:"hub"`
+	Up  bool         `cbor:"up" json:"up"`
 }
 
 // CensusBackup is what a device says about its backups: dates only, the

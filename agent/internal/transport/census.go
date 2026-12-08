@@ -46,6 +46,11 @@ func (e *Endpoint) census() (wire.Census, bool) {
 		}
 	}
 	sort.Slice(c.Peers, func(i, j int) bool { return c.Peers[i].Device.Less(c.Peers[j].Device) })
+	if hubs := e.hubList(); len(hubs) > 1 {
+		for _, h := range hubs {
+			c.Hubs = append(c.Hubs, wire.CensusHub{Hub: h.hub.Key, Up: h.status().Up})
+		}
+	}
 	if nat := e.NAT(); nat.Mapping != "" || nat.Filtering != "" || nat.IPv6 || nat.PortMap {
 		c.NAT = &nat.CensusNAT
 	}

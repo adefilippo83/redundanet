@@ -4,6 +4,7 @@ import (
 	"context"
 	crand "crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -107,6 +108,14 @@ type session struct {
 	// up is closed, and made again, whenever a connection is filed: what
 	// a request that waits for one listens to.
 	up chan struct{}
+
+	// had is the hubs that had their turn in this round of asking: each
+	// said the peer is not with it, or said it is and nothing connected
+	// for a whole period. The next asking goes to the next hub; when
+	// every hub had its turn the round is over. gave is since when the
+	// present hub says the peer is with it.
+	had  map[identity.Key]bool
+	gave time.Time
 
 	// The port search (seek.go).
 	marks     []uint16       // where the router's port counter stood each time this session began writing to the peer, newest last
@@ -326,12 +335,7 @@ func (s *session) loop() {
 		if !time.Now().Before(next) {
 			wait := s.rendezvousIn()
 			if s.wantsRendezvous() {
-				s.mu.Lock()
-				online := s.online
-				s.mu.Unlock()
-				if err := s.ep.rendezvous(s.peer); err != nil || !online {
-					wait = 2 * time.Second
-				}
+				wait = s.ask(wait)
 			}
 			next = time.Now().Add(wait)
 		}
@@ -351,12 +355,101 @@ func (s *session) loop() {
 	}
 }
 
+// ask asks a hub for the peer, once, and answers how long until the next
+// asking: every, or two seconds when no hub could be asked or the last
+// answer was that the peer is not there.
+//
+// The hubs are asked in the manifest's order, one at a time. A hub that
+// says the peer is not with it has had its turn, and the next is asked at
+// once (candidates does that). So has a hub that says the peer is with
+// it, when nothing connected through it for a whole period: the peer's
+// channel to it may be gone without the hub knowing yet, or the way
+// through it may be shut, and another hub may have the peer. When every
+// hub had its turn the round is over, and the next begins with the first
+// hub. With one hub that is one asking each time, as before there were
+// rounds.
+func (s *session) ask(every time.Duration) time.Duration {
+	s.mu.Lock()
+	online := s.online
+	// The period counts from when the hub first said the peer is with it,
+	// or from when the last connection went, whichever is later.
+	since := s.gave
+	if s.down.After(since) {
+		since = s.down
+	}
+	// A hub that said the peer is away had its turn when it said so, and
+	// has it still.
+	if s.hub != nil && s.relayConn == nil && s.directConn == nil && !since.IsZero() && time.Since(since) >= rendezvousEvery {
+		s.turn(s.hub.hub.Key)
+	}
+	had := s.hadTurn()
+	s.mu.Unlock()
+	err := s.ep.rendezvous(s.peer, had)
+	if errors.Is(err, errEveryHubAsked) {
+		// The round's pause was the wait that just ended.
+		s.mu.Lock()
+		s.had = nil
+		s.mu.Unlock()
+		err = s.ep.rendezvous(s.peer, nil)
+	}
+	if err != nil || !online {
+		return 2 * time.Second
+	}
+	return every
+}
+
+// turn notes that a hub had its turn in this round of asking. The caller
+// holds the session's lock.
+func (s *session) turn(hub identity.Key) {
+	if s.had == nil {
+		s.had = map[identity.Key]bool{}
+	}
+	s.had[hub] = true
+}
+
+// hadTurn is the hubs that had their turn, for a caller that asks the
+// next without the session's lock. The caller holds the lock here.
+func (s *session) hadTurn() map[identity.Key]bool {
+	had := make(map[identity.Key]bool, len(s.had))
+	for k := range s.had {
+		had[k] = true
+	}
+	return had
+}
+
 // candidates is the hub's answer to a rendezvous.
 func (s *session) candidates(c *hubClient, cand wire.Candidates) {
 	// The list is the peer's own claim, passed on by the hub: only literal
 	// addresses, and a bounded number of them, are ever sent a packet.
 	cand.Addrs = wire.Addrs(cand.Addrs, wire.MaxCandidates+1)
 	s.mu.Lock()
+	if !cand.Online {
+		// This hub has no channel to the peer, and had its turn. What
+		// another hub said, that the peer is with it, stands: a device
+		// may be on one hub and not on another.
+		s.turn(c.hub.Key)
+		elsewhere := s.online && s.hub != nil && s.hub != c
+		if !elsewhere {
+			s.hub, s.cands, s.online, s.gave = c, cand.Addrs, false, time.Time{}
+			s.roleKnown, s.dialer = true, cand.Dialer
+		}
+		connected := s.relayConn != nil || s.directConn != nil
+		had := s.hadTurn()
+		s.mu.Unlock()
+		// The next hub is asked at once, while the session has no
+		// connection: the peer may be with it, and the hub that has the
+		// peer is the one to ask for where it is now. When every hub had
+		// its turn, the session's own clock begins the next round after
+		// its pause.
+		if !connected {
+			_ = s.ep.rendezvous(s.peer, had)
+		}
+		return
+	}
+	if s.hub != c || !s.online {
+		s.gave = time.Now()
+	}
+	delete(s.had, c.hub.Key)
 	s.hub = c
 	s.cands = cand.Addrs
 	s.online = cand.Online
@@ -364,10 +457,6 @@ func (s *session) candidates(c *hubClient, cand wire.Candidates) {
 	s.roleKnown, s.dialer = true, cand.Dialer
 	dialer, relayUp := s.dialer, s.relayConn != nil
 	direct, directUp, dialing := s.direct, s.directConn != nil, s.dialing[PathDirect]
-	if !cand.Online {
-		s.mu.Unlock()
-		return
-	}
 	// The first packet to an address the peer was not at before, or after
 	// a silence long enough for a router to forget, opens a new mapping:
 	// where the router's port counter stands now is where that mapping is.

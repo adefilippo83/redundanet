@@ -629,17 +629,37 @@ func (e *Endpoint) onCandidates(c *hubClient, cand wire.Candidates) {
 	s.candidates(c, cand)
 }
 
-// rendezvous asks the first hub that is up for a peer's candidates.
-func (e *Endpoint) rendezvous(peer identity.Key) error {
-	lastErr := errors.New("no hub channel is up")
+// errEveryHubAsked is what rendezvous answers when every hub whose channel
+// is up has had its turn for a peer: the round is over.
+var errEveryHubAsked = errors.New("every hub was asked")
+
+// rendezvous asks a hub for a peer's candidates: the first in the
+// manifest's order whose channel is up and that had no turn yet. had
+// names the hubs that had theirs in this round, by saying the peer is not
+// with them or by nothing coming of what they gave; nil for none.
+func (e *Endpoint) rendezvous(peer identity.Key, had map[identity.Key]bool) error {
+	var lastErr error
+	up := 0
 	for _, h := range e.hubList() {
+		if !h.status().Up {
+			continue
+		}
+		if up++; had[h.hub.Key] {
+			continue
+		}
 		err := h.sendMessage(wire.FrameConnect, wire.Connect{Peer: peer})
 		if err == nil {
 			return nil
 		}
 		lastErr = err
 	}
-	return lastErr
+	switch {
+	case lastErr != nil:
+		return lastErr
+	case up > 0:
+		return errEveryHubAsked
+	}
+	return errors.New("no hub channel is up")
 }
 
 func (e *Endpoint) session(peer identity.Key, create bool) *session {
