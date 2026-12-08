@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
+
 	"github.com/adefilippo83/redundanet/agent/internal/hub"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
@@ -1082,5 +1084,374 @@ func TestAHubLeftBeforeItsWelcome(t *testing.T) {
 	case <-opened:
 		t.Fatal("a hub that was left was dialled again")
 	case <-time.After(2500 * time.Millisecond):
+	}
+}
+
+// A device finds a peer through whichever hub has them both. It asked the
+// first hub whose channel was up and no other, so a peer that had a
+// channel to another hub only was never found: the first hub said, every
+// two seconds, that the peer was not there.
+func TestAPeerOnAnotherHubIsFound(t *testing.T) {
+	old := censusEvery.Load()
+	censusEvery.Store(int64(200 * time.Millisecond))
+	t.Cleanup(func() { censusEvery.Store(old) })
+	n := newTestNet(t, false)
+	second, secondAt := n.anotherHub(101)
+	said := func() wire.Census { return wire.Census{Version: "test"} }
+	// One device on both hubs, the first first; the other on the second
+	// alone, as a device is that cannot reach the first.
+	a, ak := n.endpoint(seed(1), true, func(c *Config) { c.Hubs = append(c.Hubs, secondAt); c.Census = said })
+	b, bk := n.endpoint(seed(2), true, func(c *Config) { c.Hubs = []HubAddr{secondAt}; c.Census = said })
+	firstAt := a.cfg.Hubs[0]
+	eventually(t, 10*time.Second, "the two devices on their hubs", func() bool { return on(n.hub, ak) && on(second, ak) && on(second, bk) })
+	if on(n.hub, bk) {
+		t.Fatal("the second device has a channel to the first hub")
+	}
+	a.Connect(bk)
+	roundTrip(t, a, bk, "through the hub that has both")
+	s := a.session(bk, false)
+	s.mu.Lock()
+	through, online := s.hub, s.online
+	s.mu.Unlock()
+	if through == nil || through.hub.Key != secondAt.Key || !online {
+		t.Fatalf("the session's hub after the peer was found: %+v, the peer there %v", through, online)
+	}
+	// The first hub goes on saying that the peer is not with it, to the
+	// askings a session makes while it has no direct connection or after
+	// it lost one: that does not take the session from the hub that has
+	// the peer.
+	if err := through.ep.hubList()[0].sendMessage(wire.FrameConnect, wire.Connect{Peer: bk}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	s.mu.Lock()
+	through, online = s.hub, s.online
+	s.mu.Unlock()
+	if through.hub.Key != secondAt.Key || !online {
+		t.Errorf("after the first hub said again that the peer is not with it: hub %s, the peer there %v", through.hub.Key.Short(), online)
+	}
+	roundTrip(t, a, bk, "again")
+	// And the other way, which a device on one hub could do before: its
+	// only hub has the peer.
+	c, ck := n.endpoint(seed(3), true, func(c *Config) { c.Hubs = []HubAddr{secondAt} })
+	c.Connect(ak)
+	roundTrip(t, c, ak, "from the device with one hub")
+	_ = ck
+
+	// Each says which hubs it has a channel to, to every hub it tells: a
+	// device with two names both, in the manifest's order, and one with a
+	// single hub names none.
+	eventually(t, 10*time.Second, "the first device's heartbeat to name its two hubs", func() bool {
+		for _, cs := range n.censuses(ak) {
+			if len(cs.Hubs) == 2 && cs.Hubs[0] == (wire.CensusHub{Hub: firstAt.Key, Up: true}) && cs.Hubs[1] == (wire.CensusHub{Hub: secondAt.Key, Up: true}) {
+				return true
+			}
+		}
+		return false
+	})
+	_ = b
+	d, dk := n.endpoint(seed(4), true, func(c *Config) { c.Census = said })
+	eventually(t, 10*time.Second, "a heartbeat of a device with one hub", func() bool { return len(n.censuses(dk)) > 0 })
+	for _, cs := range n.censuses(dk) {
+		if len(cs.Hubs) != 0 {
+			t.Errorf("a device with one hub names hubs in its heartbeat: %+v", cs.Hubs)
+		}
+	}
+	_ = d
+	// The device loses the second hub: the first hears of it in the next
+	// heartbeat, which does not wait for its minute.
+	deaf, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer deaf.Close()
+	a.SetHubs([]HubAddr{firstAt, {Key: secondAt.Key, UDP: deaf.LocalAddr().String()}})
+	eventually(t, 15*time.Second, "the heartbeat to say the second hub's channel is down", func() bool {
+		all := n.censuses(ak)
+		last := all[len(all)-1]
+		return len(last.Hubs) == 2 && last.Hubs[0].Up && last.Hubs[1].Hub == secondAt.Key && !last.Hubs[1].Up
+	})
+}
+
+// fakeHubs gives an endpoint hub channels that are no channels: each is
+// up or down as told, and what the endpoint sends it is kept, so that a
+// test sees which hub was asked for a peer.
+type fakeHubs struct {
+	t    *testing.T
+	keys []identity.Key
+	sent []*bytes.Buffer
+	c    []*hubClient
+}
+
+func fakeHubsOf(t *testing.T, e *Endpoint, up ...bool) *fakeHubs {
+	t.Helper()
+	f := &fakeHubs{t: t}
+	var hubs []*hubClient
+	for i, isUp := range up {
+		var k identity.Key
+		k[0] = byte(0xa0 + i)
+		buf := &bytes.Buffer{}
+		c := &hubClient{ep: e, hub: HubAddr{Key: k}}
+		if isUp {
+			c.up, c.w = true, wire.NewWriter(buf)
+		}
+		f.keys, f.sent, f.c = append(f.keys, k), append(f.sent, buf), append(f.c, c)
+		hubs = append(hubs, c)
+	}
+	e.mu.Lock()
+	e.hubs = hubs
+	e.mu.Unlock()
+	return f
+}
+
+// asked is, hub by hub, how many times each was asked for a peer since
+// the last look.
+func (f *fakeHubs) asked() string {
+	f.t.Helper()
+	out := ""
+	for _, buf := range f.sent {
+		n := 0
+		for buf.Len() > 0 {
+			typ, _, err := wire.ReadFrame(buf)
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			if typ == wire.FrameConnect {
+				n++
+			}
+		}
+		out += string(rune('0' + n))
+	}
+	return out
+}
+
+// The hubs are asked for a peer in the manifest's order, one at a time.
+// A hub that says the peer is not with it has had its turn and the next
+// is asked at once; so has a hub that says the peer is with it when
+// nothing connected through it for a whole period. With one hub, every
+// asking goes to it, as before.
+func TestASessionAsksTheNextHub(t *testing.T) {
+	n := newTestNet(t, false)
+	e, _ := n.endpoint(seed(1), true, func(c *Config) { c.Hubs = nil })
+	var peer identity.Key
+	peer[0] = 9
+	bare := func() *session {
+		return &session{ep: e, peer: peer, ctx: e.ctx, seen: map[string]bool{}, dialing: map[string]bool{}, created: time.Now(), up: make(chan struct{}), down: time.Now()}
+	}
+	// The hub's two answers. In the second the peer dials: these hubs
+	// are no channels, and nothing can be dialled through them.
+	away, there := wire.Candidates{Peer: peer, Dialer: true}, wire.Candidates{Peer: peer, Online: true}
+	state := func(s *session) (hub int, online bool, had int) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		hub = -1
+		for i, k := range []byte{0xa0, 0xa1, 0xa2} {
+			if s.hub != nil && s.hub.hub.Key[0] == k {
+				hub = i
+			}
+		}
+		return hub, s.online, len(s.had)
+	}
+
+	// Two hubs. The first asking goes to the first.
+	f := fakeHubsOf(t, e, true, true)
+	s := bare()
+	if wait := s.ask(15 * time.Second); f.asked() != "10" || wait != 2*time.Second {
+		t.Fatalf("the first asking: waits %s", wait)
+	}
+	// It says the peer is not with it: the second is asked at once.
+	s.candidates(f.c[0], away)
+	if got := f.asked(); got != "01" {
+		t.Fatalf("after the first hub said the peer is away, asked: %s", got)
+	}
+	// So does the second: nobody is asked until the session's next turn,
+	// which begins the round again with the first.
+	s.candidates(f.c[1], away)
+	if hub, online, had := state(s); f.asked() != "00" || online || had != 2 || hub != 1 {
+		t.Fatalf("after both said the peer is away: hub %d, there %v, %d had their turn", hub, online, had)
+	}
+	if wait := s.ask(15 * time.Second); f.asked() != "10" || wait != 2*time.Second {
+		t.Fatalf("the next round: waits %s", wait)
+	}
+	// This time the second has the peer.
+	s.candidates(f.c[0], away)
+	if got := f.asked(); got != "01" {
+		t.Fatalf("in the next round, after the first hub: %s", got)
+	}
+	s.candidates(f.c[1], there)
+	if hub, online, _ := state(s); hub != 1 || !online {
+		t.Fatalf("after the second hub said the peer is with it: hub %d, there %v", hub, online)
+	}
+	// While the second's period runs, it is the one asked: the first
+	// had its turn in this round.
+	if wait := s.ask(15 * time.Second); f.asked() != "01" || wait != 15*time.Second {
+		t.Fatalf("with the peer on the second hub: waits %s", wait)
+	}
+	// The first says once more that it has not, as it does to an asking
+	// repeated on a channel that just came up: the session stays with the
+	// second, and asks it where the peer is now, having no connection.
+	s.candidates(f.c[0], away)
+	if hub, online, _ := state(s); hub != 1 || !online || f.asked() != "01" {
+		t.Fatalf("after the first hub said so again: hub %d, there %v", hub, online)
+	}
+	// With a connection up it asks nobody for that.
+	s.mu.Lock()
+	s.relayConn, s.down = new(quic.Conn), time.Time{}
+	s.mu.Unlock()
+	s.candidates(f.c[0], away)
+	if hub, online, _ := state(s); hub != 1 || !online || f.asked() != "00" {
+		t.Fatalf("after the first hub said so with a connection up: hub %d, there %v", hub, online)
+	}
+	// A new round, as after every hub had its turn, begins with the
+	// first hub, which says the peer is away: the second is asked at once.
+	s.mu.Lock()
+	s.had, s.relayConn, s.down = nil, nil, time.Now()
+	s.mu.Unlock()
+	if wait := s.ask(15 * time.Second); f.asked() != "10" || wait != 15*time.Second {
+		t.Fatalf("a new round with the peer on the second hub: waits %s", wait)
+	}
+	s.candidates(f.c[0], away)
+	if hub, online, _ := state(s); hub != 1 || !online || f.asked() != "01" {
+		t.Fatalf("in the new round, after the first hub: hub %d, there %v", hub, online)
+	}
+
+	// A hub that says the peer is with it, and nothing connects for a
+	// whole period: it had its turn, and the other is asked.
+	f = fakeHubsOf(t, e, true, true)
+	s = bare()
+	s.candidates(f.c[0], there)
+	f.asked()
+	s.ask(15 * time.Second)
+	if got := f.asked(); got != "10" {
+		t.Fatalf("within the period of the hub that has the peer, asked: %s", got)
+	}
+	s.mu.Lock()
+	s.gave, s.down = time.Now().Add(-rendezvousEvery-time.Second), time.Now().Add(-rendezvousEvery-time.Second)
+	s.mu.Unlock()
+	s.ask(15 * time.Second)
+	if got := f.asked(); got != "01" {
+		t.Fatalf("after a period in which nothing connected, asked: %s", got)
+	}
+	// The hub's next answer, that the peer is still with it, does not
+	// begin its period again: nothing connects through it all the same.
+	s = bare()
+	s.candidates(f.c[0], there)
+	s.mu.Lock()
+	s.gave, s.down = time.Now().Add(-rendezvousEvery-time.Second), time.Now().Add(-rendezvousEvery-time.Second)
+	s.mu.Unlock()
+	s.candidates(f.c[0], there)
+	f.asked()
+	s.ask(15 * time.Second)
+	if got := f.asked(); got != "01" {
+		t.Fatalf("after a period in which the hub said twice that the peer is with it, asked: %s", got)
+	}
+	// The period counts from when the hub first said the peer is with
+	// it: a session that had no connection for an hour, because the peer
+	// was away, gives the hub that just found the peer its whole period.
+	s = bare()
+	s.mu.Lock()
+	s.down = time.Now().Add(-time.Hour)
+	s.mu.Unlock()
+	s.candidates(f.c[0], there)
+	f.asked()
+	s.ask(15 * time.Second)
+	if got := f.asked(); got != "10" {
+		t.Fatalf("a moment after the hub found a peer that was long away, asked: %s", got)
+	}
+	// The period counts from when the last connection went: a session
+	// that lost its connection a moment ago stays with its hub.
+	s = bare()
+	s.candidates(f.c[0], there)
+	f.asked()
+	s.mu.Lock()
+	s.gave, s.down = time.Now().Add(-time.Hour), time.Now().Add(-time.Second)
+	s.mu.Unlock()
+	s.ask(15 * time.Second)
+	if got := f.asked(); got != "10" {
+		t.Fatalf("a moment after a connection went, asked: %s", got)
+	}
+	// And a session that has a connection does not leave its hub at all.
+	s.mu.Lock()
+	s.gave, s.down, s.relayConn = time.Now().Add(-time.Hour), time.Time{}, new(quic.Conn)
+	s.mu.Unlock()
+	s.ask(15 * time.Second)
+	if got := f.asked(); got != "10" {
+		t.Fatalf("with a relayed connection up, asked: %s", got)
+	}
+
+	// A hub whose channel is down is passed over, and with none up
+	// nobody is asked.
+	f = fakeHubsOf(t, e, false, true, true)
+	s = bare()
+	s.ask(15 * time.Second)
+	if got := f.asked(); got != "010" {
+		t.Fatalf("with the first hub's channel down, asked: %s", got)
+	}
+	s.candidates(f.c[1], away)
+	if got := f.asked(); got != "001" {
+		t.Fatalf("after the second said the peer is away, asked: %s", got)
+	}
+	// The only hub whose channel is up had its turn: the round is over,
+	// whatever the hub whose channel is down would have said, and the
+	// next begins with the one that is up.
+	f = fakeHubsOf(t, e, false, true)
+	s = bare()
+	s.ask(15 * time.Second)
+	s.candidates(f.c[1], away)
+	f.asked()
+	for i := 0; i < 2; i++ {
+		if wait := s.ask(15 * time.Second); f.asked() != "01" || wait != 2*time.Second {
+			t.Fatalf("asking %d with one hub's channel down and the other's turn had: waits %s", i, wait)
+		}
+		s.candidates(f.c[1], away)
+	}
+	// A hub that had its turn and then says the peer is with it, as one
+	// does to which the peer just came back, is the one asked next.
+	f = fakeHubsOf(t, e, true, true)
+	s = bare()
+	s.ask(15 * time.Second)
+	s.candidates(f.c[0], away)
+	s.candidates(f.c[1], away)
+	s.candidates(f.c[1], there)
+	f.asked()
+	if wait := s.ask(15 * time.Second); f.asked() != "01" || wait != 15*time.Second {
+		t.Fatalf("after a hub that had its turn found the peer: waits %s", wait)
+	}
+	// With no hub channel up nobody is asked, and the session looks
+	// again soon, whatever it was told last.
+	f = fakeHubsOf(t, e, false, false)
+	s = bare()
+	if wait := s.ask(15 * time.Second); f.asked() != "00" || wait != 2*time.Second {
+		t.Fatalf("with no hub channel up: waits %s", wait)
+	}
+	s.mu.Lock()
+	s.online = true
+	s.mu.Unlock()
+	if wait := s.ask(15 * time.Second); f.asked() != "00" || wait != 2*time.Second {
+		t.Fatalf("with no hub channel up, after a hub had said the peer is with it: waits %s", wait)
+	}
+
+	// One hub: every asking goes to it, whatever it says.
+	f = fakeHubsOf(t, e, true)
+	s = bare()
+	for i := 0; i < 3; i++ {
+		if wait := s.ask(15 * time.Second); f.asked() != "1" || wait != 2*time.Second {
+			t.Fatalf("asking %d of the only hub: waits %s", i, wait)
+		}
+		s.candidates(f.c[0], away)
+		if got := f.asked(); got != "0" {
+			t.Fatalf("after the only hub said the peer is away, asked again at once: %s", got)
+		}
+	}
+	s = bare()
+	s.candidates(f.c[0], there)
+	f.asked()
+	s.mu.Lock()
+	s.gave, s.down = time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)
+	s.mu.Unlock()
+	for i := 0; i < 3; i++ {
+		if wait := s.ask(15 * time.Second); f.asked() != "1" || wait != 15*time.Second {
+			t.Fatalf("asking %d of the only hub, which has the peer and nothing connects: waits %s", i, wait)
+		}
 	}
 }

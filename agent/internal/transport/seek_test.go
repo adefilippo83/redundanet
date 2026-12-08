@@ -68,13 +68,26 @@ func newSimRouter(fixed bool, base int) *simRouter {
 
 // The first ports of a router that picks are set, far from each other and
 // in no order: what the probe makes of ports that happen to be the same,
-// or to follow each other, is not what these tests are about.
-func newSimBandRouter(base, band int) *simRouter {
+// or to follow each other, is not what these tests are about. Left to
+// chance, four ports out of a block of 128 come out each a few above the
+// last about once in five hundred times, and the probe then says, as it
+// should, that the router hands its ports out in order.
+func firstPorts(band int) []int {
 	first := []int{3, 31, 12, 38, 7, 25, 0, 19, 37, 15}
 	for i := range first {
 		first[i] = first[i] * band / 40
 	}
-	return &simRouter{base: base, band: band, first: first, ports: map[int]*simPort{}}
+	return first
+}
+
+func newSimBandRouter(base, band int) *simRouter {
+	return &simRouter{base: base, band: band, first: firstPorts(band), ports: map[int]*simPort{}}
+}
+
+// newSimBlockRouter is a router whose household has a block of ports to
+// itself, from base on.
+func newSimBlockRouter(base, band int) *simRouter {
+	return &simRouter{base: base, band: band, block: true, first: firstPorts(band), ports: map[int]*simPort{}}
 }
 
 // open hands a socket a public port for one destination: the next one
@@ -96,6 +109,12 @@ func (r *simRouter) open(s *simSocket, key string) *simPort {
 				continue
 			}
 			r.next = free[rand.IntN(len(free))]
+			if len(r.first) > 0 {
+				if p := r.base + r.first[0]; r.ports[p] == nil {
+					r.next = p
+				}
+				r.first = r.first[1:]
+			}
 		} else if r.band > 0 {
 			r.next = r.base + rand.IntN(r.band)
 			if len(r.first) > 0 {
@@ -507,7 +526,7 @@ func TestARouterWithABandIsSearched(t *testing.T) {
 			ra, rb := newSimRouter(false, 21000), newSimBandRouter(27000, 40)
 			rb.far = far
 			if c.block > 0 {
-				rb = &simRouter{base: c.base, band: c.block, block: true, ports: map[int]*simPort{}}
+				rb = newSimBlockRouter(c.base, c.block)
 			}
 			a, aKey := n.endpoint(seed(1), true, ra.behind)
 			b, bKey := n.endpoint(seed(2), true, rb.behind)
