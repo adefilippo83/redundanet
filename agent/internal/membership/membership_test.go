@@ -233,6 +233,7 @@ func TestARevisionACommandStoredBringsTheFetchForward(t *testing.T) {
 	if n := fetches.Load(); n != 1 {
 		t.Fatalf("%d fetches with nothing new on disk", n)
 	}
+	fetched := m.Status().LastFetch
 	// Revision 6 admits bob; a command fetches it and keeps it.
 	r.publish(t, w.op, w.manifestYAML(6, true, w.op), time.Now())
 	command, err := Open(Config{DataDir: dir, Fetch: fetchFrom(r)})
@@ -243,12 +244,16 @@ func TestARevisionACommandStoredBringsTheFetchForward(t *testing.T) {
 	if st := command.Status(); st.Revision != 6 {
 		t.Fatalf("the command follows revision %d", st.Revision)
 	}
+	// The agent follows a revision from the moment it has it and saves it
+	// to the data directory after that; its fetch is over, and its files
+	// are written, when it says when it fetched last. Until then a file
+	// written beside it, as the one below is, is replaced by its own.
 	deadline := time.Now().Add(5 * time.Second)
-	for m.Status().Revision != 6 && time.Now().Before(deadline) {
+	for st := m.Status(); (st.Revision != 6 || !st.LastFetch.After(fetched)) && time.Now().Before(deadline); st = m.Status() {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if st := m.Status(); st.Revision != 6 {
-		t.Fatalf("the agent still follows revision %d", st.Revision)
+	if st := m.Status(); st.Revision != 6 || !st.LastFetch.After(fetched) {
+		t.Fatalf("the agent follows revision %d, and its fetch for it is over: %v", st.Revision, st.LastFetch.After(fetched))
 	}
 	if err := m.Allow(peerFor(t, w.bob, 1)); err != nil {
 		t.Errorf("bob, whom revision 6 admits: %v", err)

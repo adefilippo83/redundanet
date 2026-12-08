@@ -543,6 +543,38 @@ func TestAPeerLongOutOfReachFailsFast(t *testing.T) {
 	roundTrip(t, a, peer, "back")
 }
 
+// listening waits until an endpoint takes punch packets. It does from the
+// first time its loop reads, a moment after it starts, and a packet that
+// came before that is not kept: a test that sends one packet and counts
+// the answers has to know the endpoint is there for it. An open is sent
+// under a name the endpoint has no session for, which is answered and
+// changes nothing, until one is answered.
+func listening(t *testing.T, e *Endpoint) {
+	t.Helper()
+	sock, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close()
+	open := make([]byte, punchLen)
+	copy(open, punchMagic)
+	open[len(punchMagic)] = punchOpen
+	open[len(punchMagic)+1] = 0xfe // nobody's key
+	buf := make([]byte, 2048)
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if _, err := sock.WriteToUDP(open, e.LocalAddr()); err != nil {
+			t.Fatal(err)
+		}
+		_ = sock.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		if _, _, err := sock.ReadFromUDP(buf); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the endpoint answers no punch packet")
+		}
+	}
+}
+
 // A punch packet confirms an address only as the answer to a punch of this
 // device: an open confirms nothing, an ack with a number this device never
 // sent confirms nothing, and what a session remembers is bounded.
@@ -582,6 +614,7 @@ func TestOnlyAnEchoedPunchConfirmsAnAddress(t *testing.T) {
 
 	// An open is still answered, since that is what opens a mapping, with
 	// its own number and this device's key.
+	listening(t, a)
 	send(punchOpen, 7)
 	buf := make([]byte, 2048)
 	_ = forger.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -709,6 +742,7 @@ func TestAPunchFromAnUnexpectedAddressIsPunchedBack(t *testing.T) {
 		}
 	}
 
+	listening(t, a)
 	if kinds, _, _ := exchange(stranger.ID()); len(kinds) != 1 || kinds[0] != punchAck {
 		t.Fatalf("with no session for the name: %v", kinds)
 	}
