@@ -121,6 +121,9 @@ func runStatus(args []string) error {
 		if m.LastError != "" {
 			fmt.Printf(", last fetch failed: %s", m.LastError)
 		}
+		if m.Source != "" {
+			fmt.Printf(", fetched from the hub at %s: the address this device was given did not give it", m.Source)
+		}
 		fmt.Println()
 	}
 	if s.Transport != nil {

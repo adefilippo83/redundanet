@@ -1,9 +1,11 @@
 package membership
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -629,5 +631,198 @@ func TestRevocationsOnDiskCollapseAtLoad(t *testing.T) {
 	}
 	if err := m2.Allow(lost); err == nil {
 		t.Fatal("the revoked device was admitted")
+	}
+}
+
+// sources are addresses a device may fetch its member list at, each
+// answering as a repository does, or not at all: an address this test
+// makes up serves what the test puts there, and counts who asked.
+type sources struct {
+	mu    sync.Mutex
+	at    map[string]map[string][]byte // by address, then by path
+	down  map[string]bool
+	asked map[string]int // fetches of the list itself, by address
+}
+
+func newSources(addresses ...string) *sources {
+	s := &sources{at: map[string]map[string][]byte{}, down: map[string]bool{}, asked: map[string]int{}}
+	for _, a := range addresses {
+		s.at[a] = map[string][]byte{}
+	}
+	return s
+}
+
+func (s *sources) publish(t *testing.T, address string, op *manifest.OperatorKey, yaml string) {
+	t.Helper()
+	sig, err := manifest.Sign(op, []byte(yaml), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, _ := sig.Encode()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.at[address]["/manifests/manifest.yaml"], s.at[address]["/manifests/manifest.sig"] = []byte(yaml), enc
+}
+
+func (s *sources) set(address string, down bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.down[address] = down
+}
+
+// took is how often each address was asked for the list since the last
+// look, as "address=count" in the order given.
+func (s *sources) took(addresses ...string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, a := range addresses {
+		out = append(out, fmt.Sprint(s.asked[a]))
+		s.asked[a] = 0
+	}
+	return strings.Join(out, " ")
+}
+
+func (s *sources) fetch(_ context.Context, url string) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for address, files := range s.at {
+		path, ok := strings.CutPrefix(url, address)
+		if !ok || !strings.HasPrefix(path, "/") {
+			continue
+		}
+		// However the address was written: one with a slash too many is
+		// asked all the same, and counted.
+		if strings.HasSuffix(path, "/manifests/"+fileManifest) {
+			s.asked[address]++
+		}
+		if s.down[address] {
+			return nil, fmt.Errorf("%s: nothing answers", url)
+		}
+		if b, ok := files[path]; ok {
+			return b, nil
+		}
+		return nil, fmt.Errorf("%s: HTTP 404", url)
+	}
+	return nil, fmt.Errorf("%s: no such host", url)
+}
+
+// A device takes its member list from a hub the list names when the
+// address it was given does not give it: a network whose first hub is
+// lost still reaches its devices with the next revision.
+func TestTheListComesFromAHubWhenItsOwnAddressIsAway(t *testing.T) {
+	w := newWorld(t)
+	second, _ := identity.NewDeviceKey()
+	third, _ := identity.NewDeviceKey()
+	const own, one, two = "https://first.example.org/n/testnet", "https://first.example.org/n/testnet/", "https://second.example.org/n/testnet"
+	// The list names two hubs with where each serves it. The first hub's
+	// is the address the device was given, written with a slash more.
+	list := func(revision int, withBob bool, op *manifest.OperatorKey) string {
+		y := w.manifestYAML(revision, withBob, op)
+		hubs := fmt.Sprintf("hubs:\n  - name: hub\n    relay: hub.example.org:4433\n    status: %s\n    key: %s\n  - name: hub-two\n    relay: two.example.org:4433\n    status: %s\n    key: %s\n  - name: hub-three\n    relay: three.example.org:4433\n    key: %s\n",
+			one, w.hub.ID(), two, second.ID(), third.ID())
+		i, j := strings.Index(y, "hubs:\n"), strings.Index(y, "members:\n")
+		return y[:i] + hubs + y[j:]
+	}
+	s := newSources(own, two)
+	s.publish(t, own, w.op, list(5, false, w.op))
+	s.publish(t, two, w.op, list(5, false, w.op))
+	var logged bytes.Buffer
+	m, err := Open(Config{DataDir: t.TempDir(), Fetch: s.fetch, Log: slog.New(slog.NewTextHandler(&logged, nil)),
+		Descriptor: &Descriptor{Network: "testnet", Repository: own, Hubs: []HubHint{{Key: w.hub.ID(), Relay: "hub.example.org:4433"}}, Operators: []identity.Key{w.op.Public()}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := func(msg string) int { return strings.Count(logged.String(), `msg="`+msg) }
+	const fromHub, again, failed = "the member list came from a hub it names: the address this device was given did not give it", "the member list comes from the address this device was given again", "manifest refresh failed"
+	ctx := context.Background()
+
+	// Before any list is in force no hub is known to ask.
+	s.set(own, true)
+	m.Refresh(ctx)
+	if st := m.Status(); st.Revision != 0 || st.LastError == "" || st.Source != "" || s.took(own, two) != "1 0" || said(failed) != 1 {
+		t.Fatalf("the first fetch with the device's own address away: %+v", st)
+	}
+	// Its own address answers: that is the one asked, and no hub.
+	s.set(own, false)
+	m.Refresh(ctx)
+	m.Refresh(ctx)
+	if st := m.Status(); st.Revision != 5 || st.Hubs != 3 || st.LastError != "" || st.Source != "" || s.took(own, two) != "2 0" {
+		t.Fatalf("with its own address there: %+v", st)
+	}
+
+	// Its own address is away, and the second hub has revision 6: taken
+	// from there, said once however long it lasts, and the status says
+	// where the list came from and no error.
+	s.set(own, true)
+	s.publish(t, two, w.op, list(6, true, w.op))
+	for i := 0; i < 3; i++ {
+		m.Refresh(ctx)
+	}
+	st := m.Status()
+	if st.Revision != 6 || st.Members != 2 || st.LastError != "" || st.Source != two || s.took(own, two) != "3 3" || said(fromHub) != 1 || said(failed) != 1 {
+		t.Fatalf("with its own address away and a hub ahead: %+v\n%s", st, logged.String())
+	}
+	if err := m.Allow(peerFor(t, w.bob, 1)); err != nil {
+		t.Errorf("bob, whom the revision taken from the hub admits: %v", err)
+	}
+	// What came from a hub is kept as any list is: a device that starts
+	// with nothing reachable has it.
+	if on, err := os.ReadFile(filepath.Join(m.cfg.DataDir, fileSignature)); err != nil {
+		t.Errorf("the list taken from a hub is not on disk: %v", err)
+	} else if sig, err := manifest.ParseSignature(on); err != nil || sig.Revision != 6 {
+		t.Errorf("the signature file on disk after a list came from a hub: %v", err)
+	}
+
+	// Its own address is back, with the same revision: asked alone
+	// again, and said once.
+	s.publish(t, own, w.op, list(6, true, w.op))
+	s.set(own, false)
+	m.Refresh(ctx)
+	m.Refresh(ctx)
+	if st := m.Status(); st.Source != "" || st.LastError != "" || s.took(own, two) != "2 0" || said(again) != 1 || said(fromHub) != 1 {
+		t.Fatalf("with its own address back: %+v\n%s", st, logged.String())
+	}
+
+	// Its own address answers with an older list than the one in force,
+	// as a hub does that was restored and has not caught up: the hubs are
+	// asked, and one that is ahead gives the next.
+	s.publish(t, own, w.op, list(5, false, w.op))
+	s.publish(t, two, w.op, list(7, true, w.op))
+	m.Refresh(ctx)
+	if st := m.Status(); st.Revision != 7 || st.Source != two || st.LastError != "" || s.took(own, two) != "1 1" || said(fromHub) != 2 {
+		t.Fatalf("with its own address behind: %+v\n%s", st, logged.String())
+	}
+
+	// A hub cannot make a list: one signed by a key the device does not
+	// trust changes nothing, and the fetch has failed.
+	stranger, _ := manifest.NewOperatorKey()
+	s.set(own, true)
+	s.publish(t, two, stranger, list(8, true, stranger))
+	m.Refresh(ctx)
+	if st := m.Status(); st.Revision != 7 || st.Source != "" || st.LastError == "" || s.took(own, two) != "1 1" {
+		t.Fatalf("with a hub that gives a list nobody trusted signed: %+v", st)
+	}
+	// Nor can it take the device back to an older one.
+	s.publish(t, two, w.op, list(6, true, w.op))
+	m.Refresh(ctx)
+	if st := m.Status(); st.Revision != 7 || st.Source != "" || st.LastError == "" || s.took(own, two) != "1 1" {
+		t.Fatalf("with a hub that gives an older list: %+v", st)
+	}
+	// Every address away: an error, as before there were hubs to ask.
+	s.set(two, true)
+	before := said(failed)
+	m.Refresh(ctx)
+	if st := m.Status(); st.Revision != 7 || st.LastError == "" || st.Source != "" || s.took(own, two) != "1 1" || said(failed) != before+1 {
+		t.Fatalf("with every address away: %+v", st)
+	}
+	// The hub that has no address for its status, and the first hub,
+	// whose address is the device's own, are not asked: two fetches of
+	// the list for three hubs.
+	s.set(two, false)
+	s.publish(t, two, w.op, list(7, true, w.op))
+	m.Refresh(ctx)
+	if st := m.Status(); st.Source != two || st.LastError != "" || s.took(own, two) != "1 1" {
+		t.Fatalf("with the hub back at the revision in force: %+v", st)
 	}
 }

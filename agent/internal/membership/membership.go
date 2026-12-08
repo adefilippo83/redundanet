@@ -81,6 +81,11 @@ type Membership struct {
 	lastErr     string
 	expired     bool
 	nudged      uint64 // the revision on disk that last brought a fetch forward; see newerOnDisk
+
+	// source is the hub the last fetch that gave the member list came
+	// from, when it was not the address this device was given; "" when
+	// it was, and before any.
+	source string
 }
 
 // Status is the local page's view of membership.
@@ -99,6 +104,9 @@ type Status struct {
 	// keys, until a member list signed by one of the new keys has arrived;
 	// the list in force meanwhile is the last one under the earlier keys.
 	AwaitingOperators bool `json:"awaiting_operators,omitempty"`
+	// Source is the address of the hub the member list was last fetched
+	// from, when the address this device was given did not give it.
+	Source string `json:"source,omitempty"`
 }
 
 // Open loads the last good state from the data directory. Without one it
@@ -387,7 +395,7 @@ func (m *Membership) Revocations() []*identity.SignedRevocation {
 func (m *Membership) Status() Status {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	st := Status{Network: m.cfg.Descriptor.Network, Expired: m.expired, Revocations: len(m.revocations), LastFetch: m.lastFetch, LastError: m.lastErr}
+	st := Status{Network: m.cfg.Descriptor.Network, Expired: m.expired, Revocations: len(m.revocations), LastFetch: m.lastFetch, LastError: m.lastErr, Source: m.source}
 	if m.manifest != nil {
 		st.Revision = m.manifest.Revision
 		st.SignedAt = m.signature.IssuedAt
@@ -402,33 +410,93 @@ func (m *Membership) Status() Status {
 	return st
 }
 
-// Refresh fetches the manifest and its signature once and applies them if
-// they are newer and verify.
+// Refresh fetches the member list once.
+//
+// It asks the address this device was given when it joined. When that
+// address does not answer, or what it gives is older than the list in
+// force, it asks the hubs that list names, in its order, each at the
+// address the list gives for its status: every hub of a network that has
+// more than one serves the list there. A list is taken on its operators'
+// signature and its revision, as always, wherever it came from: a hub can
+// give an old one, which changes nothing, and cannot make one.
+//
+// So a network whose first hub is lost still reaches its devices with the
+// next revision, through any hub that is left.
 func (m *Membership) Refresh(ctx context.Context) {
 	repo := strings.TrimRight(m.cfg.Descriptor.Repository, "/")
 	if repo == "" {
 		return
 	}
-	data, err := m.cfg.Fetch(ctx, repo+"/manifests/"+fileManifest)
-	if err == nil {
-		var sig []byte
-		sig, err = m.cfg.Fetch(ctx, repo+"/manifests/"+fileSignature)
-		if err == nil {
-			err = m.apply(data, sig, true)
+	err := m.fetch(ctx, repo)
+	source := ""
+	if err != nil {
+		for _, hub := range m.hubAddresses(repo) {
+			if m.fetch(ctx, hub) == nil {
+				source = hub
+				break
+			}
 		}
 	}
 	m.mu.Lock()
 	m.lastFetch = time.Now()
-	if err != nil {
+	before := m.source
+	m.source = source
+	switch {
+	case source != "":
+		// The list is in force and current: what the device's own address
+		// said is in the log, once.
+		m.lastErr = ""
+	case err != nil:
 		m.lastErr = err.Error()
-	} else {
+	default:
 		m.lastErr = ""
 	}
 	m.mu.Unlock()
-	if err != nil {
+	switch {
+	case source != "" && source != before:
+		m.log.Warn("the member list came from a hub it names: the address this device was given did not give it", "hub", source, "err", err)
+	case source == "" && err != nil:
 		m.log.Warn("manifest refresh failed", "err", err)
+	case source == "" && before != "":
+		m.log.Info("the member list comes from the address this device was given again")
 	}
 	m.recheckExpiry()
+}
+
+// fetch asks one address for the list and its signature file and applies
+// what it gives.
+func (m *Membership) fetch(ctx context.Context, base string) error {
+	data, err := m.cfg.Fetch(ctx, base+"/manifests/"+fileManifest)
+	if err != nil {
+		return err
+	}
+	sig, err := m.cfg.Fetch(ctx, base+"/manifests/"+fileSignature)
+	if err != nil {
+		return err
+	}
+	return m.apply(data, sig, true)
+}
+
+// hubAddresses is where the hubs of the list in force serve it, in the
+// list's order: the address each has for its status, without the one
+// this device asks first, and each once. None before a list is in force.
+func (m *Membership) hubAddresses(repo string) []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.manifest == nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{repo: true}
+	for _, h := range m.manifest.Hubs {
+		at := strings.TrimRight(h.Status, "/")
+		if at == "" || seen[at] {
+			continue
+		}
+		seen[at] = true
+		out = append(out, at)
+	}
+	return out
 }
 
 // apply verifies a manifest and makes it current when it is newer. With
