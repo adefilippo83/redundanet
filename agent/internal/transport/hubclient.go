@@ -8,8 +8,10 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/quic-go/quic-go"
 
@@ -206,6 +208,36 @@ type carrier struct {
 	stop func()
 }
 
+// ErrHubRefused is why a hub channel failed when the hub said that it
+// does not take this device and ended the channel before any welcome. The
+// hub's own words follow it.
+var ErrHubRefused = errors.New("the hub does not take this device")
+
+// maxHubWords bounds what a hub says of a refusal as it is kept and shown.
+const maxHubWords = 300
+
+// hubWords is what a hub said, made fit to log and to show: on one line,
+// with nothing in it but what prints, and no longer than a reason is.
+func hubWords(msg string) string {
+	out := make([]rune, 0, len(msg))
+	space := false
+	for _, r := range strings.TrimSpace(msg) {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || !unicode.IsPrint(r) {
+			space = true
+			continue
+		}
+		if space && len(out) > 0 {
+			out = append(out, ' ')
+		}
+		space = false
+		out = append(out, r)
+		if len(out) == maxHubWords {
+			break
+		}
+	}
+	return string(out)
+}
+
 func (c *hubClient) session(ctx context.Context) error {
 	car, err := c.dial(ctx)
 	if err != nil {
@@ -222,11 +254,22 @@ func (c *hubClient) session(ctx context.Context) error {
 	}
 	// The Welcome is the first frame from a hub of this version; anything
 	// else before it is kept for after the channel is up.
+	//
+	// A hub that does not take this device may say why, in an Error, and
+	// end the channel with no welcome: its words are then why the channel
+	// failed, and are shown where a hub that is down is shown, in the log
+	// and on the page. A hub that said an Error and welcomed the device
+	// all the same is joined as before, with the Error kept like any
+	// other early frame.
 	var welcome wire.Welcome
 	var early [][2][]byte
+	var refused string
 	for {
 		typ, payload, err := wire.ReadFrame(car.rw)
 		if err != nil {
+			if refused != "" {
+				return fmt.Errorf("%w: %s", ErrHubRefused, refused)
+			}
 			return fmt.Errorf("welcome: %w", err)
 		}
 		if typ == wire.FrameWelcome {
@@ -234,6 +277,12 @@ func (c *hubClient) session(ctx context.Context) error {
 				return err
 			}
 			break
+		}
+		if typ == wire.FrameError && refused == "" {
+			var e wire.Error
+			if identity.UnmarshalLenient(payload, &e) == nil {
+				refused = hubWords(e.Msg)
+			}
 		}
 		if len(early) > 64 {
 			return errors.New("welcome: too many frames before it")
