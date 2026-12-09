@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1084,6 +1085,142 @@ func TestAHubLeftBeforeItsWelcome(t *testing.T) {
 	case <-opened:
 		t.Fatal("a hub that was left was dialled again")
 	case <-time.After(2500 * time.Millisecond):
+	}
+}
+
+// refusingHub is a hub that takes a device's hello and answers with what a
+// test gives it: frames, written in order, and then the end of the channel
+// or, when it holds, nothing more until the device goes. opened counts the
+// carriers it took.
+func refusingHub(t *testing.T, n *testNet, sd byte, hold bool, frames func(w *wire.Writer) error) (HubAddr, chan struct{}) {
+	t.Helper()
+	hd, hid := device(t, seed(sd), identity.RoleHub)
+	n.permit(hd.ID())
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", hid.ServerConfig(n.allow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	opened := make(chan struct{}, 64)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				if err := c.(*tls.Conn).Handshake(); err != nil {
+					return
+				}
+				if _, _, err := wire.ReadFrame(c); err != nil {
+					return
+				}
+				select {
+				case opened <- struct{}{}:
+				default:
+				}
+				if frames(wire.NewWriter(c)) != nil || !hold {
+					return
+				}
+				_, _ = io.Copy(io.Discard, c)
+			}()
+		}
+	}()
+	return HubAddr{Key: hd.ID(), TCP: ln.Addr().String()}, opened
+}
+
+// hubState is what an endpoint says of one hub: whether its channel is up,
+// and the last thing that went wrong with it.
+func hubState(e *Endpoint, hub identity.Key) (up bool, lastError string) {
+	for _, h := range e.Status().Hubs {
+		if h.Hub == hub.Short() {
+			return h.Up, h.LastError
+		}
+	}
+	return false, ""
+}
+
+// A hub that does not take a device may say why and end the channel before
+// any welcome. The device shows the hub's words as why the channel is
+// down, and goes on trying. Until this it kept the words for a channel
+// that never came up, and said only that the channel had ended.
+func TestAHubThatSaysWhyItTakesNoDevice(t *testing.T) {
+	n := newTestNet(t, true)
+	const why = "this hub takes no device now: it is stopped. Its network's administrator can say why"
+	stopped, opened := refusingHub(t, n, 103, false, func(w *wire.Writer) error {
+		return w.Message(wire.FrameError, wire.Error{Msg: why})
+	})
+	a, _ := n.endpoint(seed(1), true, func(c *Config) { c.TCPOnly = true })
+	a.SetHubs([]HubAddr{a.cfg.Hubs[0], stopped})
+	eventually(t, 10*time.Second, "the device to show why the hub does not take it", func() bool {
+		up, said := hubState(a, stopped.Key)
+		return !up && said == "the hub does not take this device: "+why
+	})
+	// The first hub's channel is as it was beside it.
+	if up, said := hubState(a, n.hubKey); !up {
+		t.Errorf("the first hub's channel beside a hub that takes no device: down, %q", said)
+	}
+	// And the device tries again: a hub that takes devices again takes it
+	// at its next attempt.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-opened:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the hub that takes no device was dialled %d times", i)
+		}
+	}
+	if up, said := hubState(a, stopped.Key); up || !strings.HasPrefix(said, ErrHubRefused.Error()+": ") {
+		t.Errorf("after another attempt: up %v, %q", up, said)
+	}
+}
+
+// What a hub says before a welcome is the reason only when no welcome
+// follows. A hub that said an Error and welcomed the device all the same
+// is joined as before, and one that ended the channel saying nothing, or
+// nothing that reads, is told as it was: the channel ended before its
+// welcome.
+func TestAnErrorBeforeAWelcomeIsNoRefusalByItself(t *testing.T) {
+	n := newTestNet(t, true)
+	welcoming, _ := refusingHub(t, n, 104, true, func(w *wire.Writer) error {
+		if err := w.Message(wire.FrameError, wire.Error{Msg: "a statement of yours was refused"}); err != nil {
+			return err
+		}
+		return w.Message(wire.FrameWelcome, wire.Welcome{Observed: "127.0.0.1:1", Carrier: "tcp", Time: time.Now()})
+	})
+	silent, _ := refusingHub(t, n, 105, false, func(w *wire.Writer) error { return nil })
+	wordless, _ := refusingHub(t, n, 106, false, func(w *wire.Writer) error {
+		return w.Message(wire.FrameError, wire.Error{Msg: " \n\t "})
+	})
+	a, _ := n.endpoint(seed(1), true, func(c *Config) { c.TCPOnly = true })
+	a.SetHubs([]HubAddr{a.cfg.Hubs[0], welcoming, silent, wordless})
+	eventually(t, 10*time.Second, "the hub that welcomed the device after an error to be joined", func() bool {
+		up, _ := hubState(a, welcoming.Key)
+		return up
+	})
+	for what, hub := range map[string]HubAddr{"a hub that ended the channel saying nothing": silent, "a hub whose error says nothing": wordless} {
+		eventually(t, 10*time.Second, what+" to be told as before", func() bool {
+			up, said := hubState(a, hub.Key)
+			return !up && strings.HasPrefix(said, "welcome: ")
+		})
+	}
+}
+
+// What a hub says is shown on one line, as what prints, and no longer than
+// a reason is.
+func TestTheWordsOfAHub(t *testing.T) {
+	for said, shown := range map[string]string{
+		"this hub takes no device now":     "this hub takes no device now",
+		"  two\nlines\r\nand\ta tab  ":     "two lines and a tab",
+		"a bell\x07and an escape\x1b[31m":  "a bell and an escape [31m",
+		"":                                 "",
+		" \n ":                             "",
+		"a zero\x00width\u200bjoiner":      "a zero width joiner",
+		strings.Repeat("x", maxHubWords+9): strings.Repeat("x", maxHubWords),
+	} {
+		if got := hubWords(said); got != shown {
+			t.Errorf("%q is shown as %q, and should be %q", said, got, shown)
+		}
 	}
 }
 
