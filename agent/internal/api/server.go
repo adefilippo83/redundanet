@@ -1056,7 +1056,7 @@ func (s *Server) diagnostics(w http.ResponseWriter, r *http.Request) {
 	if s.logs() != nil {
 		in.Lines = s.logs().Last(2000)
 	}
-	if text, err := diag.TailFile(filepath.Join(s.cfg.DataDir, "service.log"), 1<<20); err == nil {
+	if text, err := diag.TailLog(filepath.Join(s.cfg.DataDir, "service.log"), 1<<20); err == nil {
 		in.LogText = text
 	}
 	w.Header().Set("Content-Type", "application/zip")

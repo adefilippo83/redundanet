@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -298,6 +299,12 @@ type Runner struct {
 	// When this process last started a restore test and a cleanup, for
 	// the pause after one that did not complete.
 	verifyTried, cleanupTried time.Time
+	// handovers counts the self-update handovers that took this process's
+	// network endpoint away, and handingOver says one is under way: a job
+	// that fails while it is did not fail on its own, and is set aside
+	// rather than recorded. See HandingOver.
+	handovers   uint64
+	handingOver bool
 	// cover is the restore tests' coverage as the status last counted it,
 	// and covered when that was.
 	cover   *Coverage
@@ -326,6 +333,7 @@ func New(cfg Config) (*Runner, error) {
 		r.lastVerify = fromRecord(vs[0])
 	}
 	r.lastCleanup = loadCleanup(cfg.DataDir)
+	r.conv = loadConversion(cfg.DataDir)
 	if cfg.OnLimits != nil {
 		cfg.OnLimits(f.UploadKBps, f.DownloadKBps)
 	}
@@ -738,7 +746,7 @@ func (r *Runner) RunRebalance(ctx context.Context) (*rebalance.Status, error) {
 		cp := *st
 		cp.Running = false
 		r.rebalance = &cp
-		r.noteConversion(cp, true, err != nil)
+		r.endConversion(cp, err != nil)
 		r.mu.Unlock()
 	} else {
 		r.mu.Lock()
@@ -779,6 +787,72 @@ func (r *Runner) noteConversion(st rebalance.Status, ended, failed bool) {
 	}
 }
 
+// conversionFile keeps what the last conversion run found across restarts.
+// A run counts a snapshot only once it has walked all of it, which on a
+// device of a hundred thousand files takes an hour, so the first run
+// after a start would say "none converted" for that long, and the hub's
+// page would call what is left under the old encoding still to convert
+// after every update. With the last run's word kept, a run on its way
+// does not unsay it (see noteConversion).
+const conversionFile = "conversion.json"
+
+// savedConversion is conversionFile's content.
+type savedConversion struct {
+	Done int    `json:"done"`
+	Of   int    `json:"of"`
+	To   string `json:"to"`
+}
+
+func loadConversion(dir string) conversionSaid {
+	if dir == "" {
+		return conversionSaid{}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, conversionFile))
+	if err != nil {
+		return conversionSaid{}
+	}
+	var s savedConversion
+	if json.Unmarshal(b, &s) != nil || s.Of <= 0 || s.Done < 0 || s.Done > s.Of || s.To == "" {
+		return conversionSaid{}
+	}
+	return conversionSaid{done: s.Done, of: s.Of, to: s.To, ok: true}
+}
+
+func saveConversion(dir string, c conversionSaid) error {
+	if dir == "" {
+		return nil
+	}
+	path := filepath.Join(dir, conversionFile)
+	if !c.ok {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, err := json.Marshal(savedConversion{Done: c.done, Of: c.of, To: c.to})
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// endConversion notes what a run that ended found, and keeps it across
+// restarts. The caller holds mu.
+func (r *Runner) endConversion(st rebalance.Status, failed bool) {
+	before := r.conv
+	r.noteConversion(st, true, failed)
+	if r.conv == before {
+		return
+	}
+	if err := saveConversion(r.cfg.DataDir, r.conv); err != nil {
+		r.log.Warn("the conversion's progress was not saved", "err", err)
+	}
+}
+
 // Conversion is how far this device's conversion is, for the heartbeat:
 // the snapshots under the new encoding, of how many, and the encoding
 // converted to, as "k-of-n". ok is false before a run has read its
@@ -791,6 +865,33 @@ func (r *Runner) Conversion() (done, of int, to string, ok bool) {
 
 // ErrCleaning says a cleanup is already running.
 var ErrCleaning = errors.New("jobs: a cleanup is already running")
+
+// ErrHandingOver says a job was not started: the agent is handing over to
+// an update, and has no network until the new version or this one is
+// back, a minute or two.
+var ErrHandingOver = errors.New("jobs: the agent is handing over to an update; try again in a few minutes")
+
+// HandingOver tells the runner that a self-update's handover takes the
+// process's network endpoint away (true), or that it is back after a
+// probation that failed (false). While it is away no job starts, and a
+// backup run, restore test or cleanup that fails meanwhile is set aside:
+// not recorded and not told to a hub as a statement, since every server
+// it asked failed for the handover's sake, not for the data's. The new
+// version runs it again, or this one at its next time.
+func (r *Runner) HandingOver(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if on {
+		r.handovers++
+	}
+	r.handingOver = on
+}
+
+// handedOver says whether a handover is under way, or began since mark
+// was taken from r.handovers. The caller holds the lock.
+func (r *Runner) handedOver(mark uint64) bool {
+	return r.handingOver || r.handovers != mark
+}
 
 // RunCleanup runs the owner's cleanup now, one at a time, and keeps the
 // report for the page. It runs beside a backup, which the 7-day immunity
@@ -805,15 +906,30 @@ func (r *Runner) RunCleanup(ctx context.Context, dryRun, force bool) (*cleanup.R
 		r.mu.Unlock()
 		return nil, ErrCleaning
 	}
+	if r.handingOver {
+		r.mu.Unlock()
+		return nil, ErrHandingOver
+	}
 	r.cleaning = true
 	if !dryRun {
 		r.cleanupTried = r.cfg.Now()
 	}
 	last := r.lastCleanup.Baseline()
+	mark := r.handovers
 	r.mu.Unlock()
 	rep, err := cleanup.Run(ctx, cleanup.Config{Grid: g, Member: r.cfg.Member, Revocations: r.cfg.Revocations, DryRun: dryRun, Force: force, LastReachable: last, Now: r.cfg.Now, Log: r.log})
 	r.mu.Lock()
 	r.cleaning = false
+	if err != nil && r.handedOver(mark) {
+		// Set aside: the last cleanup's report stands, and this one is due
+		// again.
+		if !dryRun {
+			r.cleanupTried = time.Time{}
+		}
+		r.mu.Unlock()
+		r.log.Info("cleanup set aside: the agent was handing over to an update; it runs again", "err", err)
+		return rep, err
+	}
 	if rep != nil && !dryRun {
 		r.lastCleanup = rep
 		if serr := saveCleanup(r.cfg.DataDir, rep); serr != nil {
@@ -907,7 +1023,7 @@ func (r *Runner) ended(rs *RunStatus, started time.Time, res *backup.Result, err
 
 func (r *Runner) runSet(ctx context.Context, s backup.Set, retention snapshot.Retention) (*RunStatus, *Ran) {
 	r.mu.Lock()
-	if r.busy {
+	if r.busy || r.handingOver {
 		r.mu.Unlock()
 		return nil, nil
 	}
@@ -919,6 +1035,8 @@ func (r *Runner) runSet(ctx context.Context, s backup.Set, retention snapshot.Re
 	}
 	rs.Running, rs.Progress = true, &backup.Progress{Phase: "starting"}
 	started := r.cfg.Now()
+	mark := r.handovers
+	before := *rs // what stands if the run is set aside
 	r.mu.Unlock()
 	if b := r.checkBudget(ctx); b != nil && b.Exhausted {
 		err := fmt.Errorf("backup: %w: %.1f of %d GB; prune snapshots or ask the operator for a larger allocation", ErrBudget, b.UsedGB, b.AllowedGB)
@@ -943,6 +1061,14 @@ func (r *Runner) runSet(ctx context.Context, s backup.Set, retention snapshot.Re
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.busy = false
+	if err != nil && r.handedOver(mark) {
+		// The servers went away with the endpoint, not with the data: the
+		// run is set aside, and the last one stands as it was.
+		*rs = before
+		rs.Running, rs.Progress = false, nil
+		r.log.Info("backup run set aside: the agent was handing over to an update; it runs again", "set", s.Name, "err", err)
+		return rs, nil
+	}
 	rs.Running, rs.Progress, rs.LastAt = false, nil, r.cfg.Now()
 	rs.Last, rs.LastErr = res, ""
 	if err != nil {
@@ -1035,10 +1161,26 @@ func saveCleanup(dir string, rep *cleanup.Report) error {
 // verify is the unattended restore test on this device's latest snapshot.
 func (r *Runner) verify(ctx context.Context) {
 	r.mu.Lock()
+	if r.handingOver {
+		r.mu.Unlock()
+		return
+	}
 	r.verifyTried = r.cfg.Now()
+	mark := r.handovers
 	r.mu.Unlock()
+	recorded := false
 	l, err := restore.List(ctx, r.cfg.Engine, r.cfg.Member)
 	if err != nil {
+		r.mu.Lock()
+		aside := r.handedOver(mark)
+		if aside {
+			r.verifyTried = time.Time{} // due again: the roots went with the endpoint
+		}
+		r.mu.Unlock()
+		if aside {
+			r.log.Info("restore test set aside: the agent was handing over to an update; it runs again", "err", err)
+			return
+		}
 		r.log.Warn("restore test: roots", "err", err)
 		return
 	}
@@ -1096,6 +1238,17 @@ func (r *Runner) verify(ctx context.Context) {
 			}
 			told.Files, told.Bytes = told.Walk.Files, told.Walk.Bytes
 		}
+		r.mu.Lock()
+		if (err != nil || (v != nil && len(v.Failed) > 0)) && r.handedOver(mark) {
+			// What did not come back did not for the handover's sake: the
+			// test is set aside and due again. The files it did read back
+			// stay noted for the walk.
+			r.verifyTried = time.Time{}
+			r.mu.Unlock()
+			r.log.Info("restore test set aside: the agent was handing over to an update; it runs again", "err", err)
+			return
+		}
+		r.mu.Unlock()
 		if err != nil {
 			r.log.Warn("restore test failed to run", "err", err)
 		}
@@ -1104,6 +1257,7 @@ func (r *Runner) verify(ctx context.Context) {
 		r.covered = time.Time{} // the status counts the coverage again
 		told.Sets = len(r.file.Sets)
 		r.mu.Unlock()
+		recorded = true
 		if v != nil {
 			if err := r.cfg.DB.RememberVerification(toRecord(v)); err != nil {
 				r.log.Warn("restore test not recorded", "err", err)
@@ -1117,6 +1271,17 @@ func (r *Runner) verify(ctx context.Context) {
 				r.log.Warn("restore test: objects of the files read back were under a delete token", "objects", v.UnderToken, "brought_back", v.BroughtBack)
 			}
 		}
+	}
+	// No test was recorded, as when the device's own index did not read:
+	// when a handover began meanwhile, that was why, and it is due again.
+	r.mu.Lock()
+	aside := !recorded && r.handedOver(mark)
+	if aside {
+		r.verifyTried = time.Time{}
+	}
+	r.mu.Unlock()
+	if aside {
+		r.log.Info("restore test set aside: the agent was handing over to an update; it runs again")
 	}
 }
 

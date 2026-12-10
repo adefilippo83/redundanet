@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -219,7 +220,7 @@ func TestSchedulerBlocksWithoutRoomOrServers(t *testing.T) {
 	sw := newSchedulerWorld(t, []manifest.Hub{{Name: "hub"}}, nil)
 	sw.online(20<<30, falcon, spare, third) // 10 GB above the floor each
 	big := share(4, 0, alice)
-	big.Size = 50 << 30
+	big.Size = 50 << 30 // two of them are 107 GB, in the decimal units the page shows
 	big2 := big
 	big2.Number = 1
 	sw.report(falcon, 1, big, big2)
@@ -232,7 +233,7 @@ func TestSchedulerBlocksWithoutRoomOrServers(t *testing.T) {
 		t.Fatalf("blocked for room: %d tasks, %+v", len(sw.tasks()), st.Grid)
 	}
 	page, _ := sw.c.render(st)
-	if !strings.Contains(string(page), "1 blocked: 100 GB short above the floors") {
+	if !strings.Contains(string(page), "1 blocked: 107 GB short above the floors") {
 		t.Fatalf("page:\n%s", page)
 	}
 	// Room appears: the task goes out.
@@ -290,6 +291,54 @@ func TestSchedulerRaisesSpreadAndHintsSurplus(t *testing.T) {
 	sw.c.Schedule(ctx)
 	if len(sw.hints()) != 1 {
 		t.Fatal("hinted twice")
+	}
+}
+
+// A copy no holder would give up is not hinted: on six servers a holder
+// believes another for one share number, so an object with one server
+// holding two numbers keeps its surplus copy, as eighteen did on the
+// community's network in December 2026, hinted every hour in vain. One
+// that a holder can give up is hinted as before.
+func TestNoSurplusHintAHolderWouldRefuse(t *testing.T) {
+	sw := newSchedulerWorld(t, []manifest.Hub{{Name: "hub"}}, nil)
+	d4, d5, d6 := key(15), key(16), key(17)
+	for i, d := range []identity.Key{d4, d5, d6} {
+		sw.m.Storage = append(sw.m.Storage, manifest.StorageDevice{Member: "alice", Device: d, Name: fmt.Sprint("d", 4+i)})
+	}
+	all := []identity.Key{falcon, spare, third, d4, d5, d6}
+	sw.online(100<<30, all...)
+	// 1: falcon [0 2], spare [1 3], third [1], d4 [3]: stuck.
+	// 2: falcon [0], spare [2], third [3 2], d4 [1], d5 [1], d6 [3]: the
+	// first number held twice, 1, is given up by d5, the later key.
+	said := map[identity.Key][]wire.ShareEntry{
+		falcon: {share(1, 0, alice), share(1, 2, alice), share(2, 0, alice)},
+		spare:  {share(1, 1, alice), share(1, 3, alice), share(2, 2, alice)},
+		third:  {share(1, 1, alice), share(2, 3, alice), share(2, 2, alice)},
+		d4:     {share(1, 3, alice), share(2, 1, alice)},
+		d5:     {share(2, 1, alice)},
+		d6:     {share(2, 3, alice)},
+	}
+	for dev, entries := range said {
+		sw.report(dev, 1, entries...)
+	}
+	sw.advance(25 * time.Hour)
+	sw.online(100<<30, all...)
+	sw.c.Schedule(context.Background())
+	hints := sw.hints()
+	if len(hints) != 1 {
+		t.Fatalf("%d hints, want the one for object 2: %+v", len(hints), hints)
+	}
+	if h := hints[0].v.(*wire.ReleaseHint); h.StorageIndex[0] != 2 || hints[0].to != d5 || h.Number != 1 {
+		t.Fatalf("hint: to %s %+v", hints[0].to.Short(), h)
+	}
+	// Not hinted later either, while nothing changes.
+	sw.advance(2 * time.Hour)
+	sw.online(100<<30, all...)
+	sw.c.Schedule(context.Background())
+	for _, h := range sw.hints() {
+		if h.v.(*wire.ReleaseHint).StorageIndex[0] == 1 {
+			t.Fatal("object 1 hinted")
+		}
 	}
 }
 

@@ -475,6 +475,7 @@ type Member struct {
 	Devices        int    `json:"devices"`
 	Online         int    `json:"online"`
 	StoredBytes    int64  `json:"stored_bytes"`                    // bytes of shares servers account to the member
+	StoredData     int64  `json:"stored_data_bytes"`               // the data those shares hold: each encoding's bytes times k over n, as an allocation is counted
 	Objects        int    `json:"objects"`                         // distinct objects with at least one complete share
 	LastBackup     string `json:"last_backup,omitempty"`           // day of the newest backup of any device, "" when none
 	LastVerified   string `json:"last_verified_restore,omitempty"` // day of the newest passing restore test
@@ -521,7 +522,7 @@ func (c *Collector) Status() Status {
 	}
 	// After the placement: the usage is then summed in the same reading
 	// of the table.
-	usedBytes, oldBytes, usedObjects, oldObjects, err := c.pl.usage(old, counting)
+	usedBytes, oldBytes, usedObjects, oldObjects, usedData, err := c.pl.usageWithData(old, counting)
 	if err != nil {
 		c.log.Warn("usage not computed", "err", err)
 	}
@@ -721,7 +722,7 @@ func (c *Collector) Status() Status {
 	if m != nil {
 		for _, mem := range m.Members {
 			mm := Member{Name: mem.Name, Status: mem.Status, ContributionGB: mem.ContributionGB, AllocationGB: m.Allocation(mem.Name),
-				StoredBytes: usedBytes[mem.Key], Objects: usedObjects[mem.Key], UnderPlaced: underPlaced[mem.Key], Unreadable: unreadable[mem.Key],
+				StoredBytes: usedBytes[mem.Key], StoredData: usedData[mem.Key], Objects: usedObjects[mem.Key], UnderPlaced: underPlaced[mem.Key], Unreadable: unreadable[mem.Key],
 				OldEncoding: oldObjects[mem.Key], OldBytes: oldBytes[mem.Key], OldCopies: oldDeleted[mem.Key]}
 			switch cv := converting[mem.Name]; {
 			case cv.left:
@@ -1100,16 +1101,18 @@ func size(v any) string {
 	return sizeOf(b, v2)
 }
 
+// sizeOf is a size in decimal units, what the labels say, what a disk is
+// sold in and what an allocation is counted in.
 func sizeOf(b uint64, v float64) string {
 	switch {
-	case b >= 1<<40:
-		return fmt.Sprintf("%.1f TB", v/(1<<40))
-	case b >= 1<<30:
-		return fmt.Sprintf("%.0f GB", v/(1<<30))
-	case b >= 1<<20:
-		return fmt.Sprintf("%.0f MB", v/(1<<20))
-	case b >= 1<<10:
-		return fmt.Sprintf("%.0f kB", v/(1<<10))
+	case b >= 1e12:
+		return fmt.Sprintf("%.1f TB", v/1e12)
+	case b >= 1e9:
+		return fmt.Sprintf("%.0f GB", v/1e9)
+	case b >= 1e6:
+		return fmt.Sprintf("%.0f MB", v/1e6)
+	case b >= 1e3:
+		return fmt.Sprintf("%.0f kB", v/1e3)
 	}
 	return fmt.Sprintf("%d B", b)
 }

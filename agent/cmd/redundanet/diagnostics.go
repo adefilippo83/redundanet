@@ -87,7 +87,7 @@ func runDiagnostics(args []string) error {
 	// Linux; on Windows the agent's own lines are what there is. The
 	// journal is read as the messages alone: its own prefix names the host,
 	// and every line of the agent carries its time already.
-	if text, err := diag.TailFile(filepath.Join(d, "service.log"), 1<<20); err == nil {
+	if text, err := diag.TailLog(filepath.Join(d, "service.log"), 1<<20); err == nil {
 		in.LogText = text
 	} else if runtime.GOOS == "linux" {
 		for _, args := range [][]string{{"--user", "-u", "redundanet.service", "-n", "2000", "--no-pager", "-o", "cat"}, {"-u", "redundanet-agent", "-n", "2000", "--no-pager", "-o", "cat"}} {

@@ -15,13 +15,13 @@ import (
 // service runs (and on macOS the launcher that starts it), the releases
 // the updater downloaded and its record, which carries the channel, the
 // descriptor of the network the device joined, which names no member, and
-// the service's log. Everything else is an identity's: the identity
+// the service's log with the part a trim kept. Everything else is an identity's: the identity
 // itself and a pending device key, the pairing code, the manifest copy,
 // the backup settings, the local database, the spool, the local API's
 // address and token, the list of paired devices.
 var kept = map[string]bool{
 	"bin": true, "launcher": true, "versions": true, "updates": true,
-	"network.yaml": true, "service.log": true,
+	"network.yaml": true, "service.log": true, "service.log.1": true,
 }
 
 // The share store is not an identity's either: it holds other members'

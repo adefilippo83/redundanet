@@ -79,7 +79,7 @@ func TestStatusPageAndJSON(t *testing.T) {
 	w := newWorld(t, "")
 	w.setLive(hub.Status{Clients: []hub.ClientStatus{{Device: falcon.String(), Member: alice.String(), Carrier: "udp", Observed: "203.0.113.5:4000", Since: w.now.Add(-time.Minute), BytesIn: 2048, BytesOut: 4096}}})
 	w.c.Record(identity.Peer{Device: falcon, Member: alice}, "udp", wire.Census{Version: "3.0.0-alpha.1", Uptime: 50 * 3600, OS: "linux/arm64", Roles: []string{"client", "storage"}, Manifest: 7,
-		Storage: &wire.CensusStorage{FreeBytes: 40 << 30, TotalBytes: 100 << 30, State: "ok"},
+		Storage: &wire.CensusStorage{FreeBytes: 40e9, TotalBytes: 100e9, State: "ok"},
 		Peers:   []wire.CensusPeer{{Device: bobPC, Direct: true, Relay: true}, {Device: spare, Relay: true}}})
 	w.c.Record(identity.Peer{Device: bobPC, Member: bob}, "tcp", wire.Census{Version: "3.0.0-alpha.1", OS: "windows/amd64", Roles: []string{"client"}, Manifest: 7})
 
@@ -92,7 +92,7 @@ func TestStatusPageAndJSON(t *testing.T) {
 	}
 	f, b, s := st.Devices[0], st.Devices[1], st.Devices[2]
 	if f.Name != "falcon" || f.Member != "alice" || f.State != "online" || f.Carrier != "udp" || f.Version != "3.0.0-alpha.1" ||
-		f.FreeBytes == nil || *f.FreeBytes != 40<<30 || f.Direct != 1 || f.Relayed != 1 || f.RelayIn != 2048 || f.RelayOut != 4096 || f.Manifest != 7 {
+		f.FreeBytes == nil || *f.FreeBytes != 40e9 || f.Direct != 1 || f.Relayed != 1 || f.RelayIn != 2048 || f.RelayOut != 4096 || f.Manifest != 7 {
 		t.Fatalf("falcon: %+v", f)
 	}
 	if b.Name != "" || b.Member != "bob" || b.State != "recent" || len(b.Roles) != 1 || b.Roles[0] != "client" || b.FreeBytes != nil {

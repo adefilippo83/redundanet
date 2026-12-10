@@ -33,7 +33,7 @@ Your allocation is your contribution, less the network's reserve, times k/n. Wit
 Certify it from the phrase with the three identity commands in [join.md](join.md), "More devices". No manifest change is needed. There is no pairing without the phrase in 3.0.0.
 
 **How do updates work?**
-The agent checks the signed release index every hour, installs only what the index names after verifying the hash, runs the new version in probation for up to two minutes, keeps the old binary as `redundanet.old` and rolls back on its own if the new one does not reconnect. `redundanet update check` and `redundanet update apply` do it by hand. Channels: `stable` (the default) and `early`.
+The agent checks the signed release index every hour, installs only what the index names after verifying the hash, runs the new version in probation for up to two minutes, keeps the old binary as `redundanet.old` and rolls back on its own if the new one does not reconnect. A backup run or restore test that the update interrupts is not counted as failed: it runs again with the new version. `redundanet update check` and `redundanet update apply` do it by hand. Channels: `stable` (the default) and `early`.
 
 **How do I leave?**
 Tell the maintainer. You are marked leaving in the manifest; servers keep your shares for the grace period (30 days by default) and then drop them. Then `redundanet service uninstall` and remove the data directory. Your member name and key stay in the repository's history.
