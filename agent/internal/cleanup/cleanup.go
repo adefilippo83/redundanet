@@ -26,9 +26,11 @@ import (
 )
 
 // Grid is what the job needs of the engine: reads for the walk, the
-// listing and the token delivery by storage index.
+// listing, the token delivery by storage index, and taking a tombstone
+// away from an object the roots still reference.
 type Grid interface {
 	engine.Engine
+	engine.Undeleter
 	ListObjects(ctx context.Context) (*engine.Listing, error)
 	DeleteByIndex(ctx context.Context, si object.StorageIndex, dhash object.Hash) (*engine.DeleteResult, error)
 }
@@ -86,6 +88,16 @@ type Report struct {
 	Recent        int       `json:"recent"`         // refused for a recent touch; next run
 	Incomplete    int       `json:"incomplete"`     // not every holder answered; next run
 	Failed        int       `json:"failed"`         // other errors
+	// UnderToken counts the objects the roots reference that a server
+	// holds under a delete token all the same: a cleanup that ran while
+	// they were not referenced yet, on another device, sent it. BroughtBack
+	// is how many of them every such server gave back this run; the
+	// others are tried again at the next. Missing counts the objects the
+	// roots reference that no server holds, when every server answered:
+	// lost, which no cleanup can mend.
+	UnderToken  int `json:"under_token,omitempty"`
+	BroughtBack int `json:"brought_back,omitempty"`
+	Missing     int `json:"missing,omitempty"`
 	// LastReachable is Reachable of the last run that completed, this
 	// one included: a run that did not complete carries it on.
 	LastReachable int    `json:"last_reachable,omitempty"`
@@ -207,6 +219,35 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	if listing.Answered == 0 {
 		return fail(ErrNoListing)
 	}
+	// What the roots reference and a server holds under a delete token
+	// all the same is brought back first, whatever comes of the rest. A
+	// cleanup on another device sent the token while nothing referenced
+	// it yet, as nothing references the objects of a backup run until it
+	// publishes; within the window the token is the owner's to take back.
+	everyServer := listing.Answered == listing.Servers
+	var back []*engine.ListedObject
+	for si := range reachable {
+		o, held := listing.Objects[si]
+		switch {
+		case !held:
+			if everyServer {
+				rep.Missing++
+			}
+		case len(o.TombstonedOn) > 0:
+			back = append(back, o)
+		}
+	}
+	rep.UnderToken = len(back)
+	if len(back) > 0 && !cfg.DryRun {
+		rep.BroughtBack = bringBack(ctx, cfg, back, lg)
+	}
+	if rep.UnderToken > 0 {
+		lg.Warn("objects the snapshots reference were under a delete token", "objects", rep.UnderToken, "brought_back", rep.BroughtBack, "dry_run", cfg.DryRun)
+	}
+	if rep.Missing > 0 {
+		lg.Warn("objects the snapshots reference are held by no storage server", "objects", rep.Missing)
+	}
+
 	var garbage []*engine.ListedObject
 	for si, o := range listing.Objects {
 		if reachable[si] || o.Tombstoned {
@@ -269,6 +310,39 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	}
 	rep.LastReachable = rep.Reachable
 	return rep, nil
+}
+
+// bringBack asks the servers that hold the objects under a delete token
+// to take it away, a few objects at a time, and says how many came back.
+// One that did not is tried again by the next run, which finds it as this
+// one did.
+func bringBack(ctx context.Context, cfg Config, objs []*engine.ListedObject, lg *slog.Logger) int {
+	var mu sync.Mutex
+	sem := make(chan struct{}, cfg.Parallel)
+	var wg sync.WaitGroup
+	back := 0
+	for _, o := range objs {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(o *engine.ListedObject) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			res, err := cfg.Grid.UndeleteByIndex(ctx, o.StorageIndex, o.TombstonedOn)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil && res.Cleared > 0:
+				back++
+			case err != nil:
+				lg.Info("not brought back yet", "si", o.StorageIndex.String()[:8], "err", err)
+			}
+		}(o)
+	}
+	wg.Wait()
+	return back
 }
 
 func fetchIndex(ctx context.Context, g Grid, capStr string) (*snapshot.Index, error) {

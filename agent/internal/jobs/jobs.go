@@ -840,11 +840,25 @@ func (r *Runner) runAll(ctx context.Context, only string) {
 	}
 }
 
-// RunSet runs one set now, one job at a time.
+// longRun is how long a backup run goes before its first uploads may
+// have been deleted under it: a day short of the immunity a server gives
+// a fresh upload. Until the run publishes, no root references what it
+// stored, and a cleanup on another device of the member takes it for
+// garbage once the immunity has run.
+const longRun = 6 * 24 * time.Hour
+
+// RunSet runs one set now, one job at a time. After a run as long as
+// longRun that published a snapshot, the cleanup runs at once: it brings
+// back what the snapshot references and a server holds under a delete
+// token, instead of a week later.
 func (r *Runner) RunSet(ctx context.Context, s backup.Set, retention snapshot.Retention) *RunStatus {
 	rs, ran := r.runSet(ctx, s, retention)
 	if ran != nil && r.cfg.OnBackup != nil {
 		r.cfg.OnBackup(*ran)
+	}
+	if ran != nil && ran.Result != nil && ran.At.Sub(ran.Started) >= longRun && ctx.Err() == nil {
+		r.log.Info("the backup run was long enough for a cleanup elsewhere to delete what it stored first: cleaning up now", "set", s.Name, "took", ran.At.Sub(ran.Started).Round(time.Minute))
+		_, _ = r.RunCleanup(ctx, false, false)
 	}
 	return rs
 }
@@ -1099,6 +1113,9 @@ func (r *Runner) verify(ctx context.Context) {
 				r.cfg.OnVerification(told)
 			}
 			r.log.Info("restore test", "sampled", v.Sampled, "verified", v.Verified, "compared", v.Compared, "failed", len(v.Failed), "bytes", v.Bytes, "sets", v.Tested, "weeks_in_a_row", r.VerifyStreak())
+			if v.UnderToken > 0 {
+				r.log.Warn("restore test: objects of the files read back were under a delete token", "objects", v.UnderToken, "brought_back", v.BroughtBack)
+			}
 		}
 	}
 }

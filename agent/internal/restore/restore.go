@@ -167,6 +167,51 @@ func slashes(p string) string { return strings.ReplaceAll(filepath.ToSlash(p), `
 type Options struct {
 	Overwrite bool // replace existing files; otherwise they are kept with a suffix
 	Log       *slog.Logger
+	// Marked is told of each object read back that a server holds under
+	// a delete token, with where its shares were; nil to not ask. The
+	// engine says so with the read (engine.WithReadHealth).
+	Marked func(rc object.ReadCap, h *engine.Health)
+}
+
+// get reads an object into w, telling opts.Marked when the object is
+// under a delete token somewhere.
+func get(ctx context.Context, e engine.Engine, rc object.ReadCap, w io.Writer, opts Options) error {
+	if opts.Marked != nil {
+		ctx = engine.WithReadHealth(ctx, func(rc object.ReadCap, h *engine.Health) {
+			if h != nil && h.Tombstoned {
+				opts.Marked(rc, h)
+			}
+		})
+	}
+	return e.Get(ctx, rc, w, nil)
+}
+
+// marked is an object a restore test read back from the newest snapshot
+// and found under a delete token.
+type marked struct {
+	rc object.ReadCap
+	h  *engine.Health
+}
+
+// bringBack is the restore test's part in the cleanup's: the file it read
+// back uses an object that a server holds under a delete token, which the
+// owner may take back within the window. The servers that hold it so are
+// asked to, and the test notes it; it passes on what it read back.
+func bringBack(ctx context.Context, e engine.Engine, v *Verification, found []marked) {
+	u, ok := e.(engine.Undeleter)
+	for _, m := range found {
+		v.UnderToken++
+		if !ok {
+			continue
+		}
+		holders := make([]identity.Key, 0, len(m.h.Ghosts))
+		for dev := range m.h.Ghosts {
+			holders = append(holders, dev)
+		}
+		if res, err := u.UndeleteByIndex(ctx, m.rc.Key.StorageIndex(), holders); err == nil && res.Cleared > 0 {
+			v.BroughtBack++
+		}
+	}
 }
 
 // Report is what a restore did; Exceptions makes it "complete with
@@ -367,7 +412,7 @@ func restoreEntry(ctx context.Context, e engine.Engine, en *snapshot.Entry, dst 
 		if err != nil {
 			return err
 		}
-		if err := e.Get(ctx, rc, f, nil); err != nil {
+		if err := get(ctx, e, rc, f, opts); err != nil {
 			return err
 		}
 		n = int64(rc.Size)
@@ -377,7 +422,7 @@ func restoreEntry(ctx context.Context, e engine.Engine, en *snapshot.Entry, dst 
 			if err != nil {
 				return err
 			}
-			if err := e.Get(ctx, rc, f, nil); err != nil {
+			if err := get(ctx, e, rc, f, opts); err != nil {
 				return err
 			}
 			n += int64(rc.Size)
@@ -449,6 +494,11 @@ type Verification struct {
 	Compared   int       `json:"compared"`        // also matched the source file, which was unchanged
 	Failed     []string  `json:"failed,omitempty"`
 	Unchanged  int       `json:"unchanged"` // sources that still matched the snapshot's size and mtime
+	// UnderToken counts the objects of files read back that a server held
+	// under a delete token, and BroughtBack those taken back from it: the
+	// files read back all the same, and the test passes on them.
+	UnderToken  int `json:"under_token,omitempty"`
+	BroughtBack int `json:"brought_back,omitempty"`
 }
 
 // Verify restores a sample of files from a snapshot into a temporary
@@ -479,13 +529,18 @@ func Verify(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, sampl
 	}
 	defer root.Close()
 	scratch := &dest{root: root, base: tmp}
+	var found []marked
+	opts := Options{Overwrite: true, Log: slog.Default(), Marked: func(rc object.ReadCap, h *engine.Health) { found = append(found, marked{rc, h}) }}
 	for i := 0; i < len(files) && v.Sampled < sample; i += step {
 		f := files[i]
 		v.Sampled++
 		name := fmt.Sprintf("f%d", i)
 		dst := filepath.Join(tmp, name)
 		rep := &Report{}
-		if err := restoreEntry(ctx, e, &f.entry, scratch, name, Options{Overwrite: true, Log: slog.Default()}, rep); err != nil {
+		found = found[:0]
+		err := restoreEntry(ctx, e, &f.entry, scratch, name, opts, rep)
+		bringBack(ctx, e, v, found)
+		if err != nil {
 			v.Failed = append(v.Failed, f.path+": "+err.Error())
 			continue
 		}

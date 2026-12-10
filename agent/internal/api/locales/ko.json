@@ -75,6 +75,8 @@
   "issue.failed.title": "%s의 마지막 백업이 실패했습니다",
   "issue.verify.title": "마지막 복원 테스트가 실패했습니다",
   "issue.verify.text": "샘플 파일 %[2]d개 중 %[1]d개를 다시 읽어 왔습니다.",
+  "issue.missing.title": "백업한 데이터 일부가 어느 저장 서버에도 없습니다",
+  "issue.missing.text": "저장된 버전이 사용하는 객체 %d개가 어느 저장 서버에도 없습니다. 이 객체로 이루어진 파일은 해당 버전에서 복원할 수 없습니다.",
   "issue.verify.button": "테스트 보기",
   "issue.updatefailed.title": "버전 %s 설치에 실패했습니다",
   "issue.updatefailed.text": "이전 버전으로 저절로 돌아왔습니다. 요청하기 전에는 다시 시도하지 않습니다.",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "복원 테스트 통과: 다시 읽은 샘플 파일 %d / %d",
   "activity.verify.failed": "복원 테스트 실패: 다시 읽은 샘플 파일 %d / %d",
   "activity.cleanup": "정리가 끝났습니다. 유지한 객체: %d, 삭제: %d",
+  "activity.broughtback": "저장된 버전이 아직 사용하는데 정리에서 삭제된 객체 %d개를 되살렸습니다",
   "activity.restore": "복원이 끝났습니다. 파일: %d, 저장 위치: %s",
 
   "backups.title": "백업",

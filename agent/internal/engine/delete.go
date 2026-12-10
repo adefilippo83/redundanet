@@ -89,12 +89,57 @@ func (e *Native) DeleteByIndex(ctx context.Context, si object.StorageIndex, dhas
 	return res, nil
 }
 
+// UndeleteResult is what the servers said to an undelete.
+type UndeleteResult struct {
+	Asked   int
+	Cleared int // the tombstone is gone and the shares serve again
+	Gone    int // nothing to bring back: purged, or no tombstone there now
+	Failed  map[identity.Key]string
+}
+
+// UndeleteByIndex is the owner's change of mind within the window: each
+// of the given servers takes its tombstone for the object away, and its
+// shares serve again. A server that has purged the object since has
+// nothing to bring back. It returns ErrIncomplete when a server could not
+// be asked.
+func (e *Native) UndeleteByIndex(ctx context.Context, si object.StorageIndex, holders []identity.Key) (*UndeleteResult, error) {
+	res := &UndeleteResult{Asked: len(holders), Failed: map[identity.Key]string{}}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, dev := range holders {
+		wg.Add(1)
+		go func(dev identity.Key) {
+			defer wg.Done()
+			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
+			defer cancel()
+			err := e.cfg.Client.Undelete(cctx, dev, si)
+			mu.Lock()
+			defer mu.Unlock()
+			var se *shareproto.StatusError
+			switch {
+			case err == nil:
+				res.Cleared++
+			case errors.As(err, &se) && se.Status == shareproto.StatusNotFound:
+				res.Gone++
+			default:
+				res.Failed[dev] = err.Error()
+			}
+		}(dev)
+	}
+	wg.Wait()
+	if len(res.Failed) > 0 {
+		return res, fmt.Errorf("%w: %d of %d", ErrIncomplete, res.Cleared+res.Gone, res.Asked)
+	}
+	return res, nil
+}
+
 // ListedObject is one object of this member as the grid holds it.
 type ListedObject struct {
 	StorageIndex   object.StorageIndex
 	DescriptorHash object.Hash
 	Holders        []identity.Key
-	Tombstoned     bool // on every holder that answered
+	Tombstoned     bool           // on every holder that answered
+	TombstonedOn   []identity.Key // the holders that hold it under a delete token
 }
 
 // Listing is every object the live servers hold for this member.
@@ -138,12 +183,16 @@ func (e *Native) ListObjects(ctx context.Context) (*Listing, error) {
 				}
 				o.Holders = append(o.Holders, s.Device)
 				o.Tombstoned = o.Tombstoned && l.Tombstoned
+				if l.Tombstoned {
+					o.TombstonedOn = append(o.TombstonedOn, s.Device)
+				}
 			}
 		}(s)
 	}
 	wg.Wait()
 	for _, o := range out.Objects {
 		sort.Slice(o.Holders, func(i, j int) bool { return o.Holders[i].Less(o.Holders[j]) })
+		sort.Slice(o.TombstonedOn, func(i, j int) bool { return o.TombstonedOn[i].Less(o.TombstonedOn[j]) })
 	}
 	return out, nil
 }

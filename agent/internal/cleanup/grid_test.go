@@ -18,6 +18,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
+	"github.com/adefilippo83/redundanet/agent/internal/restore"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
@@ -332,6 +333,91 @@ func TestCleanupOnTheGrid(t *testing.T) {
 	// What the roots reference still reads.
 	if h, _ := e.Check(ctx, orphanOrKeep(t, e, ctx)); !h.Placed {
 		t.Fatalf("keep.bin after everything: %+v", h)
+	}
+}
+
+// On real servers: an object a snapshot references and a cleanup that
+// did not see it deleted, as one on another device does while a backup
+// run has not published yet, comes back with the next cleanup. One that
+// was purged does not, and the cleanup says it is missing.
+func TestCleanupBringsBackOnTheGrid(t *testing.T) {
+	g, e, laptop, db := newGrid(t)
+	ctx, cancel := context.WithTimeout(g.ctx, 2*time.Minute)
+	defer cancel()
+	src := t.TempDir()
+	lostBytes := bytes.Repeat([]byte("l"), 6000)
+	for name, b := range map[string][]byte{"keep.bin": bytes.Repeat([]byte("k"), 5000), "lost.bin": lostBytes} {
+		if err := os.WriteFile(filepath.Join(src, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := backup.Run(ctx, backup.Config{Engine: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Set: backup.Set{Name: "home", Folders: []string{src}},
+		Retention: snapshot.Retention{Days: 1}, Now: g.clock, Log: g.log}); err != nil {
+		t.Fatal(err)
+	}
+	keep := orphanOrKeep(t, e, ctx)
+	lost, ok, err := e.Has(ctx, object.Sum(lostBytes), int64(len(lostBytes)))
+	if err != nil || !ok {
+		t.Fatalf("lost.bin's object: %v %v", ok, err)
+	}
+
+	g.advance(8 * 24 * time.Hour)
+	if _, err := e.DeleteByIndex(ctx, keep.Key.StorageIndex(), keep.DescriptorHash); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := e.Check(ctx, keep); !h.Tombstoned {
+		t.Fatalf("keep.bin's object after the token: %+v", h)
+	}
+	cfg := Config{Grid: e, Member: laptop.key, Now: g.clock, Log: g.log}
+	rep, err := Run(ctx, cfg)
+	if err != nil || rep.UnderToken != 1 || rep.BroughtBack != 1 || rep.Garbage != 0 || rep.Missing != 0 {
+		t.Fatalf("the cleanup after the token: %+v %v", rep, err)
+	}
+	if h, _ := e.Check(ctx, keep); h.Tombstoned || !h.Placed {
+		t.Fatalf("keep.bin's object after the cleanup: %+v", h)
+	}
+
+	if _, err := e.DeleteByIndex(ctx, lost.Key.StorageIndex(), lost.DescriptorHash); err != nil {
+		t.Fatal(err)
+	}
+	g.advance(31 * 24 * time.Hour)
+	for _, st := range g.stores {
+		if _, err := st.PurgeTombstones(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err = Run(ctx, cfg)
+	if err != nil || rep.Missing != 1 || rep.UnderToken != 0 || rep.BroughtBack != 0 {
+		t.Fatalf("the cleanup after the purge: %+v %v", rep, err)
+	}
+}
+
+// On real servers the restore test does it too, from what the read found:
+// the file reads back, the test passes, the object comes back.
+func TestTheRestoreTestBringsBackOnTheGrid(t *testing.T) {
+	g, e, laptop, db := newGrid(t)
+	ctx, cancel := context.WithTimeout(g.ctx, 2*time.Minute)
+	defer cancel()
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "keep.bin"), bytes.Repeat([]byte("k"), 5000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := backup.Run(ctx, backup.Config{Engine: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Set: backup.Set{Name: "home", Folders: []string{src}},
+		Retention: snapshot.Retention{Days: 1}, Now: g.clock, Log: g.log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := orphanOrKeep(t, e, ctx)
+	g.advance(8 * 24 * time.Hour)
+	if _, err := e.DeleteByIndex(ctx, keep.Key.StorageIndex(), keep.DescriptorHash); err != nil {
+		t.Fatal(err)
+	}
+	v, err := restore.Verify(ctx, e, &res.Snapshot, 5, g.clock())
+	if err != nil || len(v.Failed) != 0 || v.Verified != 1 || v.UnderToken != 1 || v.BroughtBack != 1 {
+		t.Fatalf("the restore test: %+v %v", v, err)
+	}
+	if h, _ := e.Check(ctx, keep); h.Tombstoned || !h.Placed {
+		t.Fatalf("keep.bin's object after the test: %+v", h)
 	}
 }
 

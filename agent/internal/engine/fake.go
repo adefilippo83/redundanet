@@ -33,6 +33,7 @@ type Fake struct {
 	// the objects held, times n/k: a test's budget scenario.
 	UsageBytes int64
 	Deletes    int // how many delete tokens were sent
+	Undeletes  int // how many objects were asked back
 	Checks     int // how many placement checks were asked
 	// Silent is how many servers do not answer a placement check.
 	Silent int
@@ -109,8 +110,8 @@ func (f *Fake) find(rc object.ReadCap) ([]byte, bool) {
 	return nil, false
 }
 
-// Get reads the bytes back.
-func (f *Fake) Get(_ context.Context, rc object.ReadCap, w io.Writer, rng *Range) error {
+// Get reads the bytes back, and under WithReadHealth tells where they are.
+func (f *Fake) Get(ctx context.Context, rc object.ReadCap, w io.Writer, rng *Range) error {
 	data, ok := f.find(rc)
 	if !ok {
 		return ErrNotReadable
@@ -121,8 +122,13 @@ func (f *Fake) Get(_ context.Context, rc object.ReadCap, w io.Writer, rng *Range
 		}
 		data = data[rng.Offset : rng.Offset+rng.Length]
 	}
-	_, err := w.Write(data)
-	return err
+	if _, err := w.Write(data); err != nil {
+		return err
+	}
+	if fn := readHealth(ctx); fn != nil {
+		fn(rc, f.health(rc))
+	}
+	return nil
 }
 
 // Has looks the bytes up by hash; a tombstoned object is not held.
@@ -141,22 +147,65 @@ func (f *Fake) Check(_ context.Context, rc object.ReadCap) (*Health, error) {
 	f.mu.Lock()
 	f.Checks++
 	f.mu.Unlock()
+	return f.health(rc), nil
+}
+
+// health is where the fake's object is: on every server, live or under
+// a delete token, whose shares are then ghosts.
+func (f *Fake) health(rc object.ReadCap) *Health {
 	h := &Health{Cap: rc.Verify(), K: f.K, N: f.N, Holders: map[identity.Key][]uint8{}, Asked: f.N, Answered: f.N - f.Silent}
 	if _, ok := f.find(rc); !ok {
-		return h, nil
+		return h
 	}
-	if f.Tombstoned(rc) {
-		h.Tombstoned = true
-		return h, nil
+	tombstoned := f.Tombstoned(rc)
+	if tombstoned {
+		h.Tombstoned, h.Ghosts = true, map[identity.Key][]uint8{}
 	}
 	for i := 0; i < f.N; i++ {
-		h.Shares = append(h.Shares, uint8(i))
 		var dev identity.Key
 		dev[0] = byte(i + 1)
+		if tombstoned {
+			h.Ghosts[dev] = []uint8{uint8(i)}
+			continue
+		}
+		h.Shares = append(h.Shares, uint8(i))
 		h.Holders[dev] = []uint8{uint8(i)}
 	}
-	h.Servers, h.Members, h.Readable, h.Placed = f.N, f.N, true, true
-	return h, nil
+	if !tombstoned {
+		h.Servers, h.Members, h.Readable, h.Placed = f.N, f.N, true, true
+	}
+	return h
+}
+
+// UndeleteByIndex takes the tombstone away: every server had it.
+func (f *Fake) UndeleteByIndex(_ context.Context, si object.StorageIndex, holders []identity.Key) (*UndeleteResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Undeletes++
+	res := &UndeleteResult{Asked: len(holders), Failed: map[identity.Key]string{}}
+	for ph, c := range f.caps {
+		if c.Key.StorageIndex() == si && f.tombstone[ph] {
+			delete(f.tombstone, ph)
+			res.Cleared = len(holders)
+			return res, nil
+		}
+	}
+	res.Gone = len(holders)
+	return res, nil
+}
+
+// Purge drops an object as the servers do once its tombstone's window
+// has run: the owner reads it no more, and no listing names it.
+func (f *Fake) Purge(rc object.ReadCap) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for ph, c := range f.caps {
+		if c == rc {
+			delete(f.caps, ph)
+			delete(f.objects, ph)
+			delete(f.tombstone, ph)
+		}
+	}
 }
 
 // Repair has nothing to do.
@@ -212,6 +261,9 @@ func (f *Fake) ListObjects(context.Context) (*Listing, error) {
 			var dev identity.Key
 			dev[0] = byte(i + 1)
 			o.Holders = append(o.Holders, dev)
+			if f.tombstone[ph] {
+				o.TombstonedOn = append(o.TombstonedOn, dev)
+			}
 		}
 		out.Objects[si] = o
 	}

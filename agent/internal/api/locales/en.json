@@ -75,6 +75,8 @@
   "issue.failed.title": "The last backup of %s failed",
   "issue.verify.title": "The last restore test failed",
   "issue.verify.text": "%d of %d sample files were read back.",
+  "issue.missing.title": "Some backed-up data is on no storage server",
+  "issue.missing.text": "Objects that your saved versions use and no storage server holds: %d. Files made of them cannot be restored from those versions.",
   "issue.verify.button": "See the tests",
   "issue.updatefailed.title": "Version %s could not be installed",
   "issue.updatefailed.text": "The previous version came back by itself. It is not tried again until you ask.",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "Restore test passed: %d of %d sample files read back",
   "activity.verify.failed": "Restore test failed: %d of %d sample files read back",
   "activity.cleanup": "Cleanup done. Objects kept: %d, deleted: %d",
+  "activity.broughtback": "Objects brought back, which a cleanup had deleted while a saved version still uses them: %d",
   "activity.restore": "Restore done. Files: %d, written to %s",
 
   "backups.title": "Backups",

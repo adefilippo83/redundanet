@@ -75,6 +75,8 @@
   "issue.failed.title": "La última copia de %s ha fallado",
   "issue.verify.title": "La última prueba de restauración ha fallado",
   "issue.verify.text": "Se leyeron %d de %d archivos de muestra.",
+  "issue.missing.title": "Algunos datos respaldados no están en ningún servidor de almacenamiento",
+  "issue.missing.text": "Objetos que usan tus versiones guardadas y que ningún servidor de almacenamiento tiene: %d. Los archivos hechos de ellos no se pueden restaurar desde esas versiones.",
   "issue.verify.button": "Ver las pruebas",
   "issue.updatefailed.title": "No se pudo instalar la versión %s",
   "issue.updatefailed.text": "La versión anterior ha vuelto sola. No se intenta de nuevo hasta que lo pidas.",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "Prueba de restauración superada: %d de %d archivos de muestra leídos",
   "activity.verify.failed": "Prueba de restauración fallida: %d de %d archivos de muestra leídos",
   "activity.cleanup": "Limpieza terminada. Objetos conservados: %d, eliminados: %d",
+  "activity.broughtback": "Objetos recuperados, que una limpieza había eliminado aunque una versión guardada aún los usa: %d",
   "activity.restore": "Restauración terminada. Archivos: %d, escritos en %s",
 
   "backups.title": "Copias de seguridad",

@@ -75,6 +75,8 @@
   "issue.failed.title": "La dernière sauvegarde de %s a échoué",
   "issue.verify.title": "Le dernier test de restauration a échoué",
   "issue.verify.text": "%d fichiers témoins sur %d ont été relus.",
+  "issue.missing.title": "Des données sauvegardées ne sont sur aucun serveur de stockage",
+  "issue.missing.text": "Objets utilisés par vos versions enregistrées et qu'aucun serveur de stockage ne détient : %d. Les fichiers qui en sont faits ne peuvent pas être restaurés depuis ces versions.",
   "issue.verify.button": "Voir les tests",
   "issue.updatefailed.title": "La version %s n'a pas pu être installée",
   "issue.updatefailed.text": "La version précédente est revenue toute seule. Il n'y aura pas de nouvel essai avant que vous le demandiez.",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "Test de restauration réussi : %d fichiers témoins sur %d relus",
   "activity.verify.failed": "Test de restauration échoué : %d fichiers témoins sur %d relus",
   "activity.cleanup": "Nettoyage terminé. Objets conservés : %d, supprimés : %d",
+  "activity.broughtback": "Objets récupérés, qu'un nettoyage avait supprimés alors qu'une version enregistrée les utilise encore : %d",
   "activity.restore": "Restauration terminée. Fichiers : %d, écrits dans %s",
 
   "backups.title": "Sauvegardes",

@@ -228,7 +228,17 @@ leaves the deletion of what it alone referenced to the next cleanup. Two
 checks on the device keep a root from pointing at a deleted object: a
 file that comes back after a run away is probed on the servers before its
 cached capability is reused, and an object the cache has not confirmed
-for six days is probed too; both touch the object on every server. A
+for six days is probed too; both touch the object on every server. The
+other way round, a cleanup brings back an object the roots reference
+that a server lists under a tombstone (another device's cleanup sent the
+token while a backup run had not published yet), asking each such server
+to `undelete` it before it deletes anything, dry runs and refusals
+included; it counts as missing what the roots reference and no server
+lists, when every server answered. The restore test does the same for
+the objects of the files it reads back, from where the read found the
+shares (`engine.WithReadHealth`, through the context, so a wrapper
+around the engine does not hide it), and passes on them. A backup run of six days
+or more is followed by a cleanup at once. A
 server that finds a member leaving or unlisted notes the time and purges
 their shares and roots only once the manifest's `grace_days` have run on
 its own clock with the manifest still saying so; a member who reappears

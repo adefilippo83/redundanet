@@ -12,6 +12,7 @@ import (
 
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
+	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 )
 
@@ -83,6 +84,8 @@ func Walk(ctx context.Context, e engine.Engine, db Records, snaps []*snapshot.Sn
 	}
 	defer root.Close()
 	scratch := &dest{root: root, base: tmp}
+	var found []marked
+	opts := Options{Overwrite: true, Log: slog.Default(), Marked: func(rc object.ReadCap, h *engine.Health) { found = append(found, marked{rc, h}) }}
 	known := false
 	for n := 0; ctx.Err() == nil; n++ {
 		// The file no test read back for longest; among equals, from the
@@ -123,7 +126,10 @@ func Walk(ctx context.Context, e engine.Engine, db Records, snaps []*snapshot.Sn
 			from.read++
 			name := fmt.Sprintf("f%d", n)
 			dst := filepath.Join(tmp, name)
-			if err := restoreEntry(ctx, e, en, scratch, name, Options{Overwrite: true, Log: slog.Default()}, &Report{}); err != nil {
+			found = found[:0]
+			err := restoreEntry(ctx, e, en, scratch, name, opts, &Report{})
+			bringBack(ctx, e, v, found)
+			if err != nil {
 				v.Failed = append(v.Failed, next.Path+": "+err.Error())
 			} else {
 				v.Verified++
