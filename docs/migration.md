@@ -40,7 +40,7 @@ Runs are daily from then on. Your native allocation starts empty. The old Tahoe 
 
 ## 5. The restore test
 
-A restore test reads a sample of a snapshot back and compares it to the source. The agent runs one weekly; ask for one now and read the result:
+A restore test reads files back and compares them with their sources; the agent runs one weekly, and in 90 days it goes through everything you back up. Ask for one now and read the result:
 
 ```bash
 sudo redundanet3 backup verify

@@ -65,7 +65,7 @@ Change a value and `systemctl restart redundanet-agent`. The unit runs the agent
 
 ## backup.yaml
 
-The agent's job file lives in the data directory. `backup add` and `backup remove` edit `sets`; the rest is edited by hand (there is no settings page in 3.0.0) and read when the agent starts:
+The agent's job file lives in the data directory. `backup add` and `backup remove` edit `sets`; the Settings card of the local page and the `backup schedule`, `retention`, `exclude` and `limit` commands edit the rest ([backups.md](backups.md#settings)). The file can be edited by hand too, and is read when the agent starts:
 
 ```yaml
 version: 2

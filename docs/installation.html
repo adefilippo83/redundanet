@@ -469,7 +469,7 @@ redundanet backup list        # sets, last runs, skipped files by reason, restor
 redundanet backup run [NAME]  # a run now, instead of waiting for the daily one
 redundanet backup verify      # a restore test now; the result shows in backup list</code></pre>
                 <ul>
-                    <li data-i18n="ig.backup.retention">Snapshots are kept by the retention policy in <code>backup.yaml</code> in the data directory, edited by hand. Deleted data stays recoverable for 30 days.</li>
+                    <li data-i18n="ig.backup.retention">Snapshots are kept by the retention policy, set on the Settings card of the local page or with <code>redundanet backup retention</code>. Nothing can be deleted in its first 7 days on a storage server, and a deletion becomes final only 30 days later; until then it can be undone.</li>
                     <li data-i18n="ig.backup.remove"><code>backup remove NAME</code> drops a set. <code>backup cleanup [--dry-run] [--force]</code> runs the cleanup now; it also runs weekly on its own.</li>
                     <li data-i18n="ig.backup.guide">The member guide: <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/backups.md">docs/backups.md</a>.</li>
                 </ul>

@@ -29,9 +29,6 @@ Revoke it from any other device of yours: `redundanet device revoke --device KEY
 The local page and `redundanet backup list` show "allocation: X of Y GB used"; a run is refused once the allocation is used up, and says so.
 Your allocation is your contribution, less the network's reserve, times k/n. With the live network's 15 percent reserve and 2-of-4, 1000 GB contributed gives 425 GB. `redundanet validate --manifest manifests/manifest.yaml` prints every member's allocation; the status page shows what you use against it. A member without a storage device gets an allocation from a sponsor or the reserve, set by the maintainer.
 
-**How do I add a second laptop?**
-Certify it from the phrase with the three identity commands in [join.md](join.md), "More devices". No manifest change is needed. There is no pairing without the phrase in 3.0.0.
-
 **How do updates work?**
 The agent checks the signed release index every hour, installs only what the index names after verifying the hash, runs the new version in probation for up to two minutes, keeps the old binary as `redundanet.old` and rolls back on its own if the new one does not reconnect. A backup run or restore test that the update interrupts is not counted as failed: it runs again with the new version. `redundanet update check` and `redundanet update apply` do it by hand. Channels: `stable` (the default) and `early`.
 
@@ -42,10 +39,10 @@ Tell the maintainer. You are marked leaving in the manifest; servers keep your s
 Run `redundanet diagnostics`. It writes a zip with versions, the manifest revision, the service state, hubs and peers as counts, your backup sets with folders as label plus hash, restore tests, error kinds and counts, a disk check and the last log lines with paths, URLs and addresses replaced (by pattern: have a look at `log.txt` in the zip first). It works with the agent down. Open an issue on GitHub and attach it by hand; nothing is ever uploaded automatically.
 
 **How do I know my backups are good?**
-Every week the agent restores a sample and compares it to the source; `redundanet backup list` shows the result and the streak, and so does the status page. `redundanet backup verify` runs a test now. A real restore to a scratch folder with `redundanet restore start` is the proof that counts.
+Every week the agent reads files back and compares them with their sources, and in 90 days it has gone through everything you back up; `redundanet backup list` shows the result and the streak, and so does the status page. `redundanet backup verify` runs a test now. A real restore to a scratch folder with `redundanet restore start` is the proof that counts.
 
 **Is there a bandwidth cap or a settings page?**
-Not in 3.0.0. The schedule and the retention policy are edited in `backup.yaml` by hand ([configuration.md](configuration.md)).
+Yes. The local page has a Settings card for the schedule, the retention policy, excludes, a bandwidth cap and the release channel, and each has a command too ([backups.md](backups.md#settings)).
 
 **I was a RedundaNet 2 member. What must I do?**
 Create your identity on your laptop, put the agent on each node, send the join request, make native backup sets for what `backup-sync` pushed to the old grid, pass a restore test, and retire the Docker stack with `migrate-node`. Step by step: [migration.md](migration.md). RedundaNet 2 ended on 13 November 2026: its hubs are shut down and the old grid can no longer be read or written.
