@@ -13,8 +13,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/netip"
 	"os"
 	"regexp"
@@ -592,6 +594,26 @@ func text(s Summary) string {
 		}
 	}
 	return b.String()
+}
+
+// TailLog is the newest limit bytes of the service log at path, reaching
+// into path + ".1", the newest part a trim kept, when the log itself is
+// shorter than that.
+func TailLog(path string, limit int64) (string, error) {
+	text, err := TailFile(path, limit)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if rest := limit - int64(len(text)); rest > 0 {
+		older, oerr := TailFile(path+".1", rest)
+		switch {
+		case oerr == nil:
+			text = older + text
+		case err != nil:
+			return "", err // neither is there
+		}
+	}
+	return text, nil
 }
 
 // TailFile reads the last limit bytes of a file, whole lines only.

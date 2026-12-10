@@ -112,7 +112,7 @@ What is in it:
 | `local.sqlite` | The device's local database: files by scan key and hash, capabilities, placement, restore tests. A cache, rebuilt when lost. It records the member and the device it served: under a new device key its root counters start again, and under another member it is emptied. |
 | `statements.json` | Only on a device whose hub asked for signed statements: the statements no hub has acknowledged yet (backup runs and restore tests, and on a storage server its scrub and its inventory), kept for at most 100 days and no more than the newest 512 of each kind, and the number the next one of each kind gets. Mode 0600. Lost or written by another device key, it starts empty, and the hub says how far the device's statements went. |
 | `api.addr`, `api.token` | Where the local API listens and the token the CLI proves itself with, mode 0600. The CLI signs its requests with the token and never sends it. |
-| `service.log` | The service's output on macOS; Linux uses the journal. |
+| `service.log` | The service's output on macOS; Linux uses the journal. At start and once a day, when it is over 50 MB, the agent moves its newest 10 MB to `service.log.1` and the log starts again empty; the diagnostics bundle reads across both. A status line with every session the device holds is written a minute after start and then hourly (`--status-every`). |
 | `spool/` | Staging for uploads. |
 | `versions/`, `updates/state.yaml` | Downloaded releases and the self-updater's record, including candidates that failed probation. |
 | `device-key.pending` | On a headless node between `identity device-key` and `identity accept-certificate` only. |

@@ -77,6 +77,8 @@ The hub lists every device that reported to it and drops one in three cases: its
 
 In the storage table a device is marked when its storage role and the manifest disagree: `no storage role` on a listed device whose certificate lacks the role (it opens no store, so the entry is wrong or the device was set up as a client), and `not listed` on a device that has the role and no entry under `storage:` (it is given no shares; either its request is still to come or the role was not meant). The member sees the same on their own page and in `redundanet status`.
 
+In the members table, a member's stored column says the data its objects hold, which is what its allocation counts, and the share bytes the servers hold for it beside that: with 2-of-4, twice the data. Shares under an encoding a transition retires count for nothing in both until the deadline. Sizes on the page are in decimal units (a GB is 10^9 bytes), as disks are sold.
+
 ## Changing k-of-n
 
 Declare the transition beside the new encoding:

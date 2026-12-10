@@ -10,6 +10,7 @@ import (
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
+	"github.com/adefilippo83/redundanet/agent/internal/surplus"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
 )
 
@@ -329,6 +330,7 @@ type planInput struct {
 	now       time.Time
 	objects   []Object
 	servers   int // storage servers not dead, the doubling rule's denominator
+	listed    int // storage servers the manifest lists: a holder's own denominator when it weighs a surplus hint
 	targets   map[identity.Key]*target
 	workers   []identity.Key // live, volunteering, in key order
 	running   map[objectKey]bool
@@ -352,7 +354,7 @@ type planOutput struct {
 // planInput gathers what the planner needs from the collector's state;
 // called with the lock.
 func (c *Collector) planInput(now time.Time, m *manifest.Manifest, objects []Object, servers int) planInput {
-	in := planInput{now: now, objects: objects, servers: servers, targets: map[identity.Key]*target{}, running: map[objectKey]bool{}, perWorker: map[identity.Key]int{}, notBefore: map[objectKey]time.Time{}}
+	in := planInput{now: now, objects: objects, servers: servers, listed: len(m.Storage), targets: map[identity.Key]*target{}, running: map[objectKey]bool{}, perWorker: map[identity.Key]int{}, notBefore: map[objectKey]time.Time{}}
 	live := map[identity.Key]bool{}
 	if c.cfg.Live != nil {
 		for _, cl := range c.cfg.Live().Clients {
@@ -583,14 +585,18 @@ func chooseWorker(in planInput, shares []wire.RepairShare) (identity.Key, bool) 
 
 // hintSurplus tells one holder per object with surplus which copy to give
 // up: the holder with the most shares of the object, as long as the spread
-// stays at the target. The holder confirms with the others before it
-// removes anything. Called with the lock.
+// stays at the target, and only a copy the holder's own rule lets it give
+// up (surplus.Releasable, weighed on the table as the holder weighs the
+// other holders' answers). The holder confirms with the others before it
+// removes anything. An object no holder would give a copy up of is not
+// hinted, and looked at again an hour later. Called with the lock.
 func (c *Collector) hintSurplus(now time.Time, objects []Object, in planInput) {
 	if c.send == nil {
 		return
 	}
 	told := map[identity.Key]int{}
-	for _, o := range objects {
+	for i := range objects {
+		o := &objects[i] // read only: a copy of each object costs every tick more than all the rest
 		// A deleted object's copies go with the purge: no holder gives
 		// one up before, since the others answer that it is deleted.
 		if o.Surplus == 0 || !o.Placed || o.Tombstoned || in.running[o.key()] {
@@ -612,8 +618,9 @@ func (c *Collector) hintSurplus(now time.Time, objects []Object, in planInput) {
 			if len(devs) < 2 {
 				continue
 			}
-			var pickDev identity.Key
-			found := false
+			// The holders that could give it up, the one with the most
+			// shares of the object first, and among equals the later key.
+			var can []identity.Key
 			for _, dev := range devs {
 				if _, live := in.targets[dev]; !live {
 					continue
@@ -621,23 +628,38 @@ func (c *Collector) hintSurplus(now time.Time, objects []Object, in planInput) {
 				if len(o.Holders[dev]) == 1 && o.Spread-1 < o.Target {
 					continue
 				}
-				if !found || len(o.Holders[dev]) > len(o.Holders[pickDev]) || (len(o.Holders[dev]) == len(o.Holders[pickDev]) && pickDev.Less(dev)) {
-					pickDev, found = dev, true
+				can = append(can, dev)
+			}
+			sort.Slice(can, func(i, j int) bool {
+				if a, b := len(o.Holders[can[i]]), len(o.Holders[can[j]]); a != b {
+					return a > b
 				}
-			}
-			if !found {
-				continue
-			}
-			h := &wire.ReleaseHint{StorageIndex: o.StorageIndex, Owner: o.Owner, Number: uint8(n), DescriptorHash: o.Hash}
-			for dev := range o.Holders {
-				if dev != pickDev {
-					h.Holders = append(h.Holders, dev)
+				return can[j].Less(can[i])
+			})
+			for _, dev := range can {
+				others := make(map[identity.Key][]uint8, len(o.Holders)-1)
+				for other, shares := range o.Holders {
+					if other != dev {
+						others[other] = shares
+					}
 				}
+				if surplus.Releasable(uint8(n), o.N, in.listed, o.Holders[dev], others) != nil {
+					continue
+				}
+				h := &wire.ReleaseHint{StorageIndex: o.StorageIndex, Owner: o.Owner, Number: uint8(n), DescriptorHash: o.Hash}
+				for other := range others {
+					h.Holders = append(h.Holders, other)
+				}
+				sort.Slice(h.Holders, func(i, j int) bool { return h.Holders[i].Less(h.Holders[j]) })
+				hint, to = h, dev
+				break
 			}
-			sort.Slice(h.Holders, func(i, j int) bool { return h.Holders[i].Less(h.Holders[j]) })
-			hint, to = h, pickDev
 		}
-		if hint == nil || told[to] >= hintsPerHolder {
+		if hint == nil {
+			c.rep.hinted[o.key()] = now // nothing to hint: looked at again in an hour
+			continue
+		}
+		if told[to] >= hintsPerHolder {
 			continue
 		}
 		told[to]++

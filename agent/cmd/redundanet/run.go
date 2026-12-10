@@ -27,6 +27,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/jobs"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/logbuf"
+	"github.com/adefilippo83/redundanet/agent/internal/logfile"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
 	"github.com/adefilippo83/redundanet/agent/internal/membership"
 	"github.com/adefilippo83/redundanet/agent/internal/pairing"
@@ -212,7 +213,7 @@ func runHub(args []string) error {
 	tcp := fs.String("tcp", ":4443", "TLS listener for UDP-blocked devices; empty disables")
 	probeUDP := fs.String("probe-udp", "", "a second UDP port, such as :655, from which devices learn how their routers behave; empty for none")
 	status := fs.String("status", "127.0.0.1:4480", "status page and status.json; empty disables")
-	every := fs.Duration("status-every", time.Minute, "log a status line this often")
+	every := fs.Duration("status-every", time.Hour, "log a status line this often: a minute after start, then at this interval")
 	channel := fs.String("channel", release.ChannelStable, "release channel for self-update: stable or early")
 	noUpdate := fs.Bool("no-update", false, "do not check for releases")
 	probation := fs.Bool("probation", false, "run as an update candidate: report on stdout when healthy, for the supervising hub")
@@ -542,7 +543,7 @@ func runAgent(args []string) error {
 	portMap := fs.Bool("portmap", false, "ask the router for a port mapping")
 	tcpOnly := fs.Bool("tcp-only", false, "reach hubs over TCP only")
 	loopback := fs.Bool("loopback-candidates", false, "advertise 127.0.0.1 too, for tests on one machine")
-	every := fs.Duration("status-every", time.Minute, "log a status line this often")
+	every := fs.Duration("status-every", time.Hour, "log a status line this often: a minute after start, then at this interval")
 	apiAddr := fs.String("api", "127.0.0.1:4470", "local API and page; loopback only")
 	storagePath := fs.String("storage-path", "", "the disk a storage device stores on; the store lives in its redundanet3 directory (default: the data directory)")
 	storageFloor := fs.Int64("storage-floor-gb", 10, "free gigabytes below which the store refuses writes")
@@ -945,6 +946,7 @@ func runAgent(args []string) error {
 		return runProbation(ctx, ep, wanted, storageDevices(rc.current()))
 	}
 
+	go keepLog(ctx, rc.dataDir, rc.log)
 	go runner.Run(ctx)
 	answers.set(func() ([]byte, error) {
 		s := rc.snapshot(current(), getU(), worker)
@@ -1044,6 +1046,11 @@ func runAgent(args []string) error {
 			return probeAgent(pctx, exe, candidateArgs(os.Args[1:], peers))
 		}
 		handover := func(stopIt bool) {
+			// The jobs hear of it first: what fails from here on fails for
+			// the endpoint's going, and is set aside.
+			if runner != nil && stopIt {
+				runner.HandingOver(true)
+			}
 			epMu.Lock()
 			defer epMu.Unlock()
 			if stopIt {
@@ -1068,6 +1075,9 @@ func runAgent(args []string) error {
 				} else {
 					rc.log.Error("could not restart the endpoint after a failed probation", "err", err)
 				}
+			}
+			if runner != nil {
+				runner.HandingOver(false)
 			}
 		}
 		nu, err := newUpdater(d, *channel, probe, handover)
@@ -1402,8 +1412,43 @@ func runProbation(ctx context.Context, ep *transport.Endpoint, peers []identity.
 	}
 }
 
+// keepLog keeps the service log bounded where this process's output is
+// that file, as a launch agent's on macOS is: at start, and once a day.
+// The log goes to os.Stderr.
+func keepLog(ctx context.Context, dataDir string, lg *slog.Logger) {
+	path := filepath.Join(dataDir, logfile.Name)
+	if !logfile.Writing(os.Stderr, path) {
+		return
+	}
+	trim := func() {
+		done, err := logfile.Trim(path, logfile.Most, logfile.Keep)
+		switch {
+		case err != nil:
+			lg.Warn("the service log was not trimmed", "err", err)
+		case done:
+			lg.Info("the service log was trimmed: its newest part is in "+logfile.Name+".1", "kept_mb", logfile.Keep>>20)
+		}
+	}
+	trim()
+	t := time.NewTicker(24 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			trim()
+		}
+	}
+}
+
+// logEvery logs the status as a line: a minute after start, once the
+// device has had time to find its peers, and then at every interval. The
+// line lists every session the device holds, tens of kilobytes on a
+// network of a few dozen devices, so the interval is an hour by default.
 func logEvery(ctx context.Context, every time.Duration, status func() any, lg *slog.Logger) {
-	t := time.NewTicker(every)
+	first := min(time.Minute, every)
+	t := time.NewTimer(first)
 	defer t.Stop()
 	for {
 		select {
@@ -1412,6 +1457,7 @@ func logEvery(ctx context.Context, every time.Duration, status func() any, lg *s
 		case <-t.C:
 			b, _ := json.Marshal(status())
 			lg.Info("status", "snapshot", string(b))
+			t.Reset(every)
 		}
 	}
 }

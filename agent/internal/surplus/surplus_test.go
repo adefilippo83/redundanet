@@ -1,4 +1,4 @@
-package repair
+package surplus
 
 import (
 	"testing"
@@ -39,7 +39,7 @@ func TestReleasable(t *testing.T) {
 		// another can hold one of them.
 		{"the matching moves a number to make room", 0, 3, 3, []uint8{0}, map[identity.Key][]uint8{a: {0, 1}, b: {1}, liar: {2}}, true},
 	} {
-		err := releasable(tc.n, tc.total, tc.servers, tc.mine, tc.others)
+		err := Releasable(tc.n, tc.total, tc.servers, tc.mine, tc.others)
 		if (err == nil) != tc.ok {
 			t.Errorf("%s: releasable = %v, want ok %v", tc.name, err, tc.ok)
 		}

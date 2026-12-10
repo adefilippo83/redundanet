@@ -990,7 +990,15 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 // The sums are the last computation's while the table is as it was then,
 // and asked of the database otherwise.
 func (p *placement) usage(old *manifest.Encoding, counting bool) (bytes, oldBytes map[identity.Key]int64, objects, oldObjects map[identity.Key]int, err error) {
-	bytes, oldBytes, objects, oldObjects = map[identity.Key]int64{}, map[identity.Key]int64{}, map[identity.Key]int{}, map[identity.Key]int{}
+	bytes, oldBytes, objects, oldObjects, _, err = p.usageWithData(old, counting)
+	return bytes, oldBytes, objects, oldObjects, err
+}
+
+// usageWithData is usage, in the same reading, and the data those bytes
+// hold per owner: each encoding's share bytes times its k over its n, the
+// measure an allocation is in.
+func (p *placement) usageWithData(old *manifest.Encoding, counting bool) (bytes, oldBytes map[identity.Key]int64, objects, oldObjects map[identity.Key]int, data map[identity.Key]int64, err error) {
+	bytes, oldBytes, objects, oldObjects, data = map[identity.Key]int64{}, map[identity.Key]int64{}, map[identity.Key]int{}, map[identity.Key]int{}, map[identity.Key]int64{}
 	add := func(key identity.Key, k, nn int, b int64, n int) {
 		objects[key] += n
 		if old != nil && k == old.K && nn == old.N {
@@ -1001,18 +1009,21 @@ func (p *placement) usage(old *manifest.Encoding, counting bool) (bytes, oldByte
 			}
 		}
 		bytes[key] += b
+		if nn > 0 {
+			data[key] += b * int64(k) / int64(nn)
+		}
 	}
 	if c := p.last; c != nil {
 		if now, err := p.stamp(); err == nil && c.written == now {
 			for u, sum := range c.usage {
 				add(u.owner, u.k, u.nn, sum.bytes, sum.objects)
 			}
-			return bytes, oldBytes, objects, oldObjects, nil
+			return bytes, oldBytes, objects, oldObjects, data, nil
 		}
 	}
 	rows, err := p.db.Query(`SELECT owner, k, nn, SUM(size), COUNT(DISTINCT si) FROM shares GROUP BY owner, k, nn`)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -1021,11 +1032,11 @@ func (p *placement) usage(old *manifest.Encoding, counting bool) (bytes, oldByte
 		var b int64
 		var n int
 		if err := rows.Scan(&owner, &k, &nn, &b, &n); err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, err
 		}
 		var key identity.Key
 		copy(key[:], owner)
 		add(key, k, nn, b, n)
 	}
-	return bytes, oldBytes, objects, oldObjects, rows.Err()
+	return bytes, oldBytes, objects, oldObjects, data, rows.Err()
 }

@@ -284,7 +284,10 @@ of tombstones, over as many frames as it takes; the hub takes the list
 when the last frame is in, writing only what changed, and keeps the one
 before until then. The page and `status.json`
 carry the counts only: objects per number of copies, under-placed,
-unreadable, due for repair, and per member its under-placed objects.
+unreadable, due for repair, and per member its under-placed objects and
+what it stores, as data (each encoding's share bytes times k over n, the
+measure of the allocation beside it) and as shares. Sizes on the page are
+in decimal units, what their labels say.
 Every minute the hub that schedules repair (the first in manifest order
 whose status page is fresh; the others take over when it has been gone
 ten minutes) turns each object due into a task signed by its device key:
@@ -308,9 +311,15 @@ room for a share the page says "blocked: X short above the floors", which
 tells the community to add disk. When a server returns from the dead and
 an object has more complete shares than n, the hub hints at the holder
 with the most shares; that holder asks the other holders itself and gives
-its copy up only once every share number stays complete without it. One
-holder is sent at most 16 hints a minute, and an object is hinted once an
-hour; a deleted one is not, since its copies go with the purge.
+its copy up only once every share number stays complete without it, each
+other holder believed for no more numbers than placement gives a server
+(`surplus.Releasable`). The hub weighs a hint by the same rule on its own
+table first, trying each holder of each number held twice, and sends one
+only when it passes: an object one server holds two numbers of, on a
+network of more servers than n, keeps its surplus copy unhinted. One
+holder is sent at most 16 hints a minute, and an object is hinted, or
+weighed again, once an hour; a deleted one is not, since its copies go
+with the purge.
 Tasks live in `placement.sqlite` with the table, so a hub restart neither
 loses nor doubles them. `storage drop`, run on a node as the service user
 beside the running agent, removes one share on purpose: the census
@@ -385,7 +394,11 @@ a session with (`peersBack` in
 `cmd/redundanet`; the hub's probation applies the same rule to its
 connected devices). Only then is the new binary renamed
 into place, the old one kept beside it as `redundanet.old`, and the agent
-exits so the service starts the new version. A candidate that fails is
+exits so the service starts the new version. While the endpoint is
+closed the jobs start nothing, and a backup run, restore test or cleanup
+that fails in that time is set aside (`jobs.Runner.HandingOver`): it is
+not recorded, no statement is signed of it, and it runs again in the new
+version, or in this one at its next time. A candidate that fails is
 recorded and the agent restarts its endpoint and carries on. What happens
 next depends on how it failed: a candidate that exited by itself
 (`update.ErrCandidateExited`) waits for `update retry`; one that ran out of
