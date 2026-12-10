@@ -253,7 +253,9 @@ objects that are not old copies, with the old encoding's bytes and
 whether they count yet, and per member the objects under the old
 encoding: still to convert while a device of the member says it has
 snapshots left (each reports how many it has converted, of how many,
-with its heartbeat), old copies awaiting deletion once every device of
+with its heartbeat, as its last run found; `conversion.json` keeps that
+across restarts, so the first run after an update, which counts a
+snapshot only once it has walked all of it, does not unsay it), old copies awaiting deletion once every device of
 the member that backs up says it has none left or the member has
 deleted them, and plainly under the old encoding when no device says.
 Each device converts what its

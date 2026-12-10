@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -332,6 +333,7 @@ func New(cfg Config) (*Runner, error) {
 		r.lastVerify = fromRecord(vs[0])
 	}
 	r.lastCleanup = loadCleanup(cfg.DataDir)
+	r.conv = loadConversion(cfg.DataDir)
 	if cfg.OnLimits != nil {
 		cfg.OnLimits(f.UploadKBps, f.DownloadKBps)
 	}
@@ -744,7 +746,7 @@ func (r *Runner) RunRebalance(ctx context.Context) (*rebalance.Status, error) {
 		cp := *st
 		cp.Running = false
 		r.rebalance = &cp
-		r.noteConversion(cp, true, err != nil)
+		r.endConversion(cp, err != nil)
 		r.mu.Unlock()
 	} else {
 		r.mu.Lock()
@@ -782,6 +784,72 @@ func (r *Runner) noteConversion(st rebalance.Status, ended, failed bool) {
 	case (!ended || failed) && r.conv.ok && r.conv.to == st.To && r.conv.done == r.conv.of:
 	default:
 		r.conv = conversionSaid{done: st.Done, of: st.Snapshots, to: st.To, ok: true}
+	}
+}
+
+// conversionFile keeps what the last conversion run found across restarts.
+// A run counts a snapshot only once it has walked all of it, which on a
+// device of a hundred thousand files takes an hour, so the first run
+// after a start would say "none converted" for that long, and the hub's
+// page would call what is left under the old encoding still to convert
+// after every update. With the last run's word kept, a run on its way
+// does not unsay it (see noteConversion).
+const conversionFile = "conversion.json"
+
+// savedConversion is conversionFile's content.
+type savedConversion struct {
+	Done int    `json:"done"`
+	Of   int    `json:"of"`
+	To   string `json:"to"`
+}
+
+func loadConversion(dir string) conversionSaid {
+	if dir == "" {
+		return conversionSaid{}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, conversionFile))
+	if err != nil {
+		return conversionSaid{}
+	}
+	var s savedConversion
+	if json.Unmarshal(b, &s) != nil || s.Of <= 0 || s.Done < 0 || s.Done > s.Of || s.To == "" {
+		return conversionSaid{}
+	}
+	return conversionSaid{done: s.Done, of: s.Of, to: s.To, ok: true}
+}
+
+func saveConversion(dir string, c conversionSaid) error {
+	if dir == "" {
+		return nil
+	}
+	path := filepath.Join(dir, conversionFile)
+	if !c.ok {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, err := json.Marshal(savedConversion{Done: c.done, Of: c.of, To: c.to})
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// endConversion notes what a run that ended found, and keeps it across
+// restarts. The caller holds mu.
+func (r *Runner) endConversion(st rebalance.Status, failed bool) {
+	before := r.conv
+	r.noteConversion(st, true, failed)
+	if r.conv == before {
+		return
+	}
+	if err := saveConversion(r.cfg.DataDir, r.conv); err != nil {
+		r.log.Warn("the conversion's progress was not saved", "err", err)
 	}
 }
 
