@@ -591,7 +591,9 @@ func (c *Collector) hintSurplus(now time.Time, objects []Object, in planInput) {
 	}
 	told := map[identity.Key]int{}
 	for _, o := range objects {
-		if o.Surplus == 0 || !o.Placed || in.running[o.key()] {
+		// A deleted object's copies go with the purge: no holder gives
+		// one up before, since the others answer that it is deleted.
+		if o.Surplus == 0 || !o.Placed || o.Tombstoned || in.running[o.key()] {
 			continue
 		}
 		if t, ok := c.rep.hinted[o.key()]; ok && now.Sub(t) < hintEvery {

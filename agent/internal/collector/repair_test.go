@@ -293,6 +293,25 @@ func TestSchedulerRaisesSpreadAndHintsSurplus(t *testing.T) {
 	}
 }
 
+// An object its owner deleted keeps its surplus copy until the purge:
+// the holder would refuse, because the others answer that it is deleted.
+func TestNoSurplusHintForADeletedObject(t *testing.T) {
+	sw := newSchedulerWorld(t, []manifest.Hub{{Name: "hub"}}, nil)
+	sw.online(100<<30, falcon, spare, third)
+	sw.report(falcon, 1, share(7, 0, alice), share(7, 1, alice))
+	sw.report(spare, 1, share(7, 0, alice), share(7, 2, alice))
+	sw.report(third, 1, share(7, 3, alice))
+	for _, dev := range []identity.Key{falcon, spare, third} {
+		sw.c.RecordShares(identity.Peer{Device: dev, Member: alice}, &wire.ShareCensus{Since: 1, Generation: 2, Tombstones: []wire.TombstoneEntry{tombstone(7, alice)}})
+	}
+	sw.advance(25 * time.Hour)
+	sw.online(100<<30, falcon, spare, third)
+	sw.c.Schedule(context.Background())
+	if hints := sw.hints(); len(hints) != 0 {
+		t.Fatalf("hints for a deleted object: %+v", hints)
+	}
+}
+
 // A holder with many surplus copies is told about a few in a tick and
 // about the rest in the next ones: the hub closes the channel of a device
 // whose queue of control frames is full.
