@@ -75,6 +75,8 @@
   "issue.failed.title": "%s の前回のバックアップは失敗しました",
   "issue.verify.title": "前回の復元テストは失敗しました",
   "issue.verify.text": "サンプルファイル %[2]d 件のうち %[1]d 件を読み戻せました。",
+  "issue.missing.title": "バックアップしたデータの一部がどのストレージサーバーにもありません",
+  "issue.missing.text": "保存済みのバージョンが使う %d 個のオブジェクトがどのストレージサーバーにもありません。これらからなるファイルは、そのバージョンから復元できません。",
   "issue.verify.button": "テストを見る",
   "issue.updatefailed.title": "バージョン %s をインストールできませんでした",
   "issue.updatefailed.text": "自動で前のバージョンに戻りました。指示があるまで再試行はしません。",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "復元テスト合格: サンプルファイルの読み戻し %d / %d",
   "activity.verify.failed": "復元テスト不合格: サンプルファイルの読み戻し %d / %d",
   "activity.cleanup": "クリーンアップが完了しました。保持したオブジェクト: %d、削除: %d",
+  "activity.broughtback": "保存済みのバージョンがまだ使っているのにクリーンアップで削除された %d 個のオブジェクトを元に戻しました",
   "activity.restore": "復元が完了しました。ファイル: %d、書き込み先: %s",
 
   "backups.title": "バックアップ",

@@ -75,6 +75,8 @@
   "issue.failed.title": "O último backup de %s falhou",
   "issue.verify.title": "O último teste de restauração falhou",
   "issue.verify.text": "%d de %d arquivos de amostra foram lidos de volta.",
+  "issue.missing.title": "Alguns dados do backup não estão em nenhum servidor de armazenamento",
+  "issue.missing.text": "Objetos usados pelas suas versões salvas que nenhum servidor de armazenamento tem: %d. Os arquivos feitos deles não podem ser restaurados dessas versões.",
   "issue.verify.button": "Ver os testes",
   "issue.updatefailed.title": "Não foi possível instalar a versão %s",
   "issue.updatefailed.text": "A versão anterior voltou sozinha. Não haverá nova tentativa até você pedir.",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "Teste de restauração passou: %d de %d arquivos de amostra lidos de volta",
   "activity.verify.failed": "Teste de restauração falhou: %d de %d arquivos de amostra lidos de volta",
   "activity.cleanup": "Limpeza concluída. Objetos mantidos: %d, excluídos: %d",
+  "activity.broughtback": "Objetos recuperados, que uma limpeza tinha excluído enquanto uma versão salva ainda os usa: %d",
   "activity.restore": "Restauração concluída. Arquivos: %d, gravados em %s",
 
   "backups.title": "Backups",

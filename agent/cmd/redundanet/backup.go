@@ -168,6 +168,12 @@ func runBackup(args []string) error {
 		}
 		if v := st.LastVerify; v != nil {
 			fmt.Printf("last verified restore %s: %d of %d files read back, %d compared with unchanged sources, %d failed\n", v.At.Format(time.RFC3339), v.Verified, v.Sampled, v.Compared, len(v.Failed))
+			if v.UnderToken > 0 {
+				fmt.Printf("  %d objects of the files read back were under a delete token; %d brought back\n", v.UnderToken, v.BroughtBack)
+			}
+		}
+		if c := st.LastCleanup; c != nil && !c.DryRun && (c.UnderToken > 0 || c.Missing > 0) {
+			fmt.Printf("last cleanup %s: %d objects the snapshots use were under a delete token, %d brought back; %d are held by no server\n", c.At.Format(time.RFC3339), c.UnderToken, c.BroughtBack, c.Missing)
 		}
 		// How far the tests have walked through what the sets hold.
 		if c := st.Coverage; c != nil && c.Files > 0 {
@@ -213,6 +219,12 @@ func runBackup(args []string) error {
 		}
 		fmt.Printf("roots: %d walked from %d of %d servers; %d objects reachable; %d held for the member\n", rep.Roots, rep.RootsAnswered, rep.Servers, rep.Reachable, rep.Listed)
 		fmt.Printf("garbage: %d; %s: %d; waiting out the immunity: %d; holders not all answering: %d; failed: %d\n", rep.Garbage, what, rep.Tombstoned, rep.Recent, rep.Incomplete, rep.Failed)
+		switch {
+		case rep.DryRun && (rep.UnderToken > 0 || rep.Missing > 0):
+			fmt.Printf("referenced but under a delete token, would be brought back: %d; referenced but held by no server: %d\n", rep.UnderToken, rep.Missing)
+		case rep.UnderToken > 0 || rep.Missing > 0:
+			fmt.Printf("referenced but under a delete token: %d; brought back: %d; referenced but held by no server: %d\n", rep.UnderToken, rep.BroughtBack, rep.Missing)
+		}
 		if rep.Error != "" {
 			return errors.New(rep.Error)
 		}

@@ -75,6 +75,8 @@
   "issue.failed.title": "%s 的上次备份失败",
   "issue.verify.title": "上次恢复测试失败",
   "issue.verify.text": "%[2]d 个样本文件中读回了 %[1]d 个。",
+  "issue.missing.title": "部分已备份的数据不在任何存储服务器上",
+  "issue.missing.text": "已保存的版本使用的 %d 个对象不在任何存储服务器上。由这些对象组成的文件无法从这些版本中恢复。",
   "issue.verify.button": "查看测试",
   "issue.updatefailed.title": "版本 %s 未能安装",
   "issue.updatefailed.text": "已自动退回上一个版本。除非你要求，否则不会再次尝试。",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "恢复测试通过：读回样本文件 %d / %d",
   "activity.verify.failed": "恢复测试失败：读回样本文件 %d / %d",
   "activity.cleanup": "清理完成。保留的对象：%d，已删除：%d",
+  "activity.broughtback": "已找回 %d 个对象：清理曾删除它们，但已保存的版本仍在使用",
   "activity.restore": "恢复完成。文件：%d，已写入 %s",
 
   "backups.title": "备份",

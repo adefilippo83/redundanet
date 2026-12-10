@@ -301,6 +301,15 @@ func buildOverview(s Snapshot, online string, l tr) overviewData {
 		}
 		if c := j.LastCleanup; c != nil && !c.DryRun {
 			o.Activity = append(o.Activity, activity{At: c.At, Text: l.T("activity.cleanup", c.Reachable, c.Tombstoned)})
+			if c.BroughtBack > 0 {
+				o.Activity = append(o.Activity, activity{At: c.At, Text: l.T("activity.broughtback", c.BroughtBack)})
+			}
+			if c.Missing > 0 {
+				add(issue{Kind: "bad", Title: l.T("issue.missing.title"), Text: l.T("issue.missing.text", c.Missing)})
+			}
+		}
+		if v := j.LastVerify; v != nil && v.BroughtBack > 0 {
+			o.Activity = append(o.Activity, activity{At: v.At, Text: l.T("activity.broughtback", v.BroughtBack)})
 		}
 		if r := j.Restore; r != nil && !r.Running && r.Report != nil {
 			o.Activity = append(o.Activity, activity{At: r.At, Text: l.T("activity.restore", r.Report.Files, r.Target)})

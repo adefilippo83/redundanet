@@ -122,6 +122,16 @@ type Engine interface {
 	Usage(ctx context.Context) (Usage, error)
 }
 
+// Undeleter takes an object's tombstones away on the servers given.
+type Undeleter interface {
+	UndeleteByIndex(ctx context.Context, si object.StorageIndex, holders []identity.Key) (*UndeleteResult, error)
+}
+
+var (
+	_ Undeleter = (*Native)(nil)
+	_ Undeleter = (*Fake)(nil)
+)
+
 // Usage is the member's share bytes across the storage servers.
 type Usage struct {
 	Bytes    int64 // share bytes on the servers that answered

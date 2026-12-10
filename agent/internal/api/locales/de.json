@@ -75,6 +75,8 @@
   "issue.failed.title": "Das letzte Backup von %s ist fehlgeschlagen",
   "issue.verify.title": "Der letzte Wiederherstellungstest ist fehlgeschlagen",
   "issue.verify.text": "%d von %d Stichprobendateien wurden zurückgelesen.",
+  "issue.missing.title": "Einige gesicherte Daten liegen auf keinem Speicherserver",
+  "issue.missing.text": "Objekte, die Ihre gespeicherten Versionen verwenden und die kein Speicherserver hat: %d. Dateien daraus lassen sich aus diesen Versionen nicht wiederherstellen.",
   "issue.verify.button": "Tests ansehen",
   "issue.updatefailed.title": "Version %s konnte nicht installiert werden",
   "issue.updatefailed.text": "Die vorherige Version ist von selbst zurückgekehrt. Ein neuer Versuch erfolgt erst, wenn Sie es wünschen.",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "Wiederherstellungstest bestanden: %d von %d Stichprobendateien zurückgelesen",
   "activity.verify.failed": "Wiederherstellungstest fehlgeschlagen: %d von %d Stichprobendateien zurückgelesen",
   "activity.cleanup": "Bereinigung abgeschlossen. Behaltene Objekte: %d, gelöscht: %d",
+  "activity.broughtback": "Zurückgeholte Objekte, die eine Bereinigung gelöscht hatte, obwohl eine gespeicherte Version sie noch verwendet: %d",
   "activity.restore": "Wiederherstellung abgeschlossen. Dateien: %d, geschrieben nach %s",
 
   "backups.title": "Backups",

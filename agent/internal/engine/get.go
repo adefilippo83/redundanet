@@ -100,11 +100,23 @@ func (e *Native) Describe(ctx context.Context, rc object.ReadCap) (*object.Descr
 }
 
 // Get reads an object, or a byte range of it, with every block verified.
+// Under WithReadHealth it tells where it found the shares.
 func (e *Native) Get(ctx context.Context, rc object.ReadCap, w io.Writer, rng *Range) error {
-	desc, _, sources, err := e.locate(ctx, rc)
+	desc, hl, sources, err := e.locate(ctx, rc)
 	if err != nil {
 		return err
 	}
+	if err := e.read(ctx, rc, desc, sources, w, rng); err != nil {
+		return err
+	}
+	if fn := readHealth(ctx); fn != nil {
+		fn(rc, hl)
+	}
+	return nil
+}
+
+// read decodes the object, or a byte range of it, from its sources.
+func (e *Native) read(ctx context.Context, rc object.ReadCap, desc *object.Descriptor, sources []shareproto.Source, w io.Writer, rng *Range) error {
 	srcs, err := shareproto.Sources(ctx, sources)
 	if err != nil {
 		return err

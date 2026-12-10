@@ -75,6 +75,8 @@
   "issue.failed.title": "L'ultimo backup di %s non è riuscito",
   "issue.verify.title": "L'ultimo test di ripristino non è riuscito",
   "issue.verify.text": "Sono stati riletti %d file campione su %d.",
+  "issue.missing.title": "Alcuni dati salvati non sono su nessun server di archiviazione",
+  "issue.missing.text": "Oggetti usati dalle tue versioni salvate che nessun server di archiviazione conserva: %d. I file fatti di questi oggetti non si possono ripristinare da quelle versioni.",
   "issue.verify.button": "Vedi i test",
   "issue.updatefailed.title": "Non è stato possibile installare la versione %s",
   "issue.updatefailed.text": "La versione precedente è tornata da sola. Non si riprova finché non lo chiedi.",
@@ -110,6 +112,7 @@
   "activity.verify.passed": "Test di ripristino superato: %d file campione su %d riletti",
   "activity.verify.failed": "Test di ripristino non superato: %d file campione su %d riletti",
   "activity.cleanup": "Pulizia completata. Oggetti conservati: %d, eliminati: %d",
+  "activity.broughtback": "Oggetti recuperati, che una pulizia aveva eliminato mentre una versione salvata li usa ancora: %d",
   "activity.restore": "Ripristino completato. File: %d, scritti in %s",
 
   "backups.title": "Backup",
