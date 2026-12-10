@@ -11,11 +11,11 @@ Community-run encrypted backup. Members give each other disk; everyone's data is
 
 RedundaNet 3 is a backup network run by its members. Each member runs one program, the `redundanet` agent, on the devices they want backed up and on the machines they contribute disk from. The agent scans your folders every day, encrypts every file on your device, splits it into erasure-coded shares, and places the shares on other members' storage servers. Nobody but you can read your data: not the storage servers, not the hub, not the maintainer. You get an allocation on the network in proportion to the disk you contribute.
 
-Version 3.0.0 is one static binary, written in Go, with no containers, no Python and no Docker. It runs as a user service on a laptop and as a system service on a storage node. Membership is a signed file in this repository; releases are listed in a signed index; the agent updates itself from that index and rolls back on its own if a new version does not come up. The network is small, with one maintainer, and this README says so where it matters.
+RedundaNet 3 is one static binary, written in Go, with no containers, no Python and no Docker. It runs as a user service on a laptop and as a system service on a storage node. Membership is a signed file in this repository; releases are listed in a signed index; the agent updates itself from that index and rolls back on its own if a new version does not come up. The network is small, with one maintainer, and this README says so where it matters.
 
 ## How it works
 
-A backup set is one or more folders. Once a day the agent scans them, encrypts every object with a key derived from your member secret and the object's content, splits it with erasure coding k-of-n (2-of-4 on the live network today; the number is set by the signed manifest and can change through a declared transition), and places the shares on other members' storage servers, across members. Snapshots follow a retention policy; restores are per file, folder or snapshot. A weekly restore test reads a sample back and compares it to the source. Deleted data stays recoverable for 30 days.
+A backup set is one or more folders. Once a day the agent scans them, encrypts every object with a key derived from your member secret and the object's content, splits it with erasure coding k-of-n (2-of-4 on the live network today; the number is set by the signed manifest and can change through a declared transition), and places the shares on other members' storage servers, across members. Snapshots follow a retention policy; restores are per file, folder or snapshot. Every week a restore test reads files back and compares them with their sources; in 90 days it goes through everything the snapshots hold. Nothing can be deleted in its first 7 days on a storage server, and a deletion becomes final only 30 days later; until then it can be undone.
 
 Storage servers scrub their shares monthly. The hub schedules repair of under-placed objects without involving the owner, and the status page shows it.
 
@@ -27,7 +27,7 @@ More in [docs/architecture.md](docs/architecture.md).
 
 ## Platforms
 
-Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems.
+Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems. Linux (including Raspberry Pi 5) and Apple-silicon Macs run on the live network; Windows and Intel Macs do not yet.
 
 ## Install
 
@@ -84,7 +84,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 The Windows binary of a release is signed by SignPath Foundation after the maintainer approves the request. The signature says the binary was built by the release workflow of this repository, from the tagged source, on GitHub's runners, and has not changed since; the certificate names SignPath Foundation as the publisher, not RedundaNet. The macOS binaries are signed with the maintainer's Apple Developer ID and notarized by Apple. Linux binaries carry no signature of their own. On every platform the agent installs only what the [release index](releases/README.md) names, after verifying the maintainer's signature on the index, so a self-update never rests on the platform's signing alone. Each release page states whether its binaries are signed.
 
-Status at 3.0.0: Windows signing through SignPath and macOS notarization are set up in the release workflow but not yet active (accounts pending); until then every binary is unsigned and the signed release index is the way to verify a download on every platform. Linux binaries are never code-signed; the index covers them.
+Status: Windows signing through SignPath and macOS notarization are set up in the release workflow but not active yet: every binary released so far is unsigned, and the signed release index is the way to verify a download on every platform. Linux binaries are never code-signed; the index covers them.
 
 Team:
 
@@ -108,7 +108,7 @@ Project instructions for AI coding tools live in [CLAUDE.md](CLAUDE.md). AI-assi
 
 ## Release and update policy
 
-Releases are tagged `agent/vX.Y.Z` and built by the release workflow. Every release's sha256 and size go into `releases/index.yaml`, which the maintainer signs offline with the release key (`releases/index.sig`); the public half is embedded in every build. The agent installs only what the index names. There are two channels: `stable` (the default; 3.0.0 is on it) and `early` (the alpha builds that preceded it, and the next ones). The running agent checks the index hourly, downloads the asset, verifies hash and size, runs the new version in probation for up to two minutes, keeps the old binary as `redundanet.old`, and rolls back by itself if the new one does not reconnect. A release can be withdrawn from the index. Policy and the maintainer's steps: [releases/README.md](releases/README.md).
+Releases are tagged `agent/vX.Y.Z` and built by the release workflow. Every release's sha256 and size go into `releases/index.yaml`, which the maintainer signs offline with the release key (`releases/index.sig`); the public half is embedded in every build. The agent installs only what the index names. There are two channels: `stable` (the default: every release without a pre-release suffix) and `early` (pre-releases as soon as they are out, and every stable release too). The running agent checks the index hourly, downloads the asset, verifies hash and size, runs the new version in probation for up to two minutes, keeps the old binary as `redundanet.old`, and rolls back by itself if the new one does not reconnect. A release can be withdrawn from the index. Policy and the maintainer's steps: [releases/README.md](releases/README.md).
 
 ## RedundaNet 2 (ended)
 

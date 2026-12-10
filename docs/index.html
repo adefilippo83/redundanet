@@ -560,16 +560,14 @@
 
     <section class="hero">
         <div class="container">
-            <span class="hero-badge" data-i18n="hero.badge">RedundaNet 3.0.0 is out</span>
+            <span class="hero-badge" data-i18n="hero.badge">Open source, GPL-3.0</span>
             <h1 data-i18n="hero.title">Community encrypted backup</h1>
             <p data-i18n="hero.subtitle">
                 Your backups are encrypted on your device, split with erasure coding and placed on other members' disks.
                 A weekly restore test proves they come back. Repair runs without you.
             </p>
             <div class="hero-buttons">
-                <a href="download.html" class="btn btn-primary" data-i18n="hero.downloadBtn">
-                    Download 3.0.0
-                </a>
+                <a href="download.html" class="btn btn-primary" data-i18n="hero.downloadBtn">Download</a>
                 <a href="join.html" class="btn btn-secondary" data-i18n="hero.joinBtn">
                     Join the network
                 </a>
@@ -600,7 +598,7 @@
                 <div class="feature-card">
                     <div class="feature-icon">&#128197;</div>
                     <h3 data-i18n="features.daily.title">Daily backups, weekly restore tests</h3>
-                    <p data-i18n="features.daily.desc">A backup set is one or more folders. The agent scans them daily. Every week a restore test reads a sample back and compares it to the source.</p>
+                    <p data-i18n="features.daily.desc">A backup set is one or more folders. The agent scans them daily. Every week a restore test reads files back and compares them with their sources; in 90 days it goes through everything you back up.</p>
                 </div>
                 <div class="feature-card">
                     <div class="feature-icon">&#128295;</div>
@@ -610,7 +608,7 @@
                 <div class="feature-card">
                     <div class="feature-icon">&#9196;</div>
                     <h3 data-i18n="features.restore.title">Restore a file, a folder or a snapshot</h3>
-                    <p data-i18n="features.restore.desc">Snapshots are kept by a retention policy. Deleted data stays recoverable for 30 days.</p>
+                    <p data-i18n="features.restore.desc">Snapshots are kept by a retention policy. Nothing can be deleted in its first 7 days on a storage server, and a deletion becomes final only 30 days later; until then it can be undone.</p>
                 </div>
                 <div class="feature-card">
                     <div class="feature-icon">&#9881;</div>
@@ -704,9 +702,7 @@
                 <h2 data-i18n="platform.title">Platforms</h2>
                 <p data-i18n="platform.subtitle">Linux, macOS and Windows, one static binary each</p>
             </div>
-            <div class="statement" data-i18n="platform.statement">
-                Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems.
-            </div>
+            <div class="statement" data-i18n="platform.statement">Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems. Linux (including Raspberry Pi 5) and Apple-silicon Macs run on the live network; Windows and Intel Macs do not yet.</div>
         </div>
     </section>
 
@@ -771,7 +767,7 @@ irm https://redundanet.com/install.ps1 | iex</code></pre>
                 </div>
                 <div class="info-item">
                     <h4>&#128273; <span data-i18n="info.signing.title">Code signing</span></h4>
-                    <p data-i18n="info.signing.desc">Windows signing through SignPath and macOS notarization are set up in the release workflow but not yet active (accounts pending); until then every binary is unsigned and the signed release index is the way to verify a download on every platform. Linux binaries are never code-signed; the index covers them.</p>
+                    <p data-i18n="info.signing.desc">Windows signing through SignPath and macOS notarization are set up in the release workflow but not active yet: every binary released so far is unsigned, and the signed release index is the way to verify a download on every platform. Linux binaries are never code-signed; the index covers them.</p>
                     <a href="https://github.com/adefilippo83/redundanet#code-signing-policy" data-i18n="info.signing.link">The code signing policy</a>
                 </div>
                 <div class="info-item">

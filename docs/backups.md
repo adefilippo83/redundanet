@@ -79,7 +79,7 @@ A file that cannot be read (locked, permission denied, vanished mid-read) is ski
 
 ## Snapshots and retention
 
-Every complete run is a snapshot of the set. Retention keeps everything for 7 days, one per day for 30 days, one per week for 12 weeks and one per month for 12 months. A partial snapshot is kept like any other until a complete one of the same set and day exists. The policy is edited in `backup.yaml` under `retention`; there is no settings page in 3.0.0. Pruning drops a snapshot from the index; the objects only it referenced go with the next cleanup.
+Every complete run is a snapshot of the set. Retention keeps everything for 7 days, one per day for 30 days, one per week for 12 weeks and one per month for 12 months. A partial snapshot is kept like any other until a complete one of the same set and day exists. The policy is set on the Settings card of the local page or with `redundanet backup retention`, and kept in `backup.yaml` under `retention`. Pruning drops a snapshot from the index; the objects only it referenced go with the next cleanup.
 
 ## Restores
 

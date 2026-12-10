@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Download | RedundaNet</title>
-    <meta name="description" content="Download RedundaNet 3.0.0: one static binary for Linux, macOS and Windows, verified against the signed release index.">
+    <meta name="description" content="Download RedundaNet: one static binary for Linux, macOS and Windows, verified against the signed release index.">
     <link rel="canonical" href="https://redundanet.com/download.html">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -366,7 +366,7 @@
 
     <main class="container">
         <div class="page-header">
-            <h1><span data-i18n="dl.header.title">Download RedundaNet</span> <span data-rn-version>3.0.0</span></h1>
+            <h1><span data-i18n="dl.header.title">Download RedundaNet</span> <span data-rn-version>3.0.59</span></h1>
             <p data-i18n="dl.header.subtitle">One static binary per platform. No containers, no runtime to add. One line installs it on macOS and Linux, or take the archive here and verify it against the signed release index yourself. Then it updates itself.</p>
         </div>
 
@@ -396,7 +396,7 @@ irm https://redundanet.com/install.ps1 | iex</code></pre>
 
             <section id="builds">
                 <h2 data-i18n="dl.builds.title">Builds</h2>
-                <p data-i18n="dl.builds.intro">Release <code>agent/v3.0.0</code> on GitHub carries five archives and a <code>sha256sums.txt</code>. Each archive holds one folder with the <code>redundanet</code> binary (<code>redundanet.exe</code> on Windows).</p>
+                <p data-i18n="dl.builds.intro">Each release on GitHub carries an archive per platform, a Raspberry Pi image and a <code>sha256sums.txt</code>. Each archive holds one folder with the <code>redundanet</code> binary (<code>redundanet.exe</code> on Windows).</p>
                 <div class="table-wrap">
                 <table>
                     <thead>
@@ -409,47 +409,45 @@ irm https://redundanet.com/install.ps1 | iex</code></pre>
                     <tbody>
                         <tr>
                             <td data-i18n="dl.builds.linuxAmd">Linux x86-64</td>
-                            <td><a data-rn-asset="linux/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.0/redundanet-3.0.0-linux-amd64.tar.gz"><code>redundanet-3.0.0-linux-amd64.tar.gz</code></a></td>
+                            <td><a data-rn-asset="linux/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.59/redundanet-3.0.59-linux-amd64.tar.gz"><code>redundanet-3.0.59-linux-amd64.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="linux/amd64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr>
                             <td data-i18n="dl.builds.linuxArm">Linux ARM64 (including Raspberry Pi 5)</td>
-                            <td><a data-rn-asset="linux/arm64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.0/redundanet-3.0.0-linux-arm64.tar.gz"><code>redundanet-3.0.0-linux-arm64.tar.gz</code></a></td>
+                            <td><a data-rn-asset="linux/arm64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.59/redundanet-3.0.59-linux-arm64.tar.gz"><code>redundanet-3.0.59-linux-arm64.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="linux/arm64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
-                        <tr data-rn-row="linux/arm" hidden>
+                        <tr data-rn-row="linux/arm">
                             <td data-i18n="dl.builds.linuxArm32">Linux ARMv7, 32-bit (Raspberry Pi 2 and later)</td>
-                            <td><a data-rn-asset="linux/arm" href="https://github.com/adefilippo83/redundanet/releases"><code>redundanet-linux-arm.tar.gz</code></a></td>
+                            <td><a data-rn-asset="linux/arm" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.59/redundanet-3.0.59-linux-arm.tar.gz"><code>redundanet-3.0.59-linux-arm.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="linux/arm"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr>
                             <td data-i18n="dl.builds.macArm">macOS, Apple silicon</td>
-                            <td><a data-rn-asset="darwin/arm64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.0/redundanet-3.0.0-darwin-arm64.tar.gz"><code>redundanet-3.0.0-darwin-arm64.tar.gz</code></a></td>
+                            <td><a data-rn-asset="darwin/arm64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.59/redundanet-3.0.59-darwin-arm64.tar.gz"><code>redundanet-3.0.59-darwin-arm64.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="darwin/arm64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr>
                             <td data-i18n="dl.builds.macIntel">macOS, Intel</td>
-                            <td><a data-rn-asset="darwin/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.0/redundanet-3.0.0-darwin-amd64.tar.gz"><code>redundanet-3.0.0-darwin-amd64.tar.gz</code></a></td>
+                            <td><a data-rn-asset="darwin/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.59/redundanet-3.0.59-darwin-amd64.tar.gz"><code>redundanet-3.0.59-darwin-amd64.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="darwin/amd64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr>
                             <td data-i18n="dl.builds.windows">Windows x86-64</td>
-                            <td><a data-rn-asset="windows/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.0/redundanet-3.0.0-windows-amd64.zip"><code>redundanet-3.0.0-windows-amd64.zip</code></a></td>
+                            <td><a data-rn-asset="windows/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.59/redundanet-3.0.59-windows-amd64.zip"><code>redundanet-3.0.59-windows-amd64.zip</code></a></td>
                             <td class="sha" data-rn-sha="windows/amd64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                     </tbody>
                 </table>
                 </div>
                 <p>
-                    <a data-rn-sums href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.0/sha256sums.txt"><code>sha256sums.txt</code></a>
+                    <a data-rn-sums href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.59/sha256sums.txt"><code>sha256sums.txt</code></a>
                     &middot;
-                    <a data-rn-release href="https://github.com/adefilippo83/redundanet/releases/tag/agent%2Fv3.0.0" data-i18n="dl.builds.releasePage">Release page on GitHub</a>
+                    <a data-rn-release href="https://github.com/adefilippo83/redundanet/releases/tag/agent%2Fv3.0.59" data-i18n="dl.builds.releasePage">Release page on GitHub</a>
                     &middot;
                     <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="dl.builds.allReleases">All releases</a>
                 </p>
-                <div class="statement" data-i18n="platform.statement">
-                    Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems.
-                </div>
+                <div class="statement" data-i18n="platform.statement">Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems. Linux (including Raspberry Pi 5) and Apple-silicon Macs run on the live network; Windows and Intel Macs do not yet.</div>
                 <p data-i18n="dl.builds.next">Downloaded by hand? The <a href="installation.html">install page</a> takes it from here: put the binary where the agent can update it, create your identity, install the service.</p>
             </section>
 
@@ -458,15 +456,15 @@ irm https://redundanet.com/install.ps1 | iex</code></pre>
                 <p data-i18n="dl.verify.intro">Every release's sha256 and size are in the signed release index, <code>releases/index.yaml</code> on the main branch, with the maintainer's signature in <code>releases/index.sig</code>. The index is signed offline with the maintainer's release key. The agent verifies that signature itself, with the key embedded in every build, and installs only what the index names.</p>
                 <p data-i18n="dl.verify.manual">To check a download by hand, compute the archive's sha256 and compare it with the index entry for your version and platform:</p>
                 <pre><code># Linux
-sha256sum redundanet-3.0.0-linux-amd64.tar.gz
+sha256sum redundanet-VERSION-linux-amd64.tar.gz
 
 # macOS
-shasum -a 256 redundanet-3.0.0-darwin-arm64.tar.gz
+shasum -a 256 redundanet-VERSION-darwin-arm64.tar.gz
 
 # Windows (PowerShell)
-Get-FileHash redundanet-3.0.0-windows-amd64.zip -Algorithm SHA256
+Get-FileHash redundanet-VERSION-windows-amd64.zip -Algorithm SHA256
 
-# the signed index, entry "version: 3.0.0", key "linux/amd64" and so on
+# the signed index, entry "version: VERSION", key "linux/amd64" and so on
 curl -fsSL https://raw.githubusercontent.com/adefilippo83/redundanet/main/releases/index.yaml</code></pre>
                 <ul>
                     <li data-i18n="dl.verify.l1"><a href="https://github.com/adefilippo83/redundanet/blob/main/releases/index.yaml">releases/index.yaml</a> and <a href="https://github.com/adefilippo83/redundanet/blob/main/releases/index.sig">releases/index.sig</a> on GitHub.</li>
@@ -489,11 +487,11 @@ curl -fsSL https://raw.githubusercontent.com/adefilippo83/redundanet/main/releas
                     <tbody>
                         <tr>
                             <td><code>stable</code></td>
-                            <td data-i18n="dl.channels.stable">The default. 3.0.0 is on it.</td>
+                            <td data-i18n="dl.channels.stable">The default: every release without a pre-release suffix.</td>
                         </tr>
                         <tr>
                             <td><code>early</code></td>
-                            <td data-i18n="dl.channels.early">Pre-releases before they reach stable. 3.0.0-alpha.1 to 3.0.0-alpha.24 were on it.</td>
+                            <td data-i18n="dl.channels.early">Pre-releases as soon as they are out, and every stable release too.</td>
                         </tr>
                     </tbody>
                 </table>
@@ -518,7 +516,7 @@ sudo systemctl restart redundanet-agent</code></pre>
             <section id="updates">
                 <h2 data-i18n="dl.updates.title">The agent updates itself afterwards</h2>
                 <p data-i18n="dl.updates.desc">You download once. From then on the agent checks the signed index hourly, downloads a newer release of its channel, verifies the hash, runs the new version in probation for up to two minutes, keeps the old binary as <code>redundanet.old</code>, and rolls back by itself if the new one does not reconnect. <code>redundanet update check</code>, <code>update apply</code> and <code>update status</code> drive it by hand.</p>
-                <div class="note" data-i18n="dl.updates.note">This page reads the release index from GitHub to show the current stable version when JavaScript is on. Without it, the links above point at 3.0.0.</div>
+                <div class="note" data-i18n="dl.updates.note">This page reads the release index from GitHub to show the current stable version when JavaScript is on. Without it, the links above point at an earlier release, which updates itself once installed.</div>
             </section>
         </div>
     </main>
@@ -541,14 +539,14 @@ sudo systemctl restart redundanet-agent</code></pre>
     <script>
     // Reads the signed release index from the repository and shows the
     // newest stable release that is not withdrawn. Any failure leaves the
-    // static 3.0.0 links in place. The index's signature is checked by the
+    // static links in place. The index's signature is checked by the
     // agent, not here: this only picks the links to show.
     (function () {
         "use strict";
         var INDEX = "https://raw.githubusercontent.com/adefilippo83/redundanet/main/releases/index.yaml";
         var TARGETS = ["linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64", "windows/amd64"];
-        // Targets added after 3.0.0: a row for one stays hidden until the
-        // release shown has its archive.
+        // Targets added after 3.0.0: a row for one is hidden when the
+        // release shown has no archive for it.
         var LATER = ["linux/arm"];
 
         function parse(text) {
