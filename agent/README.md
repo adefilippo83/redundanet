@@ -269,7 +269,10 @@ whether it needs repair at once (it had been fully placed) or after the
 change to the object's shares. A node sends its whole list on every new
 channel; the hub compares it with the table, so only a share that
 appeared or went away counts as a change, and a reconnect of a holder does
-not start the window again. The page and `status.json`
+not start the window again. Every census carries the node's whole list
+of tombstones, over as many frames as it takes; the hub takes the list
+when the last frame is in, writing only what changed, and keeps the one
+before until then. The page and `status.json`
 carry the counts only: objects per number of copies, under-placed,
 unreadable, due for repair, and per member its under-placed objects.
 Every minute the hub that schedules repair (the first in manifest order
@@ -297,7 +300,7 @@ an object has more complete shares than n, the hub hints at the holder
 with the most shares; that holder asks the other holders itself and gives
 its copy up only once every share number stays complete without it. One
 holder is sent at most 16 hints a minute, and an object is hinted once an
-hour.
+hour; a deleted one is not, since its copies go with the purge.
 Tasks live in `placement.sqlite` with the table, so a hub restart neither
 loses nor doubles them. `storage drop`, run on a node as the service user
 beside the running agent, removes one share on purpose: the census

@@ -38,6 +38,29 @@ type placement struct {
 	last   *computed
 	// passes counts the times the table was read through, for the tests.
 	passes int
+	// arriving is, per storage node, the tombstones of the census whose
+	// frames are coming in: see apply. Under the collector's lock.
+	arriving map[identity.Key]*arrivingTombstones
+}
+
+// arrivingTombstones is a node's tombstone list as the frames of one
+// census bring it. A node lists all of its tombstones in every census,
+// over as many frames as they take, and the table takes the list when
+// the last frame is in: until then it keeps the one before, whole.
+type arrivingTombstones struct {
+	since, generation uint64 // the census the frames belong to
+	open              bool   // its last frame is not in yet
+	carried           bool   // a frame of it carried tombstones
+	said              map[objectKey]tombstoneSaid
+	// last is how long the node's previous list was: the next one is
+	// about as long, and its map is made that size at once.
+	last int
+}
+
+// tombstoneSaid is what a node says of one of its tombstones.
+type tombstoneSaid struct {
+	dhash  [32]byte
+	purged bool
 }
 
 // objectKey names an object: one owner's under a storage index. Members
@@ -87,7 +110,7 @@ func openPlacement(path string) (*placement, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("collector: placement table: %w", err)
 	}
-	return &placement{db: db}, nil
+	return &placement{db: db, arriving: map[identity.Key]*arrivingTombstones{}}, nil
 }
 
 // widenPlacement brings a table file from before objects were keyed by
@@ -178,7 +201,31 @@ func (p *placement) close() error { return p.db.Close() }
 // apply records a chunk of a storage node's share census. A chunk since
 // generation zero under a new generation replaces what the table held for
 // the device: the node was rebuilt, or its store was.
+//
+// The shares a chunk names are recorded as it comes. Its tombstones are
+// not: a node lists all of its tombstones in every census, and a list
+// longer than a frame comes over several, so they are gathered until the
+// census's last frame and the table's list for the node is then made to
+// match, writing only what differs. A frame before the last that carries
+// nothing but tombstones writes nothing.
 func (p *placement) apply(device identity.Key, sc *wire.ShareCensus, now time.Time) error {
+	list := p.arriving[device]
+	if list == nil {
+		list = &arrivingTombstones{}
+		p.arriving[device] = list
+	}
+	if !list.open || list.since != sc.Since || list.generation != sc.Generation {
+		// Another census: what came of one cut short is dropped.
+		list.since, list.generation, list.open, list.carried = sc.Since, sc.Generation, true, false
+		list.said = make(map[objectKey]tombstoneSaid, list.last)
+	}
+	for _, t := range sc.Tombstones {
+		list.said[objectKey{Owner: t.Owner, StorageIndex: t.StorageIndex}] = tombstoneSaid{t.DescriptorHash, t.Purged}
+	}
+	list.carried = list.carried || len(sc.Tombstones) > 0
+	if sc.More && len(sc.Added) == 0 && len(sc.Removed) == 0 {
+		return nil
+	}
 	tx, err := p.db.Begin()
 	if err != nil {
 		return err
@@ -195,11 +242,10 @@ func (p *placement) apply(device identity.Key, sc *wire.ShareCensus, now time.Ti
 		// is, and only a share that appeared or went away is a change to
 		// its object. Replacing everything made every object the node
 		// holds look changed at each reconnect, which started the
-		// quiescence window of the under-placed ones again each time.
-		for _, q := range []string{`UPDATE shares SET stale = 1 WHERE device = ?`, `DELETE FROM tombstones WHERE device = ?`} {
-			if _, err := tx.Exec(q, device[:]); err != nil {
-				return err
-			}
+		// quiescence window of the under-placed ones again each time. Its
+		// tombstones replace the table's at its last frame.
+		if _, err := tx.Exec(`UPDATE shares SET stale = 1 WHERE device = ?`, device[:]); err != nil {
+			return err
 		}
 		gen.Int64 = 0
 	}
@@ -287,17 +333,13 @@ func (p *placement) apply(device identity.Key, sc *wire.ShareCensus, now time.Ti
 			}
 		}
 	}
-	// Tombstones are listed whole: a full census replaces them even when
-	// it lists none, a delta replaces them when it carries any.
-	if (sc.Since == 0 && !sc.More) || len(sc.Tombstones) > 0 {
-		if _, err := tx.Exec(`DELETE FROM tombstones WHERE device = ?`, device[:]); err != nil {
+	// Tombstones are listed whole, over every frame of the census: a full
+	// census replaces them even when it lists none, a delta replaces them
+	// when it carries any.
+	if !sc.More && (sc.Since == 0 || list.carried) {
+		list.last = len(list.said)
+		if err := matchTombstones(tx, device, list.said); err != nil {
 			return err
-		}
-		for _, t := range sc.Tombstones {
-			if _, err := tx.Exec(`INSERT OR REPLACE INTO tombstones (device, si, owner, dhash, purged) VALUES (?, ?, ?, ?, ?)`,
-				device[:], t.StorageIndex[:], t.Owner[:], t.DescriptorHash[:], boolInt(t.Purged)); err != nil {
-				return err
-			}
 		}
 	}
 	g := gen.Int64
@@ -312,12 +354,77 @@ func (p *placement) apply(device identity.Key, sc *wire.ShareCensus, now time.Ti
 		return err
 	}
 	p.writes++
+	if !sc.More {
+		list.open, list.said = false, nil
+	}
+	return nil
+}
+
+// matchTombstones makes the table's tombstones of a device the list the
+// device sent, writing only what differs: a node's list is mostly the
+// one it sent the time before, and it sends it after every share it
+// gains or loses. It takes out of want what the table has already.
+func matchTombstones(tx *sql.Tx, device identity.Key, want map[objectKey]tombstoneSaid) error {
+	rows, err := tx.Query(`SELECT owner, si, dhash, purged FROM tombstones WHERE device = ?`, device[:])
+	if err != nil {
+		return err
+	}
+	var gone []objectKey
+	for rows.Next() {
+		var owner, si, dhash sql.RawBytes
+		var purged int64
+		if err := rows.Scan(&owner, &si, &dhash, &purged); err != nil {
+			rows.Close()
+			return err
+		}
+		var key objectKey
+		var held tombstoneSaid
+		copy(key.Owner[:], owner)
+		copy(key.StorageIndex[:], si)
+		copy(held.dhash[:], dhash)
+		held.purged = purged != 0
+		switch w, ok := want[key]; {
+		case !ok:
+			gone = append(gone, key)
+		case w == held:
+			delete(want, key) // as the table has it
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(gone) > 0 {
+		del, err := tx.Prepare(`DELETE FROM tombstones WHERE device = ? AND owner = ? AND si = ?`)
+		if err != nil {
+			return err
+		}
+		defer del.Close()
+		for _, k := range gone {
+			if _, err := del.Exec(device[:], k.Owner[:], k.StorageIndex[:]); err != nil {
+				return err
+			}
+		}
+	}
+	if len(want) > 0 {
+		ins, err := tx.Prepare(`INSERT OR REPLACE INTO tombstones (device, si, owner, dhash, purged) VALUES (?, ?, ?, ?, ?)`)
+		if err != nil {
+			return err
+		}
+		defer ins.Close()
+		for k, t := range want {
+			if _, err := ins.Exec(device[:], k.StorageIndex[:], k.Owner[:], t.dhash[:], boolInt(t.purged)); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
 // forget drops everything a device reported: it was retired from the
 // manifest, so its shares count no more.
 func (p *placement) forget(device identity.Key) error {
+	delete(p.arriving, device)
 	p.writes++
 	for _, q := range []string{`DELETE FROM shares WHERE device = ?`, `DELETE FROM tombstones WHERE device = ?`, `DELETE FROM devices WHERE device = ?`} {
 		if _, err := p.db.Exec(q, device[:]); err != nil {
@@ -661,6 +768,11 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		}
 		key := objectKey{Owner: t.owner}
 		copy(key.StorageIndex[:], si)
+		if _, held := bySI[key]; !held {
+			// Every share of it is gone: a server keeps the record of a
+			// purge for months, and it changes nothing here.
+			continue
+		}
 		tomb[key] = append(tomb[key], t)
 	}
 	rows.Close()
