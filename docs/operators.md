@@ -147,6 +147,8 @@ sudo -u redundanet3 /var/lib/redundanet3/bin/redundanet storage drop --storage-p
 
 The census reports the loss within seconds and the hub issues a task at once. `redundanet object check CAP` from any device of the owner prints the storage index and the holders to pick from.
 
+The other way round, an object with more complete shares than n (a server that came back after its shares were made again elsewhere) shows as "with surplus" on the status page. The hub hints at one holder, which asks the others itself and gives its copy up once every share number stays complete without it. A holder takes the word only of storage servers it has seen in the manifest for a week without a break, and the hub hints on those alone. So for a week after a storage server is added to the manifest, or put back on it, the copies it duplicates stay where they are, and no surplus is given up at all in the first week after the servers update to the release that brought this rule. Nothing is lost by it: surplus is disk space, not data.
+
 ## Diagnostics from a member
 
 Ask the member for `redundanet diagnostics`: a zip with versions, the manifest revision, the service state, hubs and peers as counts, the backup sets with each folder as label plus hash, restore tests, error kinds and counts, a disk check and the last log lines with paths, URLs and addresses replaced by pattern (a path whole, by a short hash; the host name of a Linux journal is left out). It works with the agent down. Nothing is ever uploaded automatically; the member sends it by hand.

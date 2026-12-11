@@ -424,7 +424,11 @@ func (w *Worker) Release(h *wire.ReleaseHint) {
 // asked directly, and their answers carry no proof, so each is believed
 // for no more share numbers than placement gives one server (see
 // surplus.Releasable): a hub and a storage server that lie together cannot talk
-// the honest holders out of their shares.
+// the honest holders out of their shares. That bound is counted in
+// servers of the list, so a server counts only once this node has seen it
+// on the list for surplus.Settled: a list with new servers on it, however
+// many, talks nobody out of anything for that long. Such a server is not
+// asked.
 func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
 	m := w.cfg.Manifest()
 	if m == nil {
@@ -453,8 +457,17 @@ func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
 		listed[s.Device] = true
 	}
 	others := map[identity.Key][]uint8{}
+	unsettled := 0
 	for _, dev := range h.Holders {
 		if dev == w.cfg.Device || !listed[dev] {
+			continue
+		}
+		settled, err := w.cfg.Store.ListedFor(dev, surplus.Settled)
+		if err != nil {
+			return err
+		}
+		if !settled {
+			unsettled++
 			continue
 		}
 		pres, err := w.has(ctx, dev, owner, si)
@@ -468,6 +481,9 @@ func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
 		mine = p.Complete
 	}
 	if err := surplus.Releasable(h.Number, int(sd.Descriptor.N), len(m.Storage), mine, others); err != nil {
+		if unsettled > 0 {
+			return fmt.Errorf("%w (%d of the other holders not asked: on the list of storage servers for less than %d days)", err, unsettled, int(surplus.Settled/(24*time.Hour)))
+		}
 		return err
 	}
 	return w.cfg.Store.Remove(owner, si, h.Number, "surplus: every share number stays complete without it")

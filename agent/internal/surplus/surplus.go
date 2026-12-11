@@ -7,9 +7,21 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 )
+
+// Settled is how long a storage server must have been on the list, as
+// whoever weighs its word has seen the list, before that word counts for
+// a release. Releasable bounds what lying servers can cost an object by
+// what placement trusts one server with, and that holds only while the
+// servers on the list were put there to hold shares: whoever signs the
+// list can add as many as the bound needs. So a server new to the list is
+// believed for nothing for a week, and neither is one that left it and
+// came back. A holder keeps the days by its own clock, and the hub by
+// its own, so as not to hint a copy no holder would give up.
+const Settled = 7 * 24 * time.Hour
 
 // Releasable decides whether a node may give up its copy of share number
 // n of an object with total share numbers, on a network of servers

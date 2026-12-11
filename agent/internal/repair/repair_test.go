@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
+	"github.com/adefilippo83/redundanet/agent/internal/surplus"
 	"github.com/adefilippo83/redundanet/agent/internal/transport"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
 )
@@ -181,6 +183,15 @@ func (g *grid) startNode(m *member, st *store.Store) *node {
 	}
 	n.worker = w
 	go w.Run(ctx)
+	// As the agent's maintenance does: the storage devices of the list,
+	// each with the day this node first saw it there.
+	listed := make([]identity.Key, 0, len(g.m.Storage))
+	for _, s := range g.m.Storage {
+		listed = append(listed, s.Device)
+	}
+	if err := st.NoteStorage(listed); err != nil {
+		t.Fatal(err)
+	}
 	census := func() wire.Census {
 		return wire.Census{Version: "test", Roles: []string{identity.RoleStorage}, Worker: true,
 			Storage: &wire.CensusStorage{FreeBytes: 100 << 30, TotalBytes: 200 << 30, State: "ok", Floor: 1}}
@@ -207,11 +218,11 @@ func (g *grid) stopNode(n *node) {
 	_ = n.ep.Close()
 }
 
-func newStore(t *testing.T, lg *slog.Logger) *store.Store {
+func newStore(t *testing.T, lg *slog.Logger, now func() time.Time) *store.Store {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "disk")
 	_ = os.Mkdir(root, 0o755)
-	st, err := store.Open(store.Config{Root: root, RecordPath: filepath.Join(t.TempDir(), "storage-id"), Floor: 1, Log: lg})
+	st, err := store.Open(store.Config{Root: root, RecordPath: filepath.Join(t.TempDir(), "storage-id"), Floor: 1, Now: now, Log: lg})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +267,7 @@ func newGrid(t *testing.T) (*grid, []*member) {
 	col.SetSend(hs.Send)
 	g.hub, g.col = hs, col
 	for _, m := range members {
-		g.startNode(m, newStore(t, g.log))
+		g.startNode(m, newStore(t, g.log, g.clock))
 	}
 	return g, members
 }
@@ -395,11 +406,51 @@ func TestRepairWithoutTheOwner(t *testing.T) {
 		t.Fatalf("check after repair: %+v %v", h, err)
 	}
 
-	// The dead node returns with its share: a surplus. The hub hints at the
-	// holder with the most shares, which confirms with the others and
-	// gives its copy up; the object is back to one share per node.
+	// The dead node returns with its share: a surplus. The servers have
+	// been on the list for three days, as each node and the hub count
+	// them, and nobody's word is taken in the first week: the hub hints
+	// nothing, and the holder of the other copy, asked all the same,
+	// keeps it.
 	g.startNode(members[2], victim.store)
 	eventually(t, 30*time.Second, "the returned node's share to count again", func() bool {
+		o, ok := g.object(si)
+		return ok && o.Surplus == 1 && o.Spread == 3
+	})
+	g.col.Schedule(ctx)
+	o, _ = g.object(si)
+	var holder *node
+	hint := &wire.ReleaseHint{StorageIndex: si, Owner: members[0].key, Number: lost, DescriptorHash: o.Hash}
+	for dev, shares := range o.Holders {
+		if dev != members[2].dev.ID() && bytes.IndexByte(shares, lost) >= 0 {
+			holder = g.nodes[dev]
+		}
+	}
+	if holder == nil {
+		t.Fatalf("no second holder of share %d: %+v", lost, o.Holders)
+	}
+	for dev := range o.Holders {
+		if dev != holder.member.dev.ID() {
+			hint.Holders = append(hint.Holders, dev)
+		}
+	}
+	if err := holder.worker.release(ctx, hint); err == nil || !strings.Contains(err.Error(), "not asked") {
+		t.Fatalf("a copy given up on the word of servers new to the list: %v", err)
+	}
+	if p, err := holder.store.Has(members[0].key, si); err != nil || p == nil || len(p.Complete) != 2 {
+		t.Fatalf("the holder's shares after the refusal: %+v %v", p, err)
+	}
+	for _, n := range g.nodes {
+		if r := n.worker.Status().Released; r != 0 {
+			t.Fatalf("%d shares released in the first week", r)
+		}
+	}
+
+	// A week later every server has been on the list long enough. The
+	// hub hints at the holder with the most shares, which confirms with
+	// the others and gives its copy up; the object is back to one share
+	// per node.
+	g.advance(surplus.Settled)
+	eventually(t, 30*time.Second, "the nodes to count again a week later", func() bool {
 		o, ok := g.object(si)
 		return ok && o.Surplus == 1 && o.Spread == 3
 	})

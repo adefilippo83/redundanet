@@ -66,8 +66,10 @@ func BenchmarkSurplusHints(b *testing.B) {
 	c.SetSend(func(identity.Key, byte, any) error { sent++; return nil })
 	objects := surplusObjects(devs)
 	in := planInput{now: now, objects: objects, servers: len(devs), listed: len(devs), targets: map[identity.Key]*target{}, running: map[objectKey]bool{}}
+	in.settled = map[identity.Key]bool{} // every server on the list for long, as on a network that has run
 	for _, d := range devs {
 		in.targets[d] = &target{dev: d, room: 1 << 40}
+		in.settled[d] = true
 	}
 	for _, hourly := range []bool{true, false} {
 		name := "a tick in the same hour"

@@ -294,7 +294,7 @@ func TestAStorageDevicesDay(t *testing.T) {
 		signed = append(signed, got...)
 	}
 	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
-	tick := func() { storeTick(context.Background(), st, nil, nil, closed, lg) }
+	tick := func() { storeTick(context.Background(), st, nil, nil, nil, closed, lg) }
 
 	// An empty store, a day and a night: nothing to say.
 	tick()

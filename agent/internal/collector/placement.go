@@ -12,6 +12,7 @@ import (
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
+	"github.com/adefilippo83/redundanet/agent/internal/surplus"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
 )
 
@@ -41,6 +42,10 @@ type placement struct {
 	// arriving is, per storage node, the tombstones of the census whose
 	// frames are coming in: see apply. Under the collector's lock.
 	arriving map[identity.Key]*arrivingTombstones
+	// listed is since when each storage server of the list has been on
+	// it, as this hub saw the list: see settledStorage. Nil until the
+	// table was read. Under the collector's lock.
+	listed map[identity.Key]time.Time
 }
 
 // arrivingTombstones is a node's tombstone list as the frames of one
@@ -96,6 +101,7 @@ func openPlacement(path string) (*placement, error) {
 		`CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, si BLOB NOT NULL, worker BLOB NOT NULL, issued INTEGER NOT NULL,
 			expires INTEGER NOT NULL, bytes INTEGER NOT NULL, task BLOB NOT NULL, state TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', ended INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE INDEX IF NOT EXISTS tasks_state ON tasks(state)`,
+		`CREATE TABLE IF NOT EXISTS listed (device BLOB PRIMARY KEY, since INTEGER NOT NULL)`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			_ = db.Close()
@@ -1039,4 +1045,84 @@ func (p *placement) usageWithData(old *manifest.Encoding, counting bool) (bytes,
 		add(key, k, nn, b, n)
 	}
 	return bytes, oldBytes, objects, oldObjects, data, rows.Err()
+}
+
+// settledStorage keeps since when each storage server of the list has
+// been on it without a break, as this hub saw the list, and says which
+// have been for surplus.Settled: the ones whose word a holder takes when
+// it weighs a release, so the ones a hint is weighed on. A server new to
+// the list is noted with the time; one no longer on it is forgotten, and
+// starts again if it comes back. The table is read once and written only
+// when the list changes, so a tick with the same list costs a pass over
+// the servers and no query. What it writes is no table a computation
+// reads, so a computation that was current stays so. Called with the
+// collector's lock.
+func (p *placement) settledStorage(now time.Time, listed []identity.Key) (map[identity.Key]bool, error) {
+	if p.listed == nil {
+		rows, err := p.db.Query(`SELECT device, since FROM listed`)
+		if err != nil {
+			return nil, err
+		}
+		have := map[identity.Key]time.Time{}
+		for rows.Next() {
+			var b []byte
+			var since int64
+			if err := rows.Scan(&b, &since); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			var k identity.Key
+			copy(k[:], b)
+			have[k] = time.Unix(since, 0)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		p.listed = have
+	}
+	on := make(map[identity.Key]bool, len(listed))
+	settled := make(map[identity.Key]bool, len(listed))
+	var added, gone []identity.Key
+	for _, k := range listed {
+		on[k] = true
+		since, ok := p.listed[k]
+		switch {
+		case !ok:
+			added = append(added, k)
+		case now.Sub(since) >= surplus.Settled:
+			settled[k] = true
+		}
+	}
+	for k := range p.listed {
+		if !on[k] {
+			gone = append(gone, k)
+		}
+	}
+	if len(added) == 0 && len(gone) == 0 {
+		return settled, nil
+	}
+	before, err := p.stamp()
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range added {
+		if _, err := p.db.Exec(`INSERT OR REPLACE INTO listed (device, since) VALUES (?, ?)`, k[:], now.Unix()); err != nil {
+			return nil, err
+		}
+		p.listed[k] = time.Unix(now.Unix(), 0)
+	}
+	for _, k := range gone {
+		if _, err := p.db.Exec(`DELETE FROM listed WHERE device = ?`, k[:]); err != nil {
+			return nil, err
+		}
+		delete(p.listed, k)
+	}
+	if p.last != nil && p.last.written == before {
+		if after, err := p.stamp(); err == nil {
+			p.last.written = after
+		}
+	}
+	return settled, nil
 }
