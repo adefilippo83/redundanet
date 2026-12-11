@@ -13,6 +13,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/hub"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
+	"github.com/adefilippo83/redundanet/agent/internal/surplus"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
 )
 
@@ -66,7 +67,24 @@ func newSchedulerWorld(t *testing.T, hubs []manifest.Hub, fetch func(ctx context
 	})
 	w.c = c
 	t.Cleanup(func() { _ = c.Close() })
+	settle(t, c, w.now, m)
 	return sw
+}
+
+// settle makes the storage servers of the list ones this hub has seen on
+// it for a week, as on a network that has run for a while: a hint is
+// weighed on those and on no other (surplus.Settled).
+func settle(t *testing.T, c *Collector, now time.Time, m *manifest.Manifest) {
+	t.Helper()
+	keys := make([]identity.Key, 0, len(m.Storage))
+	for _, s := range m.Storage {
+		keys = append(keys, s.Device)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, err := c.pl.settledStorage(now.Add(-surplus.Settled), keys); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // online puts storage servers on a live channel with room above the floor.
@@ -306,6 +324,7 @@ func TestNoSurplusHintAHolderWouldRefuse(t *testing.T) {
 		sw.m.Storage = append(sw.m.Storage, manifest.StorageDevice{Member: "alice", Device: d, Name: fmt.Sprint("d", 4+i)})
 	}
 	all := []identity.Key{falcon, spare, third, d4, d5, d6}
+	settle(t, sw.c, sw.now, sw.m) // the three more have been on the list for long too
 	sw.online(100<<30, all...)
 	// 1: falcon [0 2], spare [1 3], third [1], d4 [3]: stuck.
 	// 2: falcon [0], spare [2], third [3 2], d4 [1], d5 [1], d6 [3]: the

@@ -208,6 +208,9 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
 		`INSERT OR IGNORE INTO meta (key, value) VALUES ('gen', 0)`,
 		`CREATE TABLE IF NOT EXISTS missing (member BLOB PRIMARY KEY, since INTEGER NOT NULL)`,
+		// Since when each storage device of the list has been on it, as
+		// this node saw the list: see NoteStorage.
+		`CREATE TABLE IF NOT EXISTS listed (device BLOB PRIMARY KEY, since INTEGER NOT NULL)`,
 		// What the scrub did on each day, UTC, and what the store held when
 		// the day was closed: see scrubday.go.
 		`CREATE TABLE IF NOT EXISTS scrub_days (day TEXT PRIMARY KEY, checked INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
@@ -877,6 +880,77 @@ func (s *Store) purgeMember(m identity.Key) error {
 	}
 	s.log.Info("member's data purged after the grace period", "member", m.Short(), "shares", len(all))
 	return nil
+}
+
+// NoteStorage keeps, for each storage device of the list in force, since
+// when this node has seen it there without a break. A device new to the
+// list is noted with the time; one that is no longer on it is forgotten,
+// so that one that comes back starts again. It writes only what changed,
+// and is called with every list this node follows, not with no list.
+func (s *Store) NoteStorage(listed []identity.Key) error {
+	want := make(map[identity.Key]bool, len(listed))
+	for _, k := range listed {
+		want[k] = true
+	}
+	rows, err := s.db.Query(`SELECT device FROM listed`)
+	if err != nil {
+		return err
+	}
+	var gone []identity.Key
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			rows.Close()
+			return err
+		}
+		var k identity.Key
+		copy(k[:], b)
+		if want[k] {
+			delete(want, k)
+		} else {
+			gone = append(gone, k)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(want) == 0 && len(gone) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	now := s.now().Unix()
+	for k := range want {
+		if _, err := tx.Exec(`INSERT INTO listed (device, since) VALUES (?, ?)`, k[:], now); err != nil {
+			return err
+		}
+	}
+	for _, k := range gone {
+		if _, err := tx.Exec(`DELETE FROM listed WHERE device = ?`, k[:]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ListedFor says whether a storage device has been on the list, as this
+// node saw it, for at least age without a break. A device never noted has
+// not: what is not known to be settled is not.
+func (s *Store) ListedFor(dev identity.Key, age time.Duration) (bool, error) {
+	var since int64
+	err := s.db.QueryRow(`SELECT since FROM listed WHERE device = ?`, dev[:]).Scan(&since)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.now().Sub(time.Unix(since, 0)) >= age, nil
 }
 
 // ---- roots ----

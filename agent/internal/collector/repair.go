@@ -96,6 +96,16 @@ func (c *Collector) Schedule(ctx context.Context) {
 	if m == nil {
 		return
 	}
+	// Noted on every tick, by a hub that is not scheduling too: the hub
+	// that takes over then knows the days as well.
+	storage := make([]identity.Key, 0, len(m.Storage))
+	for _, s := range m.Storage {
+		storage = append(storage, s.Device)
+	}
+	settled, err := c.pl.settledStorage(now, storage)
+	if err != nil {
+		c.log.Warn("the list of storage servers not noted", "err", err)
+	}
 	if _, err := c.pl.db.Exec(`UPDATE tasks SET state = 'expired', outcome = 'the worker did not finish in time', ended = ? WHERE state = 'running' AND expires <= ?`, now.Unix(), now.Unix()); err != nil {
 		c.log.Warn("tasks not expired", "err", err)
 	}
@@ -126,6 +136,7 @@ func (c *Collector) Schedule(ctx context.Context) {
 		return
 	}
 	in := c.planInput(now, m, objects, servers)
+	in.settled = settled
 	out := plan(in)
 	issued := 0
 	for _, p := range out.tasks {
@@ -327,10 +338,13 @@ type target struct {
 }
 
 type planInput struct {
-	now       time.Time
-	objects   []Object
-	servers   int // storage servers not dead, the doubling rule's denominator
-	listed    int // storage servers the manifest lists: a holder's own denominator when it weighs a surplus hint
+	now     time.Time
+	objects []Object
+	servers int // storage servers not dead, the doubling rule's denominator
+	listed  int // storage servers the manifest lists: a holder's own denominator when it weighs a surplus hint
+	// settled is the storage servers this hub has seen on the list for
+	// surplus.Settled: the ones a holder takes the word of. Nil is none.
+	settled   map[identity.Key]bool
 	targets   map[identity.Key]*target
 	workers   []identity.Key // live, volunteering, in key order
 	running   map[objectKey]bool
@@ -587,9 +601,11 @@ func chooseWorker(in planInput, shares []wire.RepairShare) (identity.Key, bool) 
 // up: the holder with the most shares of the object, as long as the spread
 // stays at the target, and only a copy the holder's own rule lets it give
 // up (surplus.Releasable, weighed on the table as the holder weighs the
-// other holders' answers). The holder confirms with the others before it
-// removes anything. An object no holder would give a copy up of is not
-// hinted, and looked at again an hour later. Called with the lock.
+// other holders' answers: those of the servers that have been on the list
+// for surplus.Settled, and of no other). The holder confirms with the
+// others before it removes anything. An object no holder would give a
+// copy up of is not hinted, and looked at again an hour later. Called
+// with the lock.
 func (c *Collector) hintSurplus(now time.Time, objects []Object, in planInput) {
 	if c.send == nil {
 		return
@@ -639,7 +655,7 @@ func (c *Collector) hintSurplus(now time.Time, objects []Object, in planInput) {
 			for _, dev := range can {
 				others := make(map[identity.Key][]uint8, len(o.Holders)-1)
 				for other, shares := range o.Holders {
-					if other != dev {
+					if other != dev && in.settled[other] {
 						others[other] = shares
 					}
 				}

@@ -615,7 +615,7 @@ func runAgent(args []string) error {
 			defer st.Close()
 			acceptSecondOwners(st, *probation, rc.log)
 			pol := &manifestPolicy{rc: rc}
-			go storeMaintenance(ctx, st, pol.memberActive, pol.grace, func(days []store.ScrubDay) {
+			go storeMaintenance(ctx, st, pol.memberActive, pol.grace, pol.storageListed, func(days []store.ScrubDay) {
 				if f := daysClosed.Load(); f != nil {
 					(*f)(days)
 				}
@@ -1199,9 +1199,10 @@ func openStore(disk, dataDir string, floorGB int64, lg *slog.Logger) (*store.Sto
 // storeMaintenance drops the index rows whose file is gone (once a day),
 // expires stale partial shares, scrubs complete ones at
 // a rate that covers the store about once a month, purges the shares of
-// tombstones past the window, and applies membership-driven deletion on
-// this server's own clock.
-func storeMaintenance(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, closed func([]store.ScrubDay), lg *slog.Logger) {
+// tombstones past the window, applies membership-driven deletion on
+// this server's own clock, and notes since when each storage device has
+// been on the list.
+func storeMaintenance(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, listed func() ([]identity.Key, bool), closed func([]store.ScrubDay), lg *slog.Logger) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	var looked time.Time
@@ -1223,12 +1224,22 @@ func storeMaintenance(ctx context.Context, st *store.Store, active func(identity
 				lg.Warn("shares dropped from the index: their files are not on the disk", "checked", checked, "dropped", dropped)
 			}
 		}
-		storeTick(ctx, st, active, grace, closed, lg)
+		storeTick(ctx, st, active, grace, listed, closed, lg)
 	}
 }
 
 // storeTick is what the store's maintenance does every ten minutes.
-func storeTick(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, closed func([]store.ScrubDay), lg *slog.Logger) {
+func storeTick(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, listed func() ([]identity.Key, bool), closed func([]store.ScrubDay), lg *slog.Logger) {
+	// The storage devices of the list, each with the day this node first
+	// saw it there: a surplus share is given up on the word of those that
+	// have been on it for a week (surplus.Settled), and of no other.
+	if listed != nil {
+		if keys, ok := listed(); ok {
+			if err := st.NoteStorage(keys); err != nil {
+				lg.Warn("the list of storage devices not noted", "err", err)
+			}
+		}
+	}
 	if n, err := st.ExpirePartials(7 * 24 * time.Hour); err != nil {
 		lg.Warn("partial shares not expired", "err", err)
 	} else if n > 0 {
@@ -1329,6 +1340,21 @@ func (p *manifestPolicy) memberActive(k identity.Key) bool {
 	}
 	mem := m.MemberByKey(k)
 	return mem != nil && mem.Status == manifest.StatusActive
+}
+
+// storageListed is the storage devices of the list in force, which the
+// store keeps the days of. False with no list in hand: that is no reason
+// to forget who was on the last one.
+func (p *manifestPolicy) storageListed() ([]identity.Key, bool) {
+	m := p.rc.current()
+	if m == nil {
+		return nil, false
+	}
+	keys := make([]identity.Key, 0, len(m.Storage))
+	for _, s := range m.Storage {
+		keys = append(keys, s.Device)
+	}
+	return keys, true
 }
 
 // grace is the manifest's grace_days.

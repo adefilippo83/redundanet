@@ -315,10 +315,17 @@ an object has more complete shares than n, the hub hints at the holder
 with the most shares; that holder asks the other holders itself and gives
 its copy up only once every share number stays complete without it, each
 other holder believed for no more numbers than placement gives a server
-(`surplus.Releasable`). The hub weighs a hint by the same rule on its own
-table first, trying each holder of each number held twice, and sends one
+(`surplus.Releasable`). That bound is counted in servers of the list, so a
+holder takes the word only of the storage servers it has seen on the list
+for a week without a break (`surplus.Settled`, kept in its store by its
+own clock) and does not ask the others: a server new to the list, or back
+on it, is believed for nothing until then, however many of them the list
+names. The hub weighs a hint by the same rule on its own
+table first, on the servers it has itself seen on the list for a week,
+trying each holder of each number held twice, and sends one
 only when it passes: an object one server holds two numbers of, on a
-network of more servers than n, keeps its surplus copy unhinted. One
+network of more servers than n, keeps its surplus copy unhinted, and so
+does a copy that only a new server duplicates. One
 holder is sent at most 16 hints a minute, and an object is hinted, or
 weighed again, once an hour; a deleted one is not, since its copies go
 with the purge.
