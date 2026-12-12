@@ -4,23 +4,28 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
+	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
 )
 
-// `storage has|drop` work on this node's own share store, beside the
-// running agent: the index is SQLite in WAL mode, so a second process may
-// read and write it, and a removal bumps the census generation the agent
-// polls, so the hub learns of it within seconds. `drop` is the operator's
-// way to lose one share on purpose, which is how repair is drilled and
-// how a disk is freed by hand. Run it as the service user, so the files
-// it touches keep their owner.
+// `storage status|has|drop` work on this node's own share store, beside
+// the running agent: the index is SQLite in WAL mode, so a second process
+// may read and write it, and a removal bumps the census generation the
+// agent polls, so the hub learns of it within seconds. `status` says what
+// the store keeps and for how long: the retention lock it enforces, a
+// weaker one that waits, and what is waiting to be dropped. `drop` is the
+// operator's way to lose one share on purpose, which is how repair is
+// drilled and how a disk is freed by hand. Run it as the service user, so
+// the files it touches keep their owner.
 func runStorage(args []string) error {
 	if len(args) == 0 {
-		return errors.New("storage: a subcommand is needed: has, drop")
+		return errors.New("storage: a subcommand is needed: status, has, drop")
 	}
 	fs := flag.NewFlagSet("storage "+args[0], flag.ContinueOnError)
 	dir, _ := commonFlags(fs)
@@ -40,6 +45,11 @@ func runStorage(args []string) error {
 		disk = d
 	}
 	switch args[0] {
+	case "status":
+		if fs.NArg() != 0 {
+			return errors.New("usage: storage status [--storage-path DIR]")
+		}
+		return storageStatus(os.Stdout, disk, d, *floor)
 	case "has":
 		if fs.NArg() != 1 {
 			return errors.New("usage: storage has [--storage-path DIR] STORAGE_INDEX")
@@ -70,6 +80,54 @@ func runStorage(args []string) error {
 		return storageDrop(disk, d, *floor, owner, si, uint8(n), *reason)
 	}
 	return fmt.Errorf("storage: unknown subcommand %q", args[0])
+}
+
+// storageStatus prints the retention lock as the store's index holds it,
+// which is what the agent that serves the store last noted, and what the
+// store still holds only because its time has not come.
+func storageStatus(w io.Writer, disk, dataDir string, floorGB int64) error {
+	st, err := openStore(disk, dataDir, floorGB, nil)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	lock, err := st.Lock()
+	if err != nil {
+		return err
+	}
+	held, err := st.Held()
+	if err != nil {
+		return err
+	}
+	when := func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
+	if lock.Days == 0 {
+		fmt.Fprintln(w, "retention lock: none")
+	} else {
+		fmt.Fprintf(w, "retention lock: %d days, in force since %s\n", lock.Days, when(lock.Since))
+		fmt.Fprintln(w, "  nothing is dropped in less: a deleted object, a removed member's data, a surplus share, the newest root of each day")
+	}
+	switch {
+	case lock.Waiting && lock.NextDays == 0:
+		fmt.Fprintf(w, "  the manifest asks for no lock: this one stays in force until %s\n", when(lock.NextAt))
+	case lock.Waiting:
+		fmt.Fprintf(w, "  the manifest asks for %d days: this one stays in force until %s\n", lock.NextDays, when(lock.NextAt))
+	}
+	if lock.Day != 24*time.Hour {
+		fmt.Fprintf(w, "a day is %s on this device: its agent was started for a trial (--trial-day)\n", lock.Day)
+	}
+	kept := int(lock.DeletedKept() / lock.Day)
+	fmt.Fprintf(w, "deleted by their owners and still kept: %d objects, each for %d days", held.Deleted, kept)
+	if held.Deleted > 0 {
+		fmt.Fprintf(w, "; the first goes on %s", when(held.DeletedFirst.Add(lock.DeletedKept())))
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "members leaving or removed whose data is still kept: %d", held.Gone)
+	if held.Gone > 0 {
+		fmt.Fprintf(w, ", the first noted on %s", when(held.GoneFirst))
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "roots kept: %d\n", held.Roots)
+	return nil
 }
 
 func storageHas(disk, dataDir string, floorGB int64, si object.StorageIndex) error {

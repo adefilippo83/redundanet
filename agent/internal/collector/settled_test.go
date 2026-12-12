@@ -26,7 +26,7 @@ func TestSettledStorage(t *testing.T) {
 	a, b := key(21), key(22)
 	settled := func(what string, at time.Time, listed []identity.Key, want ...identity.Key) {
 		t.Helper()
-		got, err := p.settledStorage(at, listed)
+		got, err := p.settledStorage(at, listed, surplus.Settled)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,5 +101,51 @@ func TestNoSurplusHintOnTheWordOfAServerNewToTheList(t *testing.T) {
 	}
 	if h.StorageIndex[0] != 3 || h.Number != 0 || !named {
 		t.Fatalf("the hint: %+v", h)
+	}
+}
+
+// Under a retention lock the week is the lock's days: a holder gives a
+// share up on the word of no server listed for less, so the hub hints
+// none before. A hub started for a trial counts those days by the day it
+// was given; the hub looks at an object again an hour after it found
+// nothing to hint, so the trial's day here is two hours.
+func TestNoSurplusHintBeforeTheLocksDays(t *testing.T) {
+	for name, day := range map[string]time.Duration{"a day of 24 hours": 0, "a trial's day of two hours": 2 * time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			sw := newSchedulerWorld(t, []manifest.Hub{{Name: "hub"}}, nil)
+			sw.c.cfg.Day = day
+			if day == 0 {
+				day = 24 * time.Hour
+			}
+			sw.m.Network.RetentionLock = &manifest.RetentionLock{Days: 30}
+			d4 := key(15)
+			sw.m.Storage = append(sw.m.Storage, manifest.StorageDevice{Member: "alice", Device: d4, Name: "d4"})
+			all := []identity.Key{falcon, spare, third, d4}
+			sw.online(100<<30, all...)
+			sw.report(falcon, 1, share(3, 0, alice), share(3, 1, alice))
+			sw.report(spare, 1, share(3, 2, alice))
+			sw.report(third, 1, share(3, 3, alice))
+			sw.report(d4, 1, share(3, 0, alice))
+			tick := func(after time.Duration) []sent {
+				t.Helper()
+				sw.advance(after)
+				sw.online(100<<30, all...)
+				sw.c.Schedule(context.Background())
+				return sw.hints()
+			}
+			if hints := tick(25 * time.Hour); len(hints) != 0 {
+				t.Fatalf("hinted on the word of a server the hub saw on the list this tick: %+v", hints)
+			}
+			// Past the week, which is enough without a lock.
+			if hints := tick(8 * day); len(hints) != 0 {
+				t.Fatalf("hinted eight days on, under a lock of thirty: %+v", hints)
+			}
+			if hints := tick(22*day - 90*time.Minute); len(hints) != 0 {
+				t.Fatalf("hinted short of the lock's days: %+v", hints)
+			}
+			if hints := tick(2 * time.Hour); len(hints) != 1 || hints[0].to != falcon {
+				t.Fatalf("the lock's days on: %+v", hints)
+			}
+		})
 	}
 }

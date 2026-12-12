@@ -53,11 +53,11 @@ The join form opens an issue; the workflow validates it and opens the pull reque
 
 ## A member leaving
 
-Set `status: leaving` with `leaving_since: YYYY-MM-DD`, raise the revision, sign, merge. Servers note the time and purge that member's shares and roots once `grace_days` (30 by default) have run on their own clocks with the manifest still saying so; a member who reappears as active before that clears the note. Remove the entry after the grace period. The repository's history keeps every revision.
+Set `status: leaving` with `leaving_since: YYYY-MM-DD`, raise the revision, sign, merge. Servers note the time and purge that member's shares and roots once `grace_days` (30 by default; the days of [the retention lock](#the-retention-lock) when the manifest sets one with more) have run on their own clocks with the manifest still saying so; a member who reappears as active before that clears the note. Remove the entry after the grace period. The repository's history keeps every revision.
 
 ## A member's phrase was disclosed
 
-Whoever holds the phrase can certify a device and read that member's backups, so the member key has to stop working now, not after a grace period. Do not mark the member `leaving`: a leaving member can still read. Remove the member's entry under `members:` and their entries under `storage:`, raise the revision, sign, merge; within five minutes every server and hub refuses every device under that key, and the servers purge the member's shares and roots after `grace_days`. Check the status page first for what the member's nodes hold: shares on a node you remove are repaired elsewhere once the hub stops counting it.
+Whoever holds the phrase can certify a device and read that member's backups, so the member key has to stop working now, not after a grace period. Do not mark the member `leaving`: a leaving member can still read. Remove the member's entry under `members:` and their entries under `storage:`, raise the revision, sign, merge; within five minutes every server and hub refuses every device under that key, and the servers purge the member's shares and roots after `grace_days`, or after the days of [the retention lock](#the-retention-lock) when the manifest sets one with more. Check the status page first for what the member's nodes hold: shares on a node you remove are repaired elsewhere once the hub stops counting it.
 
 The member then starts over with a new phrase (`redundanet reset`, `sudo redundanet3 node reset`; [install.md](install.md), "Starting over") and sends a new join request, which you admit like any other. Merge the removal before that request arrives: the validator refuses a member name that is still in the manifest.
 
@@ -96,6 +96,54 @@ network:
 - `grace_days`: how long servers keep a leaving member's data. Deletion waits for it on every server's own clock, which is also the time a signed manifest nobody merged would be noticed.
 - `min_version`: the lowest agent version admitted. The self-updater installs a release that satisfies it, so raise it only to a version the index already carries on the `stable` channel. A device on which that version failed probation tries it once more for each manifest revision signed while `min_version` requires it, also when it was waiting for `redundanet update retry`: raising the revision is how you ask every device again.
 - `signature_max_age_days` (90 by default): re-sign before it runs out, even with no change, or new devices wait.
+
+## The retention lock
+
+A manifest can say that storage servers drop nothing in less than a number of days, whoever asks:
+
+```yaml
+network:
+  retention_lock:
+    days: 90
+```
+
+`days` is between 30 and 365; `validate` refuses any other number, and the key written in any other shape (with nothing under it, with a second key) is an error, not "no lock". The live network's manifest does not set it. While a manifest sets it, every storage server follows four rules. Each is a rule it already has, with the lock's days in the place of a shorter time:
+
+- **A deleted object** is dropped that many days after the server took the owner's delete token, not 30. The owner's devices read it and can bring it back all that time.
+- **A removed member's data** goes that many days after the server noted that the member was leaving or no longer listed. A `grace_days` below the lock's days is not used; a longer one stays what it is.
+- **A surplus share** is given up only on the word of storage servers this server has seen in the manifest for that many days without a break, where a server without a lock asks for a week. The hub weighs its hints by the manifest's lock in the same way.
+- **Roots.** A device's root is how a restore finds that device's snapshots, and a server keeps the newest one with the ten versions before it. Under a lock it also keeps the newest root it received on each day, UTC, for the lock's days, so a device that writes many roots in a row does not push out those of the days before.
+
+What a server does of its own accord does not change: it still removes a share that fails its check or cannot be read, and an upload that was never finished.
+
+A revision that sets the lock, or raises `days`, is enforced by each server as it applies the revision, also for what was already waiting to be dropped: an object deleted 29 days before a lock of 90 stays 61 more. A revision that lowers `days`, or takes the key out, is enforced by each server only once the days of the lock in force have run on that server's own clock, counted from when it first saw the weaker value asked for. Until then it goes on with the lock it has. A revision that asks again for the lock in force ends the wait, and one that asks for yet another weaker value starts the wait again from that moment. The server keeps what it enforces and what it waits for in its index, beside the shares, so a restart or an update of the agent changes nothing. So a lock is quick to raise and slow to lower, and a number raised by mistake stays for that many days; that is why there is no "never" and no more than 365.
+
+What a storage server enforces and holds, as the service user beside the running agent:
+
+```bash
+sudo -u redundanet3 /var/lib/redundanet3/bin/redundanet storage status --storage-path /mnt/storage
+```
+
+```
+retention lock: 90 days, in force since 2026-12-20 10:00 UTC
+  nothing is dropped in less: a deleted object, a removed member's data, a surplus share, the newest root of each day
+  the manifest asks for 30 days: this one stays in force until 2027-03-20 10:00 UTC
+deleted by their owners and still kept: 1204 objects, each for 90 days; the first goes on 2027-01-15 08:00 UTC
+members leaving or removed whose data is still kept: 0
+roots kept: 57
+```
+
+**The order of a rollout.** An agent from before the lock refuses a manifest that carries the key, as it refuses any key it does not know, and goes on with the revision it had. So every device runs a release that knows the key before a revision sets it, laptops as well as storage servers. The status page lists each device's version. Raising `min_version` to that release in a revision before the one that sets the lock asks every device's updater for it; it does not keep an older device out, so the versions on the status page are what to go by. A device that was off when the lock was set refuses that revision until it has updated itself, and then applies it.
+
+**What it does not do.**
+
+- It keeps shares for a time; it does not take a network back from whoever holds an operator key and signs its revisions.
+- Whoever is root on a storage server can delete its files, and whoever sets its clock moves its days. Each server counts on its own clock.
+- Disks fill sooner. What members delete, and every old copy after a change of encoding, stays the lock's days and counts as stored all that time; a storage server that joins frees no space on the others until they have seen it for the lock's days.
+- It opens nothing: a member who loses the phrase loses the data as before.
+- The roots of earlier days are kept, and a restore is still given the newest root of each device: there is no command yet to restore from an earlier one.
+
+**Trying it without waiting a month.** `redundanet agent --trial-day 10m` and `redundanet hub --trial-day 10m` take a day to be ten minutes, from one second to 24 hours, for everything a storage server keeps for a number of days: the 7 days before a delete token is taken, the 30 days after it, the grace, the week or the lock's days on the list, the lock and its wait, and the day a root belongs to. A short day drops data early, so there are three guards. The flag is refused on the network built into the binary. A store keeps the day it counts by from the first time an agent opens it, and does not open with a shorter one: an agent started with `--trial-day` on a store that has counted in days of 24 hours logs `storage unavailable` and serves no shares until it is started without the flag, and a longer day than the store's is taken, since it only makes every wait longer. And the agent warns at every start, while `storage status` says `a day is 10m0s on this device`. The flag is for a network and a disk made to try these waits.
 
 ## Releases
 
@@ -147,7 +195,7 @@ sudo -u redundanet3 /var/lib/redundanet3/bin/redundanet storage drop --storage-p
 
 The census reports the loss within seconds and the hub issues a task at once. `redundanet object check CAP` from any device of the owner prints the storage index and the holders to pick from.
 
-The other way round, an object with more complete shares than n (a server that came back after its shares were made again elsewhere) shows as "with surplus" on the status page. The hub hints at one holder, which asks the others itself and gives its copy up once every share number stays complete without it. A holder takes the word only of storage servers it has seen in the manifest for a week without a break, and the hub hints on those alone. So for a week after a storage server is added to the manifest, or put back on it, the copies it duplicates stay where they are, and no surplus is given up at all in the first week after the servers update to the release that brought this rule. Nothing is lost by it: surplus is disk space, not data.
+The other way round, an object with more complete shares than n (a server that came back after its shares were made again elsewhere) shows as "with surplus" on the status page. The hub hints at one holder, which asks the others itself and gives its copy up once every share number stays complete without it. A holder takes the word only of storage servers it has seen in the manifest for a week without a break, and the hub hints on those alone. So for a week after a storage server is added to the manifest, or put back on it, the copies it duplicates stay where they are, and no surplus is given up at all in the first week after the servers update to the release that brought this rule. Under [a retention lock](#the-retention-lock) the week is the lock's days. Nothing is lost by it: surplus is disk space, not data.
 
 ## Diagnostics from a member
 

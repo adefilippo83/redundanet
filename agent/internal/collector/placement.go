@@ -12,7 +12,6 @@ import (
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
-	"github.com/adefilippo83/redundanet/agent/internal/surplus"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
 )
 
@@ -1049,7 +1048,8 @@ func (p *placement) usageWithData(old *manifest.Encoding, counting bool) (bytes,
 
 // settledStorage keeps since when each storage server of the list has
 // been on it without a break, as this hub saw the list, and says which
-// have been for surplus.Settled: the ones whose word a holder takes when
+// have been for age (surplus.SettledFor: the week, or the days of the
+// manifest's retention lock): the ones whose word a holder takes when
 // it weighs a release, so the ones a hint is weighed on. A server new to
 // the list is noted with the time; one no longer on it is forgotten, and
 // starts again if it comes back. The table is read once and written only
@@ -1057,7 +1057,7 @@ func (p *placement) usageWithData(old *manifest.Encoding, counting bool) (bytes,
 // the servers and no query. What it writes is no table a computation
 // reads, so a computation that was current stays so. Called with the
 // collector's lock.
-func (p *placement) settledStorage(now time.Time, listed []identity.Key) (map[identity.Key]bool, error) {
+func (p *placement) settledStorage(now time.Time, listed []identity.Key, age time.Duration) (map[identity.Key]bool, error) {
 	if p.listed == nil {
 		rows, err := p.db.Query(`SELECT device, since FROM listed`)
 		if err != nil {
@@ -1091,7 +1091,7 @@ func (p *placement) settledStorage(now time.Time, listed []identity.Key) (map[id
 		switch {
 		case !ok:
 			added = append(added, k)
-		case now.Sub(since) >= surplus.Settled:
+		case now.Sub(since) >= age:
 			settled[k] = true
 		}
 	}

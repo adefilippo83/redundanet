@@ -33,7 +33,7 @@ func TestTheMaintenanceNotesTheStorageList(t *testing.T) {
 	var list []identity.Key
 	have := false
 	tick := func() {
-		storeTick(context.Background(), st, nil, nil, func() ([]identity.Key, bool) { return list, have }, nil, lg)
+		storeTick(context.Background(), st, nil, nil, func() ([]identity.Key, bool) { return list, have }, nil, nil, lg)
 	}
 	settled := func(what string, want bool) {
 		t.Helper()
