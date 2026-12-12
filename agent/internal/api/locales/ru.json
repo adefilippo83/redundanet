@@ -87,6 +87,8 @@
   "issue.update.button": "Установить %s",
   "issue.noservice.title": "Агент не установлен как служба",
   "issue.noservice.text": "Он работает, только пока открыт этот терминал. Команда redundanet service install запускает его при входе в систему.",
+  "issue.nolinger.title": "Агент останавливается, когда вы выходите из системы",
+  "issue.nolinger.text": "Служба работает, только пока вы вошли в систему на этом компьютере, потому что для вашего пользователя выключен lingering. Команда redundanet service install подскажет, как его включить.",
 
   "tile.backup": "Последняя копия",
   "tile.backup.detail": "Файлов: %d · Размер: %s",

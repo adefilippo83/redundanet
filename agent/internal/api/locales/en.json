@@ -87,6 +87,8 @@
   "issue.update.button": "Install %s",
   "issue.noservice.title": "The agent is not installed as a service",
   "issue.noservice.text": "It runs only while this terminal is open. The command redundanet service install starts it at login.",
+  "issue.nolinger.title": "The agent stops when you log out",
+  "issue.nolinger.text": "The service runs only while you are logged in to this computer, because lingering is off for your user. The command redundanet service install says how to turn it on.",
 
   "tile.backup": "Last backup",
   "tile.backup.detail": "Files: %d · Size: %s",

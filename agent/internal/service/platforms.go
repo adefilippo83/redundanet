@@ -143,12 +143,11 @@ func installSystemd(s Spec) (string, error) {
 	if _, err := run("systemctl", "--user", "enable", "--now", s.label()+".service"); err != nil {
 		return p, err
 	}
-	// Linger keeps the user's services running with nobody logged in. It
-	// may need a polkit prompt; a failure is reported, not fatal.
-	if u := os.Getenv("USER"); u != "" {
-		if out, err := run("loginctl", "enable-linger", u); err != nil {
-			return p, fmt.Errorf("installed and started, but lingering could not be enabled, so the service stops at logout: %s", strings.TrimSpace(out))
-		}
+	// Lingering keeps the service running with nobody logged in. Where it
+	// is refused the service is installed and running all the same: the
+	// caller gets the path and a *LingerError that says what is missing.
+	if err := EnableLinger(); err != nil {
+		return p, err
 	}
 	return p, nil
 }
@@ -179,6 +178,9 @@ func statusSystemd(s Spec) Status {
 	out, _ := exec.Command("systemctl", "--user", "is-active", s.label()+".service").Output()
 	st.Running = strings.TrimSpace(string(out)) == "active"
 	st.Detail = strings.TrimSpace(string(out))
+	if on, known := lingers(lingerUser()); known && !on {
+		st.StopsAtLogout = true
+	}
 	return st
 }
 

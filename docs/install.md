@@ -40,6 +40,14 @@ Apple silicon is tested on the live network; the Intel build passes the test sui
 
 The service is a systemd user unit with lingering, so it runs while you are logged out too. The data directory is `~/.config/redundanet` (or `$XDG_CONFIG_HOME/redundanet`); the service log is in the user journal (`journalctl --user -u redundanet.service`). A headless machine that contributes disk is a storage node: next section.
 
+**Lingering on a machine without polkit.** Lingering is what keeps a user's services running after logout. A user may ask for their own, and the login manager puts the question to polkit; on a machine without it, such as a minimal Debian or most containers, it refuses with `Could not enable linger: Access denied`. The service is then installed and running, and stops when you log out. The installer and `redundanet setup` say so and go on, `redundanet service install` says so and exits 1, and each names the command that mends it, which needs no package and is run once as root:
+
+```bash
+loginctl enable-linger YOUR-USER-NAME
+```
+
+With polkit installed instead (`polkitd` on Debian and Ubuntu), running `redundanet setup` or `redundanet service install` again turns lingering on. Until one of the two is done, `redundanet service status` has `"stops_at_logout": true`, `redundanet status` and the page say that the agent stops when you log out, and nothing else is different.
+
 ## Linux storage node: one line and a pairing code
 
 A storage node contributes disk and runs the agent as a system service, headless, under its own user. The phrase never reaches the node: a device of yours certifies it through a one-time code. With the storage disk mounted, as root on the node:

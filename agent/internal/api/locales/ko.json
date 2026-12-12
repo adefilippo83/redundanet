@@ -87,6 +87,8 @@
   "issue.update.button": "%s 설치",
   "issue.noservice.title": "에이전트가 서비스로 설치되어 있지 않습니다",
   "issue.noservice.text": "이 터미널이 열려 있는 동안에만 실행됩니다. redundanet service install 명령을 실행하면 로그인할 때 시작됩니다.",
+  "issue.nolinger.title": "로그아웃하면 에이전트가 멈춥니다",
+  "issue.nolinger.text": "사용자 계정의 lingering이 꺼져 있어, 이 컴퓨터에 로그인해 있는 동안에만 서비스가 실행됩니다. redundanet service install 명령을 실행하면 켜는 방법을 알려 줍니다.",
 
   "tile.backup": "마지막 백업",
   "tile.backup.detail": "파일: %d · 크기: %s",

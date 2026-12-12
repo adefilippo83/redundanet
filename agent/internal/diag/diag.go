@@ -542,6 +542,9 @@ func text(s Summary) string {
 	}
 	if sv := s.Service; sv != nil {
 		p("service: installed %v, running %v %s\n", sv.Installed, sv.Running, sv.Detail)
+		if sv.StopsAtLogout {
+			p("service: stops when its user logs out (lingering is off)\n")
+		}
 	}
 	if m := s.Manifest; m != nil {
 		p("manifest on disk: revision %d, %s, %d hubs, %d members, %d storage devices, signed %s\n", m.Revision, m.Encoding, m.Hubs, m.Members, m.Storage, m.SignedAt.UTC().Format("2006-01-02"))
