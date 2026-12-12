@@ -21,7 +21,25 @@ import (
 // believed for nothing for a week, and neither is one that left it and
 // came back. A holder keeps the days by its own clock, and the hub by
 // its own, so as not to hint a copy no holder would give up.
-const Settled = 7 * 24 * time.Hour
+const (
+	SettledDays = 7
+	Settled     = SettledDays * 24 * time.Hour
+)
+
+// SettledFor is Settled on a network whose manifest sets a retention lock
+// of lockDays (0 for none): the lock's days when they are more than the
+// week, since under a lock a share is given up on the word of no server
+// that has been listed for less. day is how long a day is taken to be: 24
+// hours when zero, less on a hub started for a trial. A holder applies the
+// same from its own store (store.ListedFor), which also knows a lock that
+// was lowered and still waits; the hub goes by the manifest, and a hint
+// it sends too early is one the holder refuses.
+func SettledFor(lockDays int, day time.Duration) time.Duration {
+	if day <= 0 {
+		day = 24 * time.Hour
+	}
+	return time.Duration(max(SettledDays, lockDays)) * day
+}
 
 // Releasable decides whether a node may give up its copy of share number
 // n of an object with total share numbers, on a network of servers

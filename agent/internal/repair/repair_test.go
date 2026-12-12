@@ -445,12 +445,29 @@ func TestRepairWithoutTheOwner(t *testing.T) {
 		}
 	}
 
-	// A week later every server has been on the list long enough. The
-	// hub hints at the holder with the most shares, which confirms with
-	// the others and gives its copy up; the object is back to one share
-	// per node.
+	// Under a retention lock of thirty days the week is not enough: the
+	// holder, asked a week on, still keeps its copy, and says the lock is
+	// why. The lock is told to every node's store, as a revision that
+	// sets it would be.
+	for _, n := range g.nodes {
+		if _, err := n.store.ApplyLock(30); err != nil {
+			t.Fatal(err)
+		}
+	}
 	g.advance(surplus.Settled)
-	eventually(t, 30*time.Second, "the nodes to count again a week later", func() bool {
+	if err := holder.worker.release(ctx, hint); err == nil || !strings.Contains(err.Error(), "less than 30 days, the days of the retention lock") {
+		t.Fatalf("a copy given up a week on, under a lock of thirty days: %v", err)
+	}
+	if p, err := holder.store.Has(members[0].key, si); err != nil || p == nil || len(p.Complete) != 2 {
+		t.Fatalf("the holder's shares after the refusal under the lock: %+v %v", p, err)
+	}
+
+	// The lock's days later every server has been on the list long
+	// enough. The hub hints at the holder with the most shares, which
+	// confirms with the others and gives its copy up; the object is back
+	// to one share per node.
+	g.advance(23 * 24 * time.Hour)
+	eventually(t, 30*time.Second, "the nodes to count again thirty days later", func() bool {
 		o, ok := g.object(si)
 		return ok && o.Surplus == 1 && o.Spread == 3
 	})

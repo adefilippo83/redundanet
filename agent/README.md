@@ -31,7 +31,7 @@ The binary, package by package:
 | `internal/portmap` | PCP, NAT-PMP and UPnP port mapping, from the spike; the three kinds of UPnP gateway are looked for side by side; `External` and `Upstream` ask the router for its outside address and whether anything answers PCP at its well-known address, opening nothing | Done |
 | `internal/ratelimit` | The bandwidth caps (RFC F8): one limit for what the device sends and one for what it receives, in kilobytes per second, 0 for none; a token bucket with a second's worth of burst | Done, with tests |
 | `internal/object` | The native engine's format (RFC 0001, phase 2, M1): segments, the convergent key and storage index, AES-256-GCM per segment, Reed-Solomon shares, BLAKE3 share roots, the signed deterministic descriptor, read and verify capabilities, the two-pass encoder, the verifying decoder and the share stream layout; pure, pinned by known-answer tests | Done, with tests |
-| `internal/store` | A storage node's share store (phase 2, M2): share files in the object format, the SQLite index keyed by owner and storage index (a second owner under an index is refused until `AcceptSecondOwners`, which the agent calls on its first run as the installed version, never as an update candidate on probation), partial and complete states with resume, usage per owner, the free-space floor, root records, the census delta, the scrub, the daily look for index rows whose file is not on the disk (dropped and told to the census; nothing is dropped without the marker or when more than a quarter of the index is missing), the marker that ties the store to its disk, and the server's half of deletion (M5): delete tokens applied past the 7-day immunity on the server's own clock, tombstones purged after the 30-day window with the record kept, undelete within it, the per-owner listing, membership-driven deletion after the grace period, the scrub's counts for each day and the inventory with a hash over each member's list | Done, with tests |
+| `internal/store` | A storage node's share store (phase 2, M2): share files in the object format, the SQLite index keyed by owner and storage index (a second owner under an index is refused until `AcceptSecondOwners`, which the agent calls on its first run as the installed version, never as an update candidate on probation), partial and complete states with resume, usage per owner, the free-space floor, root records, the census delta, the scrub, the daily look for index rows whose file is not on the disk (dropped and told to the census; nothing is dropped without the marker or when more than a quarter of the index is missing), the marker that ties the store to its disk, and the server's half of deletion (M5): delete tokens applied past the 7-day immunity on the server's own clock, tombstones purged after the 30-day window with the record kept, undelete within it, the per-owner listing, membership-driven deletion after the grace period, the retention lock that lengthens each of those waits to its days and makes a weaker lock wait as long (`lock.go`), the scrub's counts for each day and the inventory with a hash over each member's list | Done, with tests |
 | `internal/repair` | The node side of repair without the owner (phase 2, M5): a worker that takes the hub's signed task, fetches the descriptor and k shares from the holders (its own store for shares it holds), regenerates the missing numbers without the key, checks them against the signed share roots and stores them where the task says (its own store when the task names it), then reports; and the surplus release, given up only after confirming with the other holders directly that every share number stays accounted for, each holder counted for no more share numbers than placement gives one server | Done, with tests |
 | `internal/shareproto` | The storage protocol between devices: one stream per request, CBOR messages, blocks streamed; the server applies the RFC's checks in order, the client resumes a share from where the server stopped; `has` and `get` name the owner whose object they are about, and a request without one is answered as a version before the field expects; roots travel as signed envelopes; a device reaches its own server over the local opener, in process, so a storage node never dials itself; `view` and `act` (`remote.go`) are what every device, storage node or not, answers a device of its own member: its status, and one of the actions the agent names | Done, with tests through a real hub |
 | `internal/engine` | The client engine (phase 2, M3): the RFC's `Engine` interface, its native implementation over the storage protocol (spool and dedup, where a server's word that an object is stored counts only with the owner-signed descriptor and for no more shares than placement gives one server, one encoding pass feeding a stream per share, placement across members with the small-network doubling and a retry on a refusal, verified reads and ranges, check and the owner's repair, roots sealed under the member's root key and confirmed by a majority of servers, a reading of the roots that says whether it is sure (enough answers, and this device's own root not older than the one it confirmed), delete tokens to every server, the per-member listing, reads of a tombstoned object within the window, and a cache whose word is probed on the servers once it is six days old) and a fake with the same contract for the jobs' tests | Done, with tests |
@@ -85,11 +85,13 @@ redundanet network join [descriptor|invite]
 redundanet network status [--refresh]
 
 redundanet hub   [--network NAME] [--udp :4433] [--tcp :4443] [--status 127.0.0.1:4480]
-                 [--channel stable|early] [--no-update]
+                 [--channel stable|early] [--no-update] [--trial-day 10m]
 redundanet agent [--network NAME] [--connect DEVICEKEY,...] [--portmap] [--tcp-only] [--storage-path DIR] [--storage-floor-gb N]
+                 [--trial-day 10m]
     Without an identity it serves the local page alone, with the setup
     wizard, and continues as the agent once the page or the CLI made one.
 redundanet object put|get|has|check|repair|delete [--network NAME] FILE|CAP
+redundanet storage status [--storage-path DIR]
 redundanet storage has|drop [--storage-path DIR] [--owner MEMBER_KEY] STORAGE_INDEX [SHARE_NUMBER]
 redundanet backup add NAME FOLDER... | remove NAME | list | run [NAME] | verify | cleanup [--dry-run] [--force] | rebalance
 redundanet backup limit [--upload KBPS] [--download KBPS]   # bandwidth caps on this device's mesh traffic, 0 for none
@@ -243,6 +245,27 @@ server that finds a member leaving or unlisted notes the time and purges
 their shares and roots only once the manifest's `grace_days` have run on
 its own clock with the manifest still saying so; a member who reappears
 clears the note.
+A manifest may set `network.retention_lock: {days: N}`, N from 30 to 365
+(`manifest.RetentionLock`; the key in any other shape is a parse error).
+A storage server then drops nothing in less than N days, and the whole of
+it is in `internal/store` (`lock.go`), so no caller can forget it: the
+tombstone window is N days (`PurgeTombstones`), a grace below N is N
+(`ApplyMembership`), the week of `surplus.Settled` is N days
+(`ListedFor`; the hub asks `surplus.SettledFor` of the manifest), and
+`PutRoot` keeps, beside the newest root and the ten versions before it,
+the newest root received on each day for N days. `ApplyLock` is told what
+the manifest asks at the agent's start, with every revision applied and
+at every tick of the maintenance, before anything is dropped: more days
+are enforced at once, also for what already waits; fewer, or none, wait
+the days in force on the store's own clock from when they were first
+asked, in the one-row table `retention`, and a manifest that asks again
+for the lock in force ends the wait. `storage status` prints it.
+`--trial-day` on `agent` and `hub` (`store.Config.Day`,
+`collector.Config.Day`) takes a day to be shorter for all of these and
+for the immunity. It is refused on the network built into the binary,
+and a store keeps the day it counts by in the same table and does not
+open with a shorter one (`store.ErrDay`), so the flag works on a store
+made for a trial and on no other.
 A k-of-n change is declared in the manifest as `encoding_transition:
 {from, to, deadline}` beside the new `encoding`; `validate` refuses a
 transition whose `to` is not the encoding and warns once the deadline

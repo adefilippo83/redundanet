@@ -82,7 +82,7 @@ func settle(t *testing.T, c *Collector, now time.Time, m *manifest.Manifest) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, err := c.pl.settledStorage(now.Add(-surplus.Settled), keys); err != nil {
+	if _, err := c.pl.settledStorage(now.Add(-surplus.Settled), keys, surplus.Settled); err != nil {
 		t.Fatal(err)
 	}
 }

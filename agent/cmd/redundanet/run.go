@@ -218,6 +218,7 @@ func runHub(args []string) error {
 	noUpdate := fs.Bool("no-update", false, "do not check for releases")
 	probation := fs.Bool("probation", false, "run as an update candidate: report on stdout when healthy, for the supervising hub")
 	probationPeers := fs.String("probation-peers", "", "device keys the previous hub had; the candidate passes when they are back: all of them, or after 30 s every storage device among them and at least half of all")
+	trialDay := fs.Duration("trial-day", 0, trialDayUsage)
 	verbose := fs.Bool("v", false, "debug logging")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -226,6 +227,9 @@ func runHub(args []string) error {
 	defer stop()
 	rc, err := loadRuntime(ctx, *dir, *network, *mPath, *sigPath, *verbose, nil)
 	if err != nil {
+		return err
+	}
+	if err := checkTrialDay(*trialDay, rc.state.Network, rc.log); err != nil {
 		return err
 	}
 	if rc.current().HubByKey(rc.device) == nil {
@@ -271,7 +275,7 @@ func runHub(args []string) error {
 		bctx, cancel := context.WithCancel(ctx)
 		col, err := collector.New(collector.Config{Device: rc.device, Signer: hubKey, Manifest: rc.current, Path: filepath.Join(rc.dataDir, "census.json"),
 			Placement: filepath.Join(rc.dataDir, "placement.sqlite"), Started: rc.started, Log: rc.log,
-			Pair: pairRelay, Revocations: revocations})
+			Pair: pairRelay, Revocations: revocations, Day: *trialDay})
 		if err != nil {
 			cancel()
 			return nil, err
@@ -552,6 +556,7 @@ func runAgent(args []string) error {
 	noRemote := fs.Bool("no-remote", false, "do not answer the member's other devices: no status and no action from afar")
 	probation := fs.Bool("probation", false, "run as an update candidate: report on stdout when healthy, for the supervising agent")
 	probationPeers := fs.String("probation-peers", "", "device keys the previous agent had sessions with; the candidate passes when it reaches them: all, or after 30 s at least half of all and at least half of the storage devices among them")
+	trialDay := fs.Duration("trial-day", 0, trialDayUsage)
 	verbose := fs.Bool("v", false, "debug logging")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -578,6 +583,10 @@ func runAgent(args []string) error {
 		ep   *transport.Endpoint
 	)
 	current := func() *transport.Endpoint { epMu.Lock(); defer epMu.Unlock(); return ep }
+	// A storage device's store, once it is open: a revision that sets or
+	// raises the retention lock is told to it as it is applied, not at the
+	// next tick of its maintenance.
+	var locked atomic.Pointer[store.Store]
 	rc, err := loadRuntime(ctx, *dir, *network, *mPath, *sigPath, *verbose, func(man *manifest.Manifest) {
 		if e := current(); e != nil {
 			e.Recheck()
@@ -585,8 +594,14 @@ func runAgent(args []string) error {
 			// one more is dialled now, not at the agent's next start.
 			e.SetHubs(hubAddrs(man))
 		}
+		if s := locked.Load(); s != nil {
+			_, _ = s.ApplyLock(man.LockDays())
+		}
 	})
 	if err != nil {
+		return err
+	}
+	if err := checkTrialDay(*trialDay, rc.state.Network, rc.log); err != nil {
 		return err
 	}
 	var (
@@ -607,7 +622,11 @@ func runAgent(args []string) error {
 		if disk == "" {
 			disk = rc.dataDir
 		}
-		st, err = openStore(disk, rc.dataDir, *storageFloor, rc.log)
+		day := 24 * time.Hour
+		if *trialDay != 0 {
+			day = *trialDay
+		}
+		st, err = openStoreDay(disk, rc.dataDir, *storageFloor, day, rc.log)
 		if err != nil {
 			storeErr = err.Error()
 			rc.log.Error("storage unavailable: this device will not serve shares until the disk is back", "disk", disk, "err", err)
@@ -615,7 +634,16 @@ func runAgent(args []string) error {
 			defer st.Close()
 			acceptSecondOwners(st, *probation, rc.log)
 			pol := &manifestPolicy{rc: rc}
-			go storeMaintenance(ctx, st, pol.memberActive, pol.grace, pol.storageListed, func(days []store.ScrubDay) {
+			// The retention lock of the manifest in hand, before a share
+			// is served or a root taken; then with every revision applied
+			// and at every tick.
+			if days, ok := pol.lockDays(); ok {
+				if _, err := st.ApplyLock(days); err != nil {
+					rc.log.Warn("the retention lock not noted", "err", err)
+				}
+			}
+			locked.Store(st)
+			go storeMaintenance(ctx, st, pol.memberActive, pol.grace, pol.storageListed, pol.lockDays, func(days []store.ScrubDay) {
 				if f := daysClosed.Load(); f != nil {
 					(*f)(days)
 				}
@@ -1186,6 +1214,14 @@ func acceptSecondOwners(st *store.Store, probation bool, lg *slog.Logger) {
 // must exist, which the store checks; its redundanet3 directory is ours to
 // create.
 func openStore(disk, dataDir string, floorGB int64, lg *slog.Logger) (*store.Store, error) {
+	return openStoreDay(disk, dataDir, floorGB, 0, lg)
+}
+
+// openStoreDay opens the store with the day it counts by: the agent's, 24
+// hours or what --trial-day gave it, which the store keeps and never
+// takes a shorter one after; zero, from a command beside the agent, is
+// the day the store has.
+func openStoreDay(disk, dataDir string, floorGB int64, day time.Duration, lg *slog.Logger) (*store.Store, error) {
 	if fi, err := os.Stat(disk); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("%s is not a directory", disk)
 	}
@@ -1193,16 +1229,39 @@ func openStore(disk, dataDir string, floorGB int64, lg *slog.Logger) (*store.Sto
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
-	return store.Open(store.Config{Root: root, RecordPath: filepath.Join(dataDir, "storage-id"), Floor: floorGB << 30, Log: lg})
+	return store.Open(store.Config{Root: root, RecordPath: filepath.Join(dataDir, "storage-id"), Floor: floorGB << 30, Day: day, Log: lg})
+}
+
+const trialDayUsage = "for a trial, on a network that is not the one built in: how long a day is taken to be for everything a storage device keeps for a number of days, as 10m; 24 hours when not given"
+
+// checkTrialDay refuses --trial-day where it would cost anyone data. A
+// short day shortens every wait a storage device keeps data for (the
+// immunity, the 30 days after a deletion, the grace, the retention lock),
+// so it is for a network made to try those waits, never for the one this
+// binary was built for; and the device says at every start that it runs
+// with one.
+func checkTrialDay(day time.Duration, network string, lg *slog.Logger) error {
+	if day == 0 {
+		return nil
+	}
+	if day < time.Second || day > 24*time.Hour || day%time.Second != 0 {
+		return errors.New("--trial-day: a whole number of seconds, from 1s to 24h")
+	}
+	if d, err := builtinDescriptor(); err == nil && d.Network == network {
+		return fmt.Errorf("--trial-day is refused on the network %q, which this binary was built for: a short day would drop its data early", network)
+	}
+	lg.Warn("started for a trial: a day is shorter than 24 hours for everything kept for a number of days. Not for data anyone needs", "day", day)
+	return nil
 }
 
 // storeMaintenance drops the index rows whose file is gone (once a day),
 // expires stale partial shares, scrubs complete ones at
 // a rate that covers the store about once a month, purges the shares of
 // tombstones past the window, applies membership-driven deletion on
-// this server's own clock, and notes since when each storage device has
-// been on the list.
-func storeMaintenance(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, listed func() ([]identity.Key, bool), closed func([]store.ScrubDay), lg *slog.Logger) {
+// this server's own clock, notes since when each storage device has
+// been on the list, and tells the store the retention lock the manifest
+// asks for.
+func storeMaintenance(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, listed func() ([]identity.Key, bool), lock func() (int, bool), closed func([]store.ScrubDay), lg *slog.Logger) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
 	var looked time.Time
@@ -1224,12 +1283,22 @@ func storeMaintenance(ctx context.Context, st *store.Store, active func(identity
 				lg.Warn("shares dropped from the index: their files are not on the disk", "checked", checked, "dropped", dropped)
 			}
 		}
-		storeTick(ctx, st, active, grace, listed, closed, lg)
+		storeTick(ctx, st, active, grace, listed, lock, closed, lg)
 	}
 }
 
 // storeTick is what the store's maintenance does every ten minutes.
-func storeTick(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, listed func() ([]identity.Key, bool), closed func([]store.ScrubDay), lg *slog.Logger) {
+func storeTick(ctx context.Context, st *store.Store, active func(identity.Key) bool, grace func() time.Duration, listed func() ([]identity.Key, bool), lock func() (int, bool), closed func([]store.ScrubDay), lg *slog.Logger) {
+	// The retention lock first, so that nothing below drops what a lock
+	// set since the last tick keeps. Also the moment a weaker lock that
+	// has waited its time comes into force.
+	if lock != nil {
+		if days, ok := lock(); ok {
+			if _, err := st.ApplyLock(days); err != nil {
+				lg.Warn("the retention lock not noted", "err", err)
+			}
+		}
+	}
 	// The storage devices of the list, each with the day this node first
 	// saw it there: a surplus share is given up on the word of those that
 	// have been on it for a week (surplus.Settled), and of no other.
@@ -1355,6 +1424,17 @@ func (p *manifestPolicy) storageListed() ([]identity.Key, bool) {
 		keys = append(keys, s.Device)
 	}
 	return keys, true
+}
+
+// lockDays is the retention lock the manifest in force asks for, 0 for
+// none. False with no manifest in hand, which asks for nothing: the store
+// goes on with the lock it has.
+func (p *manifestPolicy) lockDays() (int, bool) {
+	m := p.rc.current()
+	if m == nil {
+		return 0, false
+	}
+	return m.LockDays(), true
 }
 
 // grace is the manifest's grace_days.

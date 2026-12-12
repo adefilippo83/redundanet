@@ -42,12 +42,14 @@ var (
 	ErrLowerVersion    = errors.New("store: a root with this version or a higher one is already held")
 	ErrRecent          = errors.New("store: the object was touched by its owner in the last 7 days")
 	ErrStale           = errors.New("store: the delete token was issued before the object was last touched")
+	ErrDay             = errors.New("store: a store does not open with a shorter day than it has counted by")
 )
 
 // Windows of RFC 0001's "Deletion": an object touched by its owner within
 // the immunity refuses a delete token; a tombstone keeps the shares for
 // the window and the record for a while after the purge, so a late repair
-// write is still refused.
+// write is still refused. A retention lock with more days than the window
+// takes its place (lock.go).
 const (
 	Immunity        = 7 * 24 * time.Hour
 	TombstoneWindow = 30 * 24 * time.Hour
@@ -70,7 +72,16 @@ type Config struct {
 	RecordPath string // where the node keeps the marker's value, outside the disk
 	Floor      int64  // bytes of free space below which writes are refused
 	Now        func() time.Time
-	Log        *slog.Logger
+	// Day is how long the store takes a day to be, for every time it
+	// counts in days: the immunity, the tombstone window, a grace, the week
+	// a storage device must have been listed, and the retention lock. The
+	// agent that serves the store gives it: 24 hours, or less on a store
+	// made for a trial that cannot wait a month. The store keeps the day in
+	// its index and never opens with a shorter one, so no flag shortens
+	// what a store already keeps. Zero is the day the index holds, 24 hours
+	// when it holds none: what a command beside the agent opens it with.
+	Day time.Duration
+	Log *slog.Logger
 }
 
 // Store is an open share store.
@@ -79,6 +90,7 @@ type Store struct {
 	log *slog.Logger
 	db  *sql.DB
 	now func() time.Time
+	day time.Duration // see Config.Day
 	// begin serializes the start of a put: the choice of where a share's
 	// file goes, the index row and the file itself are one step.
 	begin sync.Mutex
@@ -102,7 +114,7 @@ func Open(cfg Config) (*Store, error) {
 	if cfg.Floor <= 0 {
 		cfg.Floor = 10 << 30
 	}
-	s := &Store{cfg: cfg, log: cfg.Log.With("component", "store"), now: cfg.Now}
+	s := &Store{cfg: cfg, log: cfg.Log.With("component", "store"), now: cfg.Now, day: 24 * time.Hour}
 	if err := s.establish(); err != nil {
 		return nil, err
 	}
@@ -113,6 +125,10 @@ func Open(cfg Config) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	s.db = db
 	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.establishDay(cfg.Day); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -211,6 +227,10 @@ func (s *Store) migrate() error {
 		// Since when each storage device of the list has been on it, as
 		// this node saw the list: see NoteStorage.
 		`CREATE TABLE IF NOT EXISTS listed (device BLOB PRIMARY KEY, since INTEGER NOT NULL)`,
+		// The retention lock this store enforces, and a weaker one that
+		// waits: see lock.go. One row.
+		`CREATE TABLE IF NOT EXISTS retention (id INTEGER PRIMARY KEY CHECK (id = 1), days INTEGER NOT NULL, since INTEGER,
+			next_days INTEGER, next_at INTEGER, day_ms INTEGER NOT NULL)`,
 		// What the scrub did on each day, UTC, and what the store held when
 		// the day was closed: see scrubday.go.
 		`CREATE TABLE IF NOT EXISTS scrub_days (day TEXT PRIMARY KEY, checked INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
@@ -690,7 +710,7 @@ func (s *Store) ApplyDelete(si object.StorageIndex, owner identity.Key, dhash ob
 		return p, nil
 	}
 	now := s.now()
-	if now.Sub(p.LastTouched) < Immunity {
+	if now.Sub(p.LastTouched) < s.span(Immunity) {
 		return p, ErrRecent
 	}
 	if issued.Before(p.LastTouched) {
@@ -724,10 +744,17 @@ func (s *Store) Undelete(si object.StorageIndex, owner identity.Key) error {
 // PurgeTombstones is the second phase: once a tombstone is older than the
 // window, the shares go and the record stays, so a repair write for the
 // object is still refused. Records purged long ago are dropped, which
-// bounds the table. The removals reach the census like any other.
+// bounds the table. The removals reach the census like any other. Under a
+// retention lock the window is the lock's days, counted like the window
+// from when this store placed the tombstone: a lock set or raised today
+// keeps what was deleted before it, too.
 func (s *Store) PurgeTombstones() (purged int, err error) {
 	now := s.now()
-	rows, err := s.db.Query(`SELECT owner, si FROM tombstones WHERE purged IS NULL AND created <= ?`, now.Add(-TombstoneWindow).Unix())
+	lock, err := s.enforced(s.db)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.db.Query(`SELECT owner, si FROM tombstones WHERE purged IS NULL AND created <= ?`, now.Add(-lock.DeletedKept()).Unix())
 	if err != nil {
 		return 0, err
 	}
@@ -763,7 +790,7 @@ func (s *Store) PurgeTombstones() (purged int, err error) {
 		}
 		purged++
 	}
-	_, err = s.db.Exec(`DELETE FROM tombstones WHERE purged IS NOT NULL AND purged <= ?`, now.Add(-tombstoneKeep).Unix())
+	_, err = s.db.Exec(`DELETE FROM tombstones WHERE purged IS NOT NULL AND purged <= ?`, now.Add(-s.span(tombstoneKeep)).Unix())
 	return purged, err
 }
 
@@ -812,9 +839,15 @@ func (s *Store) ListOwner(owner identity.Key, after object.StorageIndex, limit i
 // time, and their shares, roots and tombstones go only once the grace has
 // run on this server's clock and the manifest still says so. A member who
 // reappears clears the note. active says whether a member is listed and
-// active in the current manifest.
+// active in the current manifest. Under a retention lock with more days
+// than the grace, the lock's days are the grace.
 func (s *Store) ApplyMembership(active func(member identity.Key) bool, grace time.Duration) (purged []identity.Key, err error) {
 	now := s.now()
+	lock, err := s.enforced(s.db)
+	if err != nil {
+		return nil, err
+	}
+	grace = max(s.span(grace), lock.Span())
 	members := map[identity.Key]bool{}
 	for _, q := range []string{`SELECT DISTINCT owner FROM shares`, `SELECT DISTINCT member FROM roots`, `SELECT DISTINCT owner FROM tombstones`} {
 		rows, err := s.db.Query(q)
@@ -940,10 +973,17 @@ func (s *Store) NoteStorage(listed []identity.Key) error {
 
 // ListedFor says whether a storage device has been on the list, as this
 // node saw it, for at least age without a break. A device never noted has
-// not: what is not known to be settled is not.
+// not: what is not known to be settled is not. Under a retention lock
+// with more days than age, the lock's days are the age: a surplus share
+// is given up on the word of no device that has been listed for less.
 func (s *Store) ListedFor(dev identity.Key, age time.Duration) (bool, error) {
+	lock, err := s.enforced(s.db)
+	if err != nil {
+		return false, err
+	}
+	age = max(s.span(age), lock.Span())
 	var since int64
-	err := s.db.QueryRow(`SELECT since FROM listed WHERE device = ?`, dev[:]).Scan(&since)
+	err = s.db.QueryRow(`SELECT since FROM listed WHERE device = ?`, dev[:]).Scan(&since)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -967,7 +1007,11 @@ type RootRecord struct {
 const keepRoots = 10
 
 // PutRoot stores a device's root, refusing a version at or below the
-// highest held, and prunes versions beyond the kept window.
+// highest held, and prunes versions beyond the kept window. Under a
+// retention lock it keeps more than that window: the newest root this
+// store received on each of its days, for the lock's days. A device, or
+// whoever holds it, can write ten roots in a minute; the roots of the
+// days before stay, and with them the way to what those days backed up.
 func (s *Store) PutRoot(r RootRecord) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -986,11 +1030,67 @@ func (s *Store) PutRoot(r RootRecord) error {
 		return err
 	}
 	if r.Version > keepRoots {
-		if _, err := tx.Exec(`DELETE FROM roots WHERE member = ? AND device = ? AND version < ?`, r.Member[:], r.Device[:], r.Version-keepRoots); err != nil {
+		lock, err := s.enforced(tx)
+		if err != nil {
+			return err
+		}
+		if lock.Days == 0 {
+			if _, err := tx.Exec(`DELETE FROM roots WHERE member = ? AND device = ? AND version < ?`, r.Member[:], r.Device[:], r.Version-keepRoots); err != nil {
+				return err
+			}
+		} else if err := s.pruneRoots(tx, r, lock); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// pruneRoots is the pruning under a retention lock: of the versions below
+// the kept window, the newest received on each day stays while that day is
+// within the lock's days. The newest of a day is counted over every root
+// of the device, so a day whose newest root is in the window keeps no
+// second one.
+func (s *Store) pruneRoots(tx *sql.Tx, r RootRecord, lock Lock) error {
+	rows, err := tx.Query(`SELECT version, received FROM roots WHERE member = ? AND device = ? ORDER BY version DESC`, r.Member[:], r.Device[:])
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	day := int64(s.day / time.Second)
+	if day < 1 {
+		day = 1
+	}
+	seen := map[int64]bool{}
+	var drop []uint64
+	for rows.Next() {
+		var version uint64
+		var received int64
+		if err := rows.Scan(&version, &received); err != nil {
+			rows.Close()
+			return err
+		}
+		d := received / day
+		first := !seen[d]
+		seen[d] = true
+		if version >= r.Version-keepRoots {
+			continue
+		}
+		if first && now.Sub(time.Unix(received, 0)) < lock.Span() {
+			continue
+		}
+		drop = append(drop, version)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, v := range drop {
+		if _, err := tx.Exec(`DELETE FROM roots WHERE member = ? AND device = ? AND version = ?`, r.Member[:], r.Device[:], v); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Roots returns the highest root of every device of a member.

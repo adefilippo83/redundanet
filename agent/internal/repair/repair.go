@@ -428,7 +428,8 @@ func (w *Worker) Release(h *wire.ReleaseHint) {
 // servers of the list, so a server counts only once this node has seen it
 // on the list for surplus.Settled: a list with new servers on it, however
 // many, talks nobody out of anything for that long. Such a server is not
-// asked.
+// asked. Under a retention lock the store asks for the lock's days in
+// place of the week (store.ListedFor).
 func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
 	m := w.cfg.Manifest()
 	if m == nil {
@@ -482,7 +483,11 @@ func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
 	}
 	if err := surplus.Releasable(h.Number, int(sd.Descriptor.N), len(m.Storage), mine, others); err != nil {
 		if unsettled > 0 {
-			return fmt.Errorf("%w (%d of the other holders not asked: on the list of storage servers for less than %d days)", err, unsettled, int(surplus.Settled/(24*time.Hour)))
+			days, lock := surplus.SettledDays, ""
+			if l, lerr := w.cfg.Store.Lock(); lerr == nil && l.Days > days {
+				days, lock = l.Days, ", the days of the retention lock"
+			}
+			return fmt.Errorf("%w (%d of the other holders not asked: on the list of storage servers for less than %d days%s)", err, unsettled, days, lock)
 		}
 		return err
 	}

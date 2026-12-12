@@ -79,11 +79,38 @@ type Network struct {
 	EncodingTransition  *Transition
 	ReservePercent      int
 	GraceDays           int
+	RetentionLock       *RetentionLock
 	MinVersion          string
 	SignatureMaxAgeDays int
 	QuotaHeadroom       int
 	ObjectsPerGB        int
 	RepairAfterHours    int
+}
+
+// RetentionLock is `network.retention_lock`: while a manifest sets it, a
+// storage device drops nothing in less than Days, whoever asks. A member's
+// deletion, a removed member's data, a surplus share and the roots of
+// earlier days all wait that long (package store applies it). There is no
+// "never": a lock that could not be lifted could not be corrected.
+type RetentionLock struct {
+	Days int
+}
+
+// The bounds of a retention lock's days. The least is what a storage
+// device keeps a deleted object for without a lock, so a lock is never
+// weaker than none. The most bounds what a mistake costs: a lock is
+// lowered only after its own days have run.
+const (
+	MinLockDays = 30
+	MaxLockDays = 365
+)
+
+// LockDays is the retention lock's days, 0 when the manifest sets none.
+func (m *Manifest) LockDays() int {
+	if m == nil || m.Network.RetentionLock == nil {
+		return 0
+	}
+	return m.Network.RetentionLock.Days
 }
 
 // Encoding is k-of-n.
@@ -238,6 +265,7 @@ type rawNetwork struct {
 	EncodingTransition  *Transition    `yaml:"encoding_transition"`
 	ReservePercent      *int           `yaml:"reserve_percent"`
 	GraceDays           *int           `yaml:"grace_days"`
+	RetentionLock       yaml.Node      `yaml:"retention_lock"`
 	MinVersion          string         `yaml:"min_version"`
 	SignatureMaxAgeDays *int           `yaml:"signature_max_age_days"`
 	QuotaHeadroom       *int           `yaml:"quota_headroom"`
@@ -340,6 +368,11 @@ func Parse(data []byte) (*Manifest, error) {
 		return nil, errors.New("manifest: `network.encoding` is required")
 	}
 	m.Network.Encoding = *n.Encoding
+	lock, err := parseLock(&n.RetentionLock)
+	if err != nil {
+		return nil, err
+	}
+	m.Network.RetentionLock = lock
 	for i, o := range raw.Operators {
 		k, err := identity.ParseKey(o.Key)
 		if err != nil {
@@ -393,6 +426,28 @@ func Parse(data []byte) (*Manifest, error) {
 		m.Revocations = append(m.Revocations, RevocationRecord{Member: mk, Device: dk, Serial: r.Serial, RevokedAt: at.UTC(), Signature: sig})
 	}
 	return m, nil
+}
+
+// parseLock reads `network.retention_lock`, which is a map with the one
+// key `days`. The key written with nothing under it is refused, not taken
+// for no lock: whoever wrote it meant one.
+func parseLock(node *yaml.Node) (*RetentionLock, error) {
+	if node.Kind == 0 {
+		return nil, nil // the key is not in the file
+	}
+	bad := errors.New("manifest: `network.retention_lock` must be a map with the one key `days`, a whole number")
+	if node.Kind != yaml.MappingNode || len(node.Content) != 2 {
+		return nil, bad
+	}
+	key, value := node.Content[0], node.Content[1]
+	if key.Value != "days" || value.Kind != yaml.ScalarNode || value.ShortTag() != "!!int" {
+		return nil, bad
+	}
+	var days int
+	if err := value.Decode(&days); err != nil {
+		return nil, bad
+	}
+	return &RetentionLock{Days: days}, nil
 }
 
 func intOr(p *int, def int) int {
@@ -496,6 +551,9 @@ func (m *Manifest) Validate() Problems {
 	}
 	if n.GraceDays < 1 {
 		ps.errorf("network.grace_days must be at least 1")
+	}
+	if l := n.RetentionLock; l != nil && (l.Days < MinLockDays || l.Days > MaxLockDays) {
+		ps.errorf("network.retention_lock.days must be between %d and %d, got %d", MinLockDays, MaxLockDays, l.Days)
 	}
 	if n.MinVersion != "" && !semver.Valid(n.MinVersion) {
 		ps.errorf("network.min_version %q is not MAJOR.MINOR.PATCH with an optional pre-release suffix", n.MinVersion)

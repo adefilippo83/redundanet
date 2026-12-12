@@ -92,6 +92,12 @@ that chain.
 - **Deletion is two-phase** (7-day immunity on the server's clock, 30-day
   window, record kept after the purge so repair never fills a deleted
   object in). Do not shortcut it.
+- **A retention lock only lengthens.** Where a manifest sets
+  `network.retention_lock`, every wait a storage server keeps data for is
+  the lock's days when those are more, and a weaker lock waits the days of
+  the one in force on the server's own clock. All of it is in
+  `internal/store` (`lock.go`); a new way to drop data goes through it.
+  `--trial-day` stays refused on the built-in network.
 - **Signed records are deterministic CBOR under one domain per kind**;
   known-answer tests pin the encodings. A change to one is a format change.
 

@@ -102,7 +102,7 @@ func (c *Collector) Schedule(ctx context.Context) {
 	for _, s := range m.Storage {
 		storage = append(storage, s.Device)
 	}
-	settled, err := c.pl.settledStorage(now, storage)
+	settled, err := c.pl.settledStorage(now, storage, surplus.SettledFor(m.LockDays(), c.cfg.Day))
 	if err != nil {
 		c.log.Warn("the list of storage servers not noted", "err", err)
 	}

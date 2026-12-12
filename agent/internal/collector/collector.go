@@ -64,7 +64,12 @@ type Config struct {
 	Signer  *identity.DeviceKey
 	Started time.Time
 	Now     func() time.Time
-	Log     *slog.Logger
+	// Day is how long a day is taken to be where the hub counts in days
+	// what a storage device counts by its own day: how long a server must
+	// have been listed before a surplus hint is weighed on its word. Zero
+	// is 24 hours; a hub started for a trial is given less.
+	Day time.Duration
+	Log *slog.Logger
 	// Pair, when set, answers /pair/ on the status page: the hub's mailbox
 	// that relays a pairing between two devices that cannot reach each other.
 	Pair http.Handler
