@@ -87,6 +87,8 @@
   "issue.update.button": "安装 %s",
   "issue.noservice.title": "代理没有安装为服务",
   "issue.noservice.text": "它只在这个终端打开时运行。运行 redundanet service install 命令后，它会在登录时自动启动。",
+  "issue.nolinger.title": "你注销后代理会停止",
+  "issue.nolinger.text": "你的用户没有启用 lingering，所以服务只在你登录这台电脑时运行。运行 redundanet service install 命令，它会说明如何启用。",
 
   "tile.backup": "上次备份",
   "tile.backup.detail": "文件：%d · 大小：%s",

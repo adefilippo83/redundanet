@@ -87,6 +87,8 @@
   "issue.update.button": "Instalar %s",
   "issue.noservice.title": "O agente não está instalado como serviço",
   "issue.noservice.text": "Ele só funciona enquanto este terminal estiver aberto. O comando redundanet service install faz com que ele inicie no login.",
+  "issue.nolinger.title": "O agente para quando você encerra a sessão",
+  "issue.nolinger.text": "O serviço só funciona enquanto você tem uma sessão aberta neste computador, porque o lingering está desativado para o seu usuário. O comando redundanet service install diz como ativá-lo.",
 
   "tile.backup": "Último backup",
   "tile.backup.detail": "Arquivos: %d · Tamanho: %s",

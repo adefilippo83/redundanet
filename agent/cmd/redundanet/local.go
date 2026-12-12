@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/api"
+	"github.com/adefilippo83/redundanet/agent/internal/service"
 )
 
 // status, open and logs talk to the running agent through its local API.
@@ -159,20 +160,26 @@ func runStatus(args []string) error {
 		}
 	}
 	if s.Service != nil {
-		kind := ""
-		if strings.HasPrefix(s.Service.Detail, "system unit") {
-			kind = " (system unit redundanet-agent)"
-		}
-		switch {
-		case s.Service.Running:
-			fmt.Println("service: installed and running" + kind)
-		case s.Service.Installed:
-			fmt.Println("service: installed, not running" + kind)
-		default:
-			fmt.Println("service: not installed")
-		}
+		fmt.Println(serviceLine(*s.Service))
 	}
 	return nil
+}
+
+// serviceLine is what `status` says of the service that runs the agent.
+func serviceLine(sv service.Status) string {
+	kind := ""
+	if strings.HasPrefix(sv.Detail, "system unit") {
+		kind = " (system unit redundanet-agent)"
+	}
+	switch {
+	case sv.Running && sv.StopsAtLogout:
+		return "service: installed and running, but it stops when you log out: lingering is off (`redundanet service install` says how to turn it on)"
+	case sv.Running:
+		return "service: installed and running" + kind
+	case sv.Installed:
+		return "service: installed, not running" + kind
+	}
+	return "service: not installed"
 }
 
 func runOpen(args []string) error {

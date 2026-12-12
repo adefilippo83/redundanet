@@ -34,9 +34,14 @@ type Status struct {
 	Running   bool   `json:"running"`
 	Path      string `json:"path,omitempty"` // the unit, plist or task
 	Detail    string `json:"detail,omitempty"`
+	// StopsAtLogout is a Linux user service whose user does not linger: it
+	// runs only while that user is logged in (linger.go).
+	StopsAtLogout bool `json:"stops_at_logout,omitempty"`
 }
 
-// Install writes the service definition and starts it.
+// Install writes the service definition and starts it. On Linux it also
+// asks for lingering, and returns the unit's path with a *LingerError when
+// the service is installed and running and that was refused.
 func Install(s Spec) (string, error) {
 	if !filepath.IsAbs(s.Executable) {
 		return "", fmt.Errorf("executable must be an absolute path, got %q", s.Executable)

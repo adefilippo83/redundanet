@@ -304,13 +304,21 @@ main() {
   # The agent as a service that starts at login: without an identity it
   # serves its page alone, with the setup, and the page walks the member
   # through the rest. A service installed earlier is left as it is.
+  # On Linux the service of a user who was refused lingering (a machine
+  # without polkit) is installed and running, and stops at logout: the
+  # binary's own words say what is missing and the one command that mends it.
   if "$installed" service status 2>/dev/null | grep -q '"installed": true'; then
     note "a service is installed already; $cmd service install points it at this binary if it runs another"
+    if "$installed" service status 2>/dev/null | grep -q '"stops_at_logout": true'; then
+      note "warning: it stops when you log out, because lingering is off for your user; $cmd service install says how to turn it on"
+    fi
   else
     set -- service install
     [ "$channel" = stable ] || set -- "$@" --channel "$channel"
-    if "$installed" "$@" >/dev/null 2>&1 </dev/null; then
+    if why=$("$installed" "$@" 2>&1 >/dev/null </dev/null); then
       note "the agent runs as a service that starts at login"
+    elif "$installed" service status 2>/dev/null | grep -q '"stops_at_logout": true'; then
+      note "warning: ${why#redundanet: }"
     else
       note "warning: the service could not be installed; $cmd service install says why"
     fi

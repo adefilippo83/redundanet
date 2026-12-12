@@ -57,13 +57,20 @@ func runService(args []string) error {
 		if err != nil {
 			return err
 		}
-		path, err := service.Install(spec)
-		if err != nil {
+		// A service that is installed and stops at logout (Linux, lingering
+		// refused) is said as installed, and the command still fails: the
+		// service it promises runs with nobody logged in.
+		path, err := serviceInstall(spec)
+		var linger *service.LingerError
+		if err != nil && !errors.As(err, &linger) {
 			return err
 		}
 		fmt.Printf("service installed: %s\nruns: %s %s\n", path, spec.Executable, strings.Join(spec.Args, " "))
 		if spec.Executable != exe {
 			fmt.Println("through a launcher that never changes, so what macOS lets it read survives the agent's updates; macOS asks once more for the launcher, then not again")
+		}
+		if linger != nil {
+			return linger
 		}
 		return nil
 	case "uninstall":

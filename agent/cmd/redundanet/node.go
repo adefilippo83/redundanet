@@ -64,7 +64,7 @@ func serviceStatus() service.Status {
 			return service.Status{Installed: true, Running: running, Path: "/etc/systemd/system/" + node.UnitName, Detail: "system unit, " + state}
 		}
 	}
-	return service.Query("")
+	return serviceQuery("")
 }
 
 func needRoot() error {

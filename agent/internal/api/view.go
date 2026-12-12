@@ -329,6 +329,8 @@ func buildOverview(s Snapshot, online string, l tr) overviewData {
 	}
 	if sv := s.Service; sv != nil && !sv.Installed {
 		add(issue{Kind: "info", Title: l.T("issue.noservice.title"), Text: l.T("issue.noservice.text")})
+	} else if sv != nil && sv.StopsAtLogout {
+		add(issue{Kind: "info", Title: l.T("issue.nolinger.title"), Text: l.T("issue.nolinger.text")})
 	}
 	sort.SliceStable(o.Activity, func(a, b int) bool { return o.Activity[a].At.After(o.Activity[b].At) })
 	if len(o.Activity) > 6 {

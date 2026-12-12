@@ -141,26 +141,15 @@ func runSetup(args []string) error {
 	}
 
 	// 4. The service.
-	sv := serviceStatus()
-	if !sv.Installed {
-		spec, err := agentSpec(exe, d, *network, *channel)
-		if err != nil {
-			return err
-		}
-		if _, err := service.Install(spec); err != nil {
-			return fmt.Errorf("installing the service: %w", err)
-		}
-		sv = serviceStatus()
+	sv, linger, err := ensureService(serviceStatus, func() (service.Spec, error) { return agentSpec(exe, d, *network, *channel) })
+	if err != nil {
+		return err
 	}
 	if sv.Installed {
 		if !sv.Running {
 			sv = waitRunning(15 * time.Second)
 		}
-		if sv.Running {
-			step("service", "installed and running, starts at login")
-		} else {
-			step("service", "installed, not running yet: `redundanet service status` and `redundanet logs` say more")
-		}
+		sayService(step, sv, linger)
 	}
 
 	// 5. The join request, while the member is not listed; for a listed
@@ -230,6 +219,53 @@ func runSetup(args []string) error {
 		fmt.Println("\nnext: send the join request; run redundanet setup again any time to see where things stand")
 	}
 	return nil
+}
+
+// ensureService installs the service where it is missing. On Linux a
+// service that is installed and stops at logout, because lingering was
+// refused, is asked for lingering again: after root's one command, or
+// with polkit installed since, this run finds it on. Such a service is
+// not an error: linger says what is missing, and the setup goes on to the
+// join request, which does not wait for it.
+func ensureService(status func() service.Status, spec func() (service.Spec, error)) (sv service.Status, linger *service.LingerError, err error) {
+	sv = status()
+	switch {
+	case !sv.Installed:
+		s, err := spec()
+		if err != nil {
+			return sv, nil, err
+		}
+		if _, err := serviceInstall(s); err != nil && !errors.As(err, &linger) {
+			return sv, nil, fmt.Errorf("installing the service: %w", err)
+		}
+		sv = status()
+	case sv.StopsAtLogout:
+		if err := serviceLinger(); err != nil && !errors.As(err, &linger) {
+			return sv, nil, fmt.Errorf("lingering: %w", err)
+		}
+		sv = status()
+	}
+	return sv, linger, nil
+}
+
+// sayService is the setup's line for an installed service, and under it
+// what is missing where the service stops at logout.
+func sayService(step func(name, format string, a ...any), sv service.Status, linger *service.LingerError) {
+	switch {
+	case sv.Running && sv.StopsAtLogout:
+		step("service", "installed and running, but it stops when you log out")
+	case sv.Running:
+		step("service", "installed and running, starts at login")
+	default:
+		step("service", "installed, not running yet: `redundanet service status` and `redundanet logs` say more")
+	}
+	switch {
+	case linger != nil:
+		step("", "%s", linger.Why())
+		step("", "to keep it running, %s", linger.Remedy())
+	case sv.StopsAtLogout:
+		step("", "lingering is off for your user: `redundanet service install` says how to turn it on")
+	}
 }
 
 // ask reads one line from the terminal.

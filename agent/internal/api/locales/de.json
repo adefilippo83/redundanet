@@ -87,6 +87,8 @@
   "issue.update.button": "%s installieren",
   "issue.noservice.title": "Der Agent ist nicht als Dienst installiert",
   "issue.noservice.text": "Er läuft nur, solange dieses Terminal geöffnet ist. Der Befehl redundanet service install startet ihn bei der Anmeldung.",
+  "issue.nolinger.title": "Der Agent stoppt, wenn Sie sich abmelden",
+  "issue.nolinger.text": "Der Dienst läuft nur, solange Sie an diesem Computer angemeldet sind, weil Lingering für Ihr Benutzerkonto ausgeschaltet ist. Der Befehl redundanet service install sagt, wie Sie es einschalten.",
 
   "tile.backup": "Letztes Backup",
   "tile.backup.detail": "Dateien: %d · Größe: %s",

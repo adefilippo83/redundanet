@@ -87,6 +87,8 @@
   "issue.update.button": "%s をインストール",
   "issue.noservice.title": "エージェントがサービスとしてインストールされていません",
   "issue.noservice.text": "このターミナルを開いている間しか動きません。redundanet service install コマンドを実行すると、ログイン時に起動するようになります。",
+  "issue.nolinger.title": "ログアウトするとエージェントが止まります",
+  "issue.nolinger.text": "お使いのユーザーで lingering が無効なため、このコンピューターにログインしている間しかサービスが動きません。redundanet service install コマンドを実行すると、有効にする方法が表示されます。",
 
   "tile.backup": "前回のバックアップ",
   "tile.backup.detail": "ファイル: %d · サイズ: %s",

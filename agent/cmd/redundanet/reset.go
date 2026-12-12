@@ -35,6 +35,7 @@ var (
 	serviceQuery     = service.Query
 	serviceUninstall = service.Uninstall
 	serviceInstall   = service.Install
+	serviceLinger    = service.EnableLinger
 )
 
 // resetPlan is what a reset found on the device before it asks.
@@ -225,9 +226,14 @@ func runReset(args []string) error {
 		if err == nil {
 			_, err = serviceInstall(spec)
 		}
-		if err != nil {
+		var linger *service.LingerError
+		switch {
+		case errors.As(err, &linger):
+			fmt.Println("the service runs again, without an identity: its page has the setup")
+			fmt.Printf("it stops when you log out: %s. To keep it running, %s\n", linger.Why(), linger.Remedy())
+		case err != nil:
 			fmt.Printf("the service could not be put back (%v): redundanet service install\n", err)
-		} else {
+		default:
 			fmt.Println("the service runs again, without an identity: its page has the setup")
 		}
 	}
