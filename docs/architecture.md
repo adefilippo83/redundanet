@@ -37,7 +37,7 @@ The Go module is `agent/`; the table in [../agent/README.md](../agent/README.md)
 | Package | What it does |
 | --- | --- |
 | `internal/identity` | Seed and phrase, member and device keys, certificates and revocations, the identity file, the TLS wire identity |
-| `internal/manifest` | The v3 manifest: parser, validation rules, allocations, operator key and `manifest.sig`, the connection policy |
+| `internal/manifest` | The v3 manifest: parser, validation rules, allocations, operator key and `manifest.sig` with the count of its signatures against a quorum, the connection policy |
 | `internal/membership` | The device's live view: the descriptor, the fetch loop, verification, the last good copy, expiry, persisted revocations |
 | `internal/release`, `internal/update` | The signed release index and the two-stage self-update with probation and rollback |
 | `internal/service` | The per-user service: launchd, a systemd user unit, a Windows logon task |

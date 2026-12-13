@@ -306,7 +306,7 @@ func TestSignAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trusted := []identity.Key{f.operator.Public()}
+	trusted := Trust{Keys: []identity.Key{f.operator.Public()}}
 	m, err := back.Verify(data, trusted)
 	if err != nil {
 		t.Fatal(err)
@@ -324,7 +324,7 @@ func TestSignAndVerify(t *testing.T) {
 	}
 
 	other, _ := NewOperatorKey()
-	if _, err := back.Verify(data, []identity.Key{other.Public()}); err == nil {
+	if _, err := back.Verify(data, Trust{Keys: []identity.Key{other.Public()}}); err == nil {
 		t.Fatal("an untrusted operator verified")
 	}
 	tampered := []byte(strings.Replace(string(data), "contribution_gb: 1000", "contribution_gb: 9000", 1))

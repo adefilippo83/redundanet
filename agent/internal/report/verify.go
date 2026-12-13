@@ -106,8 +106,11 @@ func Verify(f *File, trusted []identity.Key) *Result {
 	}
 	res.Record = rec
 
-	// 1. The manifests, each made good by the one before.
-	keys, chain := trusted, true
+	// 1. The manifests, each made good by the one before: signed by as
+	// many of that one's operators as its quorum asks. The first is made
+	// good by one operator the reader trusts: what quorum the revision
+	// before it asked is not in the report.
+	trust, chain := manifest.Trust{Keys: trusted, Quorum: 1}, true
 	if len(trusted) == 0 {
 		res.fail("no operator key to trust was given: a report is checked against the keys of the network's operators")
 		chain = false
@@ -133,7 +136,7 @@ func Verify(f *File, trusted []identity.Key) *Result {
 			chain = false
 			break
 		}
-		m, err := sig.Verify(p.Manifest, keys)
+		m, err := sig.Verify(p.Manifest, trust)
 		switch {
 		case err != nil && i == 0:
 			res.fail("revision %d, the first of the report, is not signed by an operator you trust: %v", v.Revision, err)
@@ -152,10 +155,7 @@ func Verify(f *File, trusted []identity.Key) *Result {
 		}
 		res.Manifests = append(res.Manifests, m)
 		res.Signed = append(res.Signed, sig.IssuedAt)
-		keys = keys[:0:0]
-		for _, op := range m.Operators {
-			keys = append(keys, op.Key)
-		}
+		trust = m.Trust()
 	}
 	listed := map[uint64]bool{}
 	for _, v := range rec.Revisions {

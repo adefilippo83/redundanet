@@ -18,12 +18,22 @@ jobs:
     name: validate
     runs-on: ubuntu-latest
     steps:
+      # Two commits: this one and the one it follows, whose manifest is the
+      # one in force that a changed manifest is counted against. On a pull
+      # request this commit is the merge with the base, and the one it
+      # follows is the base's tip.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
 
-      # The agent's strict parser and the RFC's rules, then manifest.sig
-      # against the operator key. REDUNDANET_OPERATOR_KEY pins that key;
-      # without the variable the check only proves the file is signed by a
-      # key it lists itself.
+      # The agent's strict parser and the RFC's rules, then manifest.sig.
+      # A manifest that changed is checked as every device checks it:
+      # against the operators and the quorum of the manifest it replaces,
+      # so main takes a revision only with the signatures the network asks
+      # for. A manifest that did not change was checked when it came in;
+      # it is checked again against REDUNDANET_OPERATOR_KEY, which may
+      # hold several keys with commas between them, and without the
+      # variable only for being signed by a key it lists itself.
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -40,13 +50,16 @@ jobs:
             echo "== $m =="
             go run ./cmd/redundanet validate --manifest "$m"
             sig="$(dirname "$m")/manifest.sig"
-            if [ -f "$sig" ]; then
-              if [ -n "$OPERATOR_KEY" ]; then
-                go run ./cmd/redundanet manifest verify --manifest "$m" --sig "$sig" --trust "$OPERATOR_KEY"
-              else
-                go run ./cmd/redundanet manifest verify --manifest "$m" --sig "$sig"
-              fi
-            else
+            if [ ! -f "$sig" ]; then
               echo "no manifest.sig beside $m: agents will not follow it until it is signed"
+              continue
+            fi
+            base="$(mktemp)"
+            if git show "HEAD^:${m#../}" > "$base" 2>/dev/null && ! cmp -s "$base" "$m"; then
+              go run ./cmd/redundanet manifest verify --manifest "$m" --sig "$sig" --base "$base"
+            elif [ -n "$OPERATOR_KEY" ]; then
+              go run ./cmd/redundanet manifest verify --manifest "$m" --sig "$sig" --trust "$OPERATOR_KEY"
+            else
+              go run ./cmd/redundanet manifest verify --manifest "$m" --sig "$sig"
             fi
           done

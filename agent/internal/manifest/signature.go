@@ -22,8 +22,9 @@ const (
 	operatorPEMType = "REDUNDANET OPERATOR KEY"
 )
 
-// OperatorKey is the offline key whose signature makes a manifest take
-// effect. It is separate from every member and device key.
+// OperatorKey is an offline key whose signature makes a manifest take
+// effect, alone or with others (see Trust). It is separate from every
+// member and device key.
 type OperatorKey struct {
 	priv ed25519.PrivateKey
 }
@@ -64,15 +65,26 @@ func LoadOperatorKey(path string) (*OperatorKey, error) {
 	return &OperatorKey{priv: ed25519.NewKeyFromSeed(block.Bytes)}, nil
 }
 
-// Signature is `manifest.sig`: the operator's statement that the file with
-// this hash, at this revision, is the one nodes should run.
+// Signature is `manifest.sig`: the operators' statement that the file with
+// this hash, at this revision, is the one nodes should run. The record
+// they sign is the four fields above the signatures, and every operator
+// signs the same bytes. The first signature is in Operator and Signature,
+// where it has always been; the others follow in Cosignatures. A file with
+// one signature is byte for byte what it was before there could be more.
 type Signature struct {
-	Network   string    `yaml:"network" cbor:"network"`
-	Revision  uint64    `yaml:"revision" cbor:"revision"`
-	IssuedAt  time.Time `yaml:"issued_at" cbor:"issued_at"`
-	SHA256    string    `yaml:"sha256" cbor:"sha256"`
-	Operator  string    `yaml:"operator" cbor:"-"`
-	Signature string    `yaml:"signature" cbor:"-"`
+	Network      string        `yaml:"network" cbor:"network"`
+	Revision     uint64        `yaml:"revision" cbor:"revision"`
+	IssuedAt     time.Time     `yaml:"issued_at" cbor:"issued_at"`
+	SHA256       string        `yaml:"sha256" cbor:"sha256"`
+	Operator     string        `yaml:"operator" cbor:"-"`
+	Signature    string        `yaml:"signature" cbor:"-"`
+	Cosignatures []Cosignature `yaml:"cosignatures,omitempty" cbor:"-"`
+}
+
+// Cosignature is one more operator's signature over the same record.
+type Cosignature struct {
+	Operator  string `yaml:"operator"`
+	Signature string `yaml:"signature"`
 }
 
 type signedBody struct {
@@ -84,6 +96,121 @@ type signedBody struct {
 
 func (s *Signature) body() ([]byte, error) {
 	return identity.Marshal(signedBody{Network: s.Network, Revision: s.Revision, IssuedAt: s.IssuedAt, SHA256: s.SHA256})
+}
+
+// message is the bytes every operator signs: the record under its domain.
+func (s *Signature) message() ([]byte, error) {
+	body, err := s.body()
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte("redundanet/3/"+domainManifest+"\x00"), body...), nil
+}
+
+// Trust is whose signatures make a manifest take effect, and how many of
+// them it takes: the operators and the quorum of the manifest a device has
+// in force, or of the descriptor it joined with. Never those of the
+// manifest being checked: a revision does not set the bar for itself.
+type Trust struct {
+	Keys   []identity.Key
+	Quorum int // how many different keys must sign; less than 1 reads as 1
+}
+
+// Need is how many signatures the trust asks for.
+func (t Trust) Need() int {
+	if t.Quorum < 1 {
+		return 1
+	}
+	return t.Quorum
+}
+
+func (t Trust) has(k identity.Key) bool {
+	for _, x := range t.Keys {
+		if x == k {
+			return true
+		}
+	}
+	return false
+}
+
+// Trust is what the revision after this one must carry: signatures by
+// OperatorQuorum of the operators this manifest lists.
+func (m *Manifest) Trust() Trust {
+	t := Trust{Quorum: m.Network.OperatorQuorum}
+	for _, o := range m.Operators {
+		t.Keys = append(t.Keys, o.Key)
+	}
+	return t
+}
+
+// OwnTrust is what a manifest file can be checked against when nothing
+// but the file is at hand: one of the operators it lists itself. That
+// proves the file consistent and no more. The quorum it sets is for the
+// revision after it, and what the revision before it asked is not in it.
+func (m *Manifest) OwnTrust() Trust {
+	return Trust{Keys: m.Trust().Keys, Quorum: 1}
+}
+
+// QuorumError is a signature file whose signatures are good and too few.
+type QuorumError struct {
+	Revision uint64
+	Signed   []identity.Key // the trusted operators whose signatures verify
+	Need     int
+}
+
+func (e *QuorumError) Error() string {
+	return fmt.Sprintf("manifest.sig: revision %d carries %d of the %d operator signatures the network asks for", e.Revision, len(e.Signed), e.Need)
+}
+
+// signer is one signature in the file with its key read.
+type signer struct {
+	key identity.Key
+	sig string
+}
+
+// signers is every signature the file holds, the first one first. A key
+// that does not read, or one that signs twice, makes the file unusable.
+func (s *Signature) signers() ([]signer, error) {
+	entries := append([]Cosignature{{Operator: s.Operator, Signature: s.Signature}}, s.Cosignatures...)
+	out := make([]signer, 0, len(entries))
+	for _, e := range entries {
+		k, err := identity.ParseKey(e.Operator)
+		if err != nil {
+			return nil, fmt.Errorf("manifest.sig: operator: %w", err)
+		}
+		for _, have := range out {
+			if have.key == k {
+				return nil, fmt.Errorf("manifest.sig: operator %s signs twice", k.Short())
+			}
+		}
+		out = append(out, signer{key: k, sig: e.Signature})
+	}
+	return out, nil
+}
+
+// Signers is the keys that signed, in the file's order.
+func (s *Signature) Signers() ([]identity.Key, error) {
+	all, err := s.signers()
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]identity.Key, len(all))
+	for i, x := range all {
+		keys[i] = x.key
+	}
+	return keys, nil
+}
+
+// verifyOne checks one signature over the record.
+func (s *Signature) verifyOne(x signer, msg []byte) error {
+	sig, err := base64.StdEncoding.DecodeString(x.sig)
+	if err != nil {
+		return fmt.Errorf("manifest.sig: signature of %s: %w", x.key.Short(), err)
+	}
+	if !ed25519.Verify(x.key.Public(), msg, sig) {
+		return fmt.Errorf("manifest.sig: the signature of operator %s does not verify", x.key.Short())
+	}
+	return nil
 }
 
 // Sign signs the manifest file as it is on disk. It parses the file first,
@@ -98,12 +225,62 @@ func Sign(k *OperatorKey, data []byte, now time.Time) (*Signature, error) {
 	}
 	sum := sha256.Sum256(data)
 	s := &Signature{Network: m.Network.Name, Revision: m.Revision, IssuedAt: now.UTC().Truncate(time.Second), SHA256: hex.EncodeToString(sum[:]), Operator: k.Public().String()}
-	body, err := s.body()
+	msg, err := s.message()
 	if err != nil {
 		return nil, err
 	}
-	s.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(k.priv, append([]byte("redundanet/3/"+domainManifest+"\x00"), body...)))
+	s.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(k.priv, msg))
 	return s, nil
+}
+
+// CosignSkew is how far ahead of the clock a signature file's issued_at
+// may be for another operator to add a signature: two laptops do not
+// agree to the second.
+const CosignSkew = 5 * time.Minute
+
+// Cosign adds this operator's signature to a file another operator
+// started, over the same record. It reads the manifest as it is on disk
+// here, so the operator signs what they have, not what the file says they
+// have: the hash is computed from data and must be the file's. Every
+// signature already there must verify, and issued_at, which the first
+// signer set and the age of the manifest counts from, must not be ahead
+// of this clock. An operator whose signature is there already adds
+// nothing: added is false and the file is as it was.
+func (s *Signature) Cosign(k *OperatorKey, data []byte, now time.Time) (added bool, err error) {
+	m, err := Parse(data)
+	if err != nil {
+		return false, err
+	}
+	if errs := m.Validate().Errors(); len(errs) > 0 {
+		return false, fmt.Errorf("the manifest has %d blocking problems; fix them before signing (%s)", len(errs), errs[0].Msg)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != s.SHA256 || m.Network.Name != s.Network || m.Revision != s.Revision {
+		return false, fmt.Errorf("manifest.sig signs revision %d of %q with another content than this manifest (revision %d of %q): the first signature of a manifest is made with `manifest sign`", s.Revision, s.Network, m.Revision, m.Network.Name)
+	}
+	if s.IssuedAt.After(now.Add(CosignSkew)) {
+		return false, fmt.Errorf("manifest.sig: issued_at %s is ahead of this machine's clock; a manifest is not dated in the future", s.IssuedAt.Format(time.RFC3339))
+	}
+	all, err := s.signers()
+	if err != nil {
+		return false, err
+	}
+	msg, err := s.message()
+	if err != nil {
+		return false, err
+	}
+	for _, x := range all {
+		if err := s.verifyOne(x, msg); err != nil {
+			return false, err
+		}
+	}
+	for _, x := range all {
+		if x.key == k.Public() {
+			return false, nil
+		}
+	}
+	s.Cosignatures = append(s.Cosignatures, Cosignature{Operator: k.Public().String(), Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(k.priv, msg))})
+	return true, nil
 }
 
 // Encode is the YAML form written beside the manifest.
@@ -118,38 +295,67 @@ func ParseSignature(data []byte) (*Signature, error) {
 	return &s, nil
 }
 
-// Verify checks the signature against the manifest bytes and a set of
-// trusted operator keys, and returns the parsed manifest. Age and revision
-// are the caller's rules (see Freshness); this is the cryptographic check
-// and the binding to this exact file.
-func (s *Signature) Verify(data []byte, trusted []identity.Key) (*Manifest, error) {
-	op, err := identity.ParseKey(s.Operator)
+// SignedBy is the operators of trust whose signatures over this record
+// verify, in the file's order. A signature by a key outside trust is not
+// counted and not looked at. One by a key of trust that does not verify
+// is an error, and so is a key that signs twice: a damaged file is not
+// half believed.
+func (s *Signature) SignedBy(trust Trust) ([]identity.Key, error) {
+	all, err := s.signers()
 	if err != nil {
-		return nil, fmt.Errorf("manifest.sig: operator: %w", err)
+		return nil, err
 	}
-	ok := false
-	for _, t := range trusted {
-		if t == op {
-			ok = true
+	msg, err := s.message()
+	if err != nil {
+		return nil, err
+	}
+	var signed []identity.Key
+	for _, x := range all {
+		if !trust.has(x.key) {
+			continue
+		}
+		if err := s.verifyOne(x, msg); err != nil {
+			return nil, err
+		}
+		signed = append(signed, x.key)
+	}
+	return signed, nil
+}
+
+// Verify checks the signatures against the manifest bytes and a trust:
+// the operator keys and how many of them must have signed. It returns the
+// parsed manifest. The trust is the caller's and comes from the manifest
+// in force or from a descriptor, never from data. Age and revision are
+// the caller's rules too (see Freshness); this is the cryptographic check
+// and the binding to this exact file. Signatures that are good and too
+// few are a *QuorumError.
+func (s *Signature) Verify(data []byte, trust Trust) (*Manifest, error) {
+	all, err := s.signers()
+	if err != nil {
+		return nil, err
+	}
+	known := 0
+	for _, x := range all {
+		if trust.has(x.key) {
+			known++
 		}
 	}
-	if !ok {
-		return nil, fmt.Errorf("manifest.sig: operator %s is not one this device trusts", op.Short())
+	if known == 0 {
+		if len(all) == 1 {
+			return nil, fmt.Errorf("manifest.sig: operator %s is not one this device trusts", all[0].key.Short())
+		}
+		return nil, fmt.Errorf("manifest.sig: none of the %d operators that signed is one this device trusts", len(all))
 	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != s.SHA256 {
 		return nil, errors.New("manifest.sig: the manifest file is not the one that was signed")
 	}
-	sig, err := base64.StdEncoding.DecodeString(s.Signature)
-	if err != nil {
-		return nil, fmt.Errorf("manifest.sig: signature: %w", err)
-	}
-	body, err := s.body()
+	signed, err := s.SignedBy(trust)
 	if err != nil {
 		return nil, err
 	}
-	if !ed25519.Verify(op.Public(), append([]byte("redundanet/3/"+domainManifest+"\x00"), body...), sig) {
-		return nil, errors.New("manifest.sig: the signature does not verify")
+	if len(signed) < trust.Need() {
+		return nil, &QuorumError{Revision: s.Revision, Signed: signed, Need: trust.Need()}
 	}
 	m, err := Parse(data)
 	if err != nil {

@@ -34,17 +34,20 @@ import (
 //   - The manifest on disk stays in force as the policy, so the device
 //     keeps working, and its revision stays the floor. It no longer
 //     decides whom the device trusts.
-//   - The next manifest must be signed by one of the new keys and carry a
-//     higher revision. When it arrives the chain continues from it.
+//   - The next manifest must be signed by one of the new keys, or by as
+//     many of them as the descriptor's quorum asks, and carry a higher
+//     revision. When it arrives the chain continues from it.
 //
 // The state is in anchor.yaml and operators.yaml is left as it was until
 // that manifest arrives, so the previous binary, put back by a failed
 // update, still finds the files it understands.
 
 type anchor struct {
-	// Pending is set until a manifest signed by one of Operators applied.
+	// Pending is set until a manifest signed by Operators applied: by one
+	// of them, or by Quorum of them where the descriptor asks for more.
 	Pending   bool           `yaml:"pending,omitempty"`
 	Operators []identity.Key `yaml:"operators,omitempty"`
+	Quorum    int            `yaml:"quorum,omitempty"`
 	Dropped   []identity.Key `yaml:"dropped,omitempty"`
 }
 
@@ -75,7 +78,8 @@ func (m *Membership) reanchor() error {
 	if err != nil {
 		return nil // no descriptor before this one: a first join
 	}
-	pinned, _ := loadTrust(filepath.Join(dir, fileTrust))
+	trust, _ := loadTrust(filepath.Join(dir, fileTrust))
+	pinned := trust.Keys
 	old, _ := loadAnchor(filepath.Join(dir, fileAnchor))
 	current := pinned
 	if old.Pending {
@@ -84,7 +88,7 @@ func (m *Membership) reanchor() error {
 	if len(current) == 0 || sameKeys(next, prev.Operators) || sameKeys(next, current) {
 		return nil
 	}
-	a := anchor{Pending: true, Operators: append([]identity.Key(nil), next...)}
+	a := anchor{Pending: true, Operators: append([]identity.Key(nil), next...), Quorum: m.cfg.Descriptor.Quorum}
 	for _, list := range [][]identity.Key{pinned, old.Operators, old.Dropped} {
 		for _, k := range list {
 			if !hasKey(next, k) && !hasKey(a.Dropped, k) {

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 )
@@ -17,7 +18,7 @@ var commands = []command{
 	{"identity", "member and device identity: init, show, check, pair, device-key, certify, accept-certificate, verify-certificate", runIdentity},
 	{"device", "this member's devices: pair, revoke", runDevice},
 	{"operator", "the offline operator key: init", runOperator},
-	{"manifest", "sign a merged manifest, or verify a signature: sign, verify", runManifest},
+	{"manifest", "sign a manifest, add a signature to one, or verify the signatures: sign, cosign, verify", runManifest},
 	{"validate", "check a manifest and print the allocations", runValidate},
 	{"network", "the network descriptor: descriptor, join, status", runNetwork},
 	{"agent", "run the agent: join the mesh through the hubs of a signed manifest", runAgent},
@@ -51,6 +52,10 @@ func main() {
 		if c.name == os.Args[1] {
 			if err := c.run(os.Args[2:]); err != nil {
 				fmt.Fprintln(os.Stderr, "redundanet:", err)
+				var own *exitError
+				if errors.As(err, &own) {
+					os.Exit(own.status)
+				}
 				os.Exit(1)
 			}
 			return

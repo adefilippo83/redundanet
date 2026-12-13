@@ -7,29 +7,43 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/manifest"
 )
 
 // The pinned operator keys and the revocation list are the two pieces of
 // state that outlive any one manifest.
 
-func saveTrust(path string, ops []identity.Key) error {
-	b, err := yaml.Marshal(map[string][]identity.Key{"operators": ops})
+// trustFile is operators.yaml: the operators of the manifest this device
+// last applied, and how many of them must sign the next. The quorum is
+// written only when it is more than one, so the file of a network without
+// one is what it always was.
+type trustFile struct {
+	Operators []identity.Key `yaml:"operators"`
+	Quorum    int            `yaml:"quorum,omitempty"`
+}
+
+func saveTrust(path string, t manifest.Trust) error {
+	f := trustFile{Operators: t.Keys}
+	if t.Need() > 1 {
+		f.Quorum = t.Need()
+	}
+	b, err := yaml.Marshal(f)
 	if err != nil {
 		return err
 	}
 	return writeFile(path, b, 0o644)
 }
 
-func loadTrust(path string) ([]identity.Key, error) {
+func loadTrust(path string) (manifest.Trust, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return manifest.Trust{}, err
 	}
-	var doc map[string][]identity.Key
-	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return nil, err
+	var f trustFile
+	if err := yaml.Unmarshal(b, &f); err != nil {
+		return manifest.Trust{}, err
 	}
-	return doc["operators"], nil
+	return manifest.Trust{Keys: f.Operators, Quorum: f.Quorum}, nil
 }
 
 type revocationFile struct {

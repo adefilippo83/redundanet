@@ -62,9 +62,15 @@ type Membership struct {
 
 	mu      sync.RWMutex
 	trusted []identity.Key // operator keys pinned at join, updated only by a manifest they signed
+	// quorum is how many of trusted must sign the next manifest. It comes
+	// from where the keys come from, and changes only with them: the
+	// descriptor, then each manifest the keys in force signed.
+	quorum int
 	// pinned is operators.yaml as it was at Open: its presence says the
-	// manifest on disk is one this device applied itself.
-	pinned []identity.Key
+	// manifest on disk is one this device applied itself. pinnedQuorum is
+	// the quorum kept beside those keys.
+	pinned       []identity.Key
+	pinnedQuorum int
 	// After a descriptor replaced the pinned keys (anchor.go): the keys it
 	// dropped, which no manifest may bring back, and whether the device
 	// still waits for a manifest signed by one of the new keys.
@@ -100,6 +106,12 @@ type Status struct {
 	LastFetch   time.Time `json:"last_fetch"`
 	LastError   string    `json:"last_error,omitempty"`
 	NeedsUpdate string    `json:"needs_update,omitempty"`
+	// OperatorQuorum is how many operators must sign the next member list,
+	// where the network asks for more than one. SignedBy is who signed the
+	// list in force: operators by the name that list gives them, and by
+	// the start of their key when it no longer lists them.
+	OperatorQuorum int      `json:"operator_quorum,omitempty"`
+	SignedBy       []string `json:"signed_by,omitempty"`
 	// AwaitingOperators is set after a new descriptor replaced the operator
 	// keys, until a member list signed by one of the new keys has arrived;
 	// the list in force meanwhile is the last one under the earlier keys.
@@ -145,15 +157,16 @@ func Open(cfg Config) (*Membership, error) {
 		}
 		m.cfg.Descriptor = d
 	}
-	m.trusted = append([]identity.Key(nil), m.cfg.Descriptor.Operators...)
-	m.pinned, _ = loadTrust(filepath.Join(cfg.DataDir, fileTrust))
+	m.trusted, m.quorum = append([]identity.Key(nil), m.cfg.Descriptor.Operators...), m.cfg.Descriptor.Quorum
+	pinned, _ := loadTrust(filepath.Join(cfg.DataDir, fileTrust))
+	m.pinned, m.pinnedQuorum = pinned.Keys, pinned.Quorum
 	if len(m.pinned) > 0 {
-		m.trusted = m.pinned
+		m.trusted, m.quorum = m.pinned, m.pinnedQuorum
 	}
 	if a, err := loadAnchor(filepath.Join(cfg.DataDir, fileAnchor)); err == nil {
 		m.dropped = a.Dropped
 		if a.Pending {
-			m.trusted, m.awaiting = a.Operators, true
+			m.trusted, m.quorum, m.awaiting = a.Operators, a.Quorum, true
 			m.log.Warn("the operator keys were replaced by a new network descriptor; the member list on disk stays in force until one signed by a new key arrives", "operators", len(a.Operators), "dropped", len(a.Dropped))
 		}
 	}
@@ -403,6 +416,20 @@ func (m *Membership) Status() Status {
 		st.Hubs = len(m.manifest.Hubs)
 		st.Revocations += len(m.manifest.Revocations)
 		st.AwaitingOperators = m.awaiting
+		if q := (manifest.Trust{Quorum: m.quorum}).Need(); q > 1 {
+			st.OperatorQuorum = q
+		}
+		if signers, err := m.signature.Signers(); err == nil {
+			for _, k := range signers {
+				name := k.Short()
+				for _, o := range m.manifest.Operators {
+					if o.Key == k {
+						name = o.Name
+					}
+				}
+				st.SignedBy = append(st.SignedBy, name)
+			}
+		}
 		if v := m.manifest.Network.MinVersion; v != "" && m.cfg.Version != "" && m.cfg.Version != "dev" && semver.Less(m.cfg.Version, v) {
 			st.NeedsUpdate = v
 		}
@@ -507,7 +534,9 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 		return err
 	}
 	m.mu.RLock()
-	trusted := append([]identity.Key(nil), m.trusted...)
+	// The keys and the quorum this device has in force: what the file
+	// given must satisfy, whatever it says of itself.
+	trust := manifest.Trust{Keys: append([]identity.Key(nil), m.trusted...), Quorum: m.quorum}
 	awaiting := m.awaiting
 	dropped := append([]identity.Key(nil), m.dropped...)
 	last := uint64(0)
@@ -522,24 +551,31 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 	}
 	// The manifest on disk beside pinned keys is one this device applied
 	// itself, under the keys it trusted then. Those may be gone since: the
-	// manifest's own signer when it named other operators and left, or
-	// every earlier key after a new descriptor. So it is checked for being
-	// the file that was signed, stays the policy, and names the operators
-	// of the next one only when its signer is still among the pinned keys
-	// and no descriptor has replaced them.
+	// manifest's own signers when it named other operators and they left,
+	// or every earlier key after a new descriptor. So it is checked for
+	// being the file that was signed, by every key that signed it, and it
+	// stays the policy. It names the operators and the quorum of the next
+	// one only when enough of its signers are still among the pinned keys
+	// to make the pinned quorum, and no descriptor has replaced them.
 	own := !persist && len(m.pinned) > 0
 	adopt := true
 	if own {
-		signer, perr := identity.ParseKey(s.Operator)
+		signers, perr := s.Signers()
 		if perr != nil {
 			m.mu.RUnlock()
-			return fmt.Errorf("manifest.sig: operator: %w", perr)
+			return perr
 		}
-		adopt = !awaiting && hasKey(m.pinned, signer)
-		trusted = []identity.Key{signer}
+		still := 0
+		for _, k := range signers {
+			if hasKey(m.pinned, k) {
+				still++
+			}
+		}
+		adopt = !awaiting && still >= (manifest.Trust{Quorum: m.pinnedQuorum}).Need()
+		trust = manifest.Trust{Keys: signers, Quorum: 1}
 	}
 	m.mu.RUnlock()
-	man, err := s.Verify(data, trusted)
+	man, err := s.Verify(data, trust)
 	if err != nil {
 		return err
 	}
@@ -569,13 +605,12 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 			}
 		}
 	}
-	// The operators list may change only through a manifest the current keys
-	// signed, which Verify just established; from here on the new list is
-	// what is trusted.
-	var ops []identity.Key
-	for _, o := range man.Operators {
-		ops = append(ops, o.Key)
-	}
+	// The operators list and the quorum may change only through a manifest
+	// that enough of the current keys signed, which Verify just
+	// established; from here on the new list and the new quorum are what
+	// the next manifest must satisfy.
+	next := man.Trust()
+	ops := next.Keys
 	m.mu.Lock()
 	m.manifest, m.signature = man, s
 	// The records that waited for this manifest to list their member.
@@ -594,7 +629,7 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 	revs := append([]*identity.SignedRevocation(nil), m.revocations...)
 	m.policy = manifest.NewPolicy(man, m.revocations)
 	if adopt {
-		m.trusted = ops
+		m.trusted, m.quorum = ops, next.Quorum
 	}
 	if persist {
 		m.awaiting = false
@@ -617,7 +652,7 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 		if err := writeFile(filepath.Join(dir, fileSignature), sig, 0o644); err != nil {
 			return err
 		}
-		if err := saveTrust(filepath.Join(dir, fileTrust), ops); err != nil {
+		if err := saveTrust(filepath.Join(dir, fileTrust), next); err != nil {
 			return err
 		}
 		if awaiting {

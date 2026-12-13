@@ -13,7 +13,7 @@ The binary, package by package:
 | `internal/identity` | Seed and twelve-word phrase, member signing key and member secret, device keys, device certificates and revocations, the identity file at rest, and the TLS wire identity with its one verification function | Done, with tests |
 | `internal/enrol` | Joining a network by invite: the invite text (a network descriptor and a one-time code), the join request a device signs with its key (member key, device key, certificate, the name and the storage asked for), and sending it to the join address the signed manifest gives for the hub. The request admits nobody: an operator still lists the member in a signed revision |
 | `internal/pairing` | Adding a device without moving the phrase: the new device shows a one-time code and listens, an existing device of the member, where the phrase is typed, certifies it and hands over the identity and the network descriptor; every exchange is sealed under a one-time key agreement and the code's secret, the new device signs the agreement with its device key, and the hubs relay the same sealed frames when the two are not on one network (`relay.go`) | Done, with tests |
-| `internal/manifest` | The v3 manifest: strict parser that sets aside the RedundaNet 2 keys an older revision carried, the validation rules of the RFC's Membership section, allocations, the operator key and `manifest.sig`, invite and confirmation signatures behind `vouched_by`, and the connection policy (`Allow`, `MayWrite`) from the manifest and the revocation list | Done, with tests |
+| `internal/manifest` | The v3 manifest: strict parser that sets aside the RedundaNet 2 keys an older revision carried, the validation rules of the RFC's Membership section, allocations, the operator key and `manifest.sig` with the count of its signatures against the quorum of the manifest in force, invite and confirmation signatures behind `vouched_by`, and the connection policy (`Allow`, `MayWrite`) from the manifest and the revocation list | Done, with tests |
 | `internal/membership` | The device's live view of the network: the network descriptor (the invite link's payload and the trust anchor), the fetch loop for `manifest.yaml` and `manifest.sig` from the repository, and from the hubs the manifest lists when the repository does not give it (`Refresh`), verification against the pinned operators, the last good copy on disk for offline starts, operator rotation through a manifest the current keys signed, or, for a stolen key, through a descriptor whose keys differ from both the last descriptor's and the pinned ones (`anchor.go`: the list on disk stays in force, its revision the floor, the dropped keys never return through a manifest), the list on disk kept across restarts also after its signer left, expiry (known devices stay, new ones wait for a re-sign), persisted revocations, and one `Allow` the transport keeps for good | Done, with tests |
 | `internal/release` | The signed release index: versions, channels, withdrawn flags, per-target assets with hashes, and the release key's rotation chain; download with hash and size checks and extraction of the executable from tar.gz or zip | Done, with tests |
 | `internal/update` | The two-stage self-update: fetch and verify the index, pick a release (channel, `min_version`, failed ones retried after a backoff or not at all), download, run the candidate on probation, rename it into place keeping the old binary, ask to be restarted | Done, with tests |
@@ -605,15 +605,24 @@ redundanet validate --manifest manifests/manifest.yaml
     and the allocation per member; exits 1 on errors.
 
 redundanet manifest sign --key operator.key --manifest manifests/manifest.yaml
-    After a merge: validates, then writes manifests/manifest.sig, the
-    operator's signature over the network, the revision, the time and the
-    file's hash. Nodes apply only a signed manifest.
+    Validates, then writes manifests/manifest.sig, the operator's
+    signature over the network, the revision, the time and the file's
+    hash. Nodes apply only a signed manifest. It is a manifest's first
+    signature and does not write over other operators' signatures of it.
 
-redundanet manifest verify --manifest ... [--sig ...] [--trust KEY,...]
-    Checks the signature against the file. Without --trust it uses the
-    operators listed in the manifest itself, which proves consistency, not
-    authenticity; agents pin the keys from the network descriptor they
-    joined with.
+redundanet manifest cosign --key operator.key --manifest manifests/manifest.yaml
+    Adds this operator's signature over the same record, for a network
+    whose manifest sets network.operator_quorum. The manifest on disk must
+    be the one the file signs and every signature in it must verify.
+
+redundanet manifest verify --manifest ... [--sig ...] [--base FILE | --trust KEY,... [--quorum N]]
+    Checks the signatures against the file. With --base, the manifest in
+    force that this revision replaces, it counts them as a device does:
+    against that manifest's operators and its quorum. Without --base or
+    --trust it uses the operators listed in the manifest itself, which
+    proves consistency, not authenticity; agents pin the keys from the
+    network descriptor they joined with. Exit status 3: good signatures,
+    fewer than asked.
 
 sudo redundanet3 migrate-node [--dry-run] [--force] [--rollback]
     On a node that runs the agent beside what is left of the RedundaNet 2 stack:

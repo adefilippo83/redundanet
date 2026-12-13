@@ -15,17 +15,31 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/manifest"
 )
 
 // Descriptor is the public description of a network a device joins with:
 // what an invite link carries and what `redundanet join` takes. The
 // operator keys in it are the trust anchor; everything else is a hint the
 // signed manifest confirms.
+//
+// Quorum is how many of the operators must sign a manifest for a device
+// that has only this to go by: one that never applied a manifest, and one
+// whose keys this descriptor replaced. It is left out when it is 1, so a
+// descriptor of a network without a quorum is byte for byte what it was
+// before there was one, and an agent from before reads it.
 type Descriptor struct {
 	Network    string         `yaml:"network" cbor:"network"`
 	Repository string         `yaml:"repository" cbor:"repository"` // base URL under which manifests/manifest.yaml and manifest.sig are served
 	Hubs       []HubHint      `yaml:"hubs" cbor:"hubs"`
 	Operators  []identity.Key `yaml:"operators" cbor:"operators"`
+	Quorum     int            `yaml:"quorum,omitempty" cbor:"quorum,omitempty"`
+}
+
+// Trust is what the first manifest a device takes from this descriptor
+// must carry.
+func (d *Descriptor) Trust() manifest.Trust {
+	return manifest.Trust{Keys: append([]identity.Key(nil), d.Operators...), Quorum: d.Quorum}
 }
 
 // HubHint is enough to reach a hub before the manifest is known.
@@ -74,6 +88,12 @@ func (d *Descriptor) check() error {
 	}
 	if len(d.Operators) == 0 {
 		return errors.New("network descriptor: no operator keys")
+	}
+	if d.Quorum < 0 || d.Quorum > len(d.Operators) {
+		return fmt.Errorf("network descriptor: a quorum of %d with %d operator keys", d.Quorum, len(d.Operators))
+	}
+	if d.Quorum == 1 {
+		d.Quorum = 0 // one is what no quorum means: written one way only
 	}
 	if d.Repository != "" {
 		u, err := url.Parse(d.Repository)

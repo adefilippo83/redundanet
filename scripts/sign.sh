@@ -7,7 +7,10 @@
 #                                     here from the tag and compare, build the index revision
 #                                     that adds it, sign, merge, undraft
 #   scripts/sign.sh manifest [PR]     sign the manifest of a pull request, or of the current
-#                                     branch, and merge it once CI is green
+#                                     branch, and merge it once CI is green. Where the network
+#                                     asks for more than one operator's signature, every operator
+#                                     runs this same command: the first signs, the others add
+#                                     theirs, and it merges once the quorum has signed
 #
 # Options before the mode: --dry-run checks everything and signs nothing;
 # --yes skips the one confirmation; --trust-github signs a release without
@@ -18,7 +21,7 @@
 # pull request and to pass, ten minutes at most (CHECK_WAIT, in seconds).
 set -euo pipefail
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "sign.sh: $*" >&2; exit 1; }
 say() { printf '\n== %s\n' "$*"; }
 
@@ -194,6 +197,13 @@ sign_release() {
   echo "published $version: index revision $rev on main, release undrafted; devices take it within the hour"
 }
 
+# The hash of a file, as manifest.sig writes it.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
 sign_manifest() {
   local pr=${1:-}
   [ "$dry" = 1 ] || [ -f "$OPERATOR_KEY" ] || die "no operator key at $OPERATOR_KEY (set OPERATOR_KEY)"
@@ -215,13 +225,57 @@ sign_manifest() {
   [ "$new" -gt "$old" ] || die "revision $new does not rise above main's $old; agents would ignore it"
   "$tmp/rn" validate --manifest manifests/manifest.yaml
 
-  confirm "sign manifest revision $new?"
-  "$tmp/rn" manifest sign --key "$OPERATOR_KEY" --manifest manifests/manifest.yaml
-  "$tmp/rn" manifest verify --manifest manifests/manifest.yaml
+  # The manifest in force is main's. Its operators and its quorum are what
+  # this revision's signatures are counted against, here as on every
+  # device: never the revision's own.
+  local base="$tmp/base.yaml"
+  git show origin/main:manifests/manifest.yaml > "$base"
+
+  # A signature file for this very manifest is another operator's start:
+  # this one's signature is added to it. Any other file is of an earlier
+  # revision, and this signature is the first.
+  local message
+  if [ -f manifests/manifest.sig ] && [ "$(sed -n 's/^sha256: //p' manifests/manifest.sig)" = "$(sha256_of manifests/manifest.yaml)" ]; then
+    say "revision $new is signed already; your signature is added"
+    "$tmp/rn" manifest verify --manifest manifests/manifest.yaml --base "$base" 2>/dev/null || true
+    confirm "add your signature to manifest revision $new?"
+    "$tmp/rn" manifest cosign --key "$OPERATOR_KEY" --manifest manifests/manifest.yaml --base "$base"
+    message="manifests: revision $new, one more signature"
+  else
+    confirm "sign manifest revision $new?"
+    "$tmp/rn" manifest sign --key "$OPERATOR_KEY" --manifest manifests/manifest.yaml --base "$base"
+    message="manifests: revision $new, signed"
+  fi
+
+  # Enough signatures, too few, or a file that does not verify: the tool
+  # says which by its exit status, 3 for good and too few.
+  local status=0
+  "$tmp/rn" manifest verify --manifest manifests/manifest.yaml --base "$base" || status=$?
+  case "$status" in
+    0|3) ;;
+    *) die "manifest.sig does not verify against main's manifest; nothing was pushed" ;;
+  esac
+
+  local committed=0
   git add manifests/manifest.sig
-  git commit -q -m "manifests: revision $new, signed"
+  if ! git diff --cached --quiet -- manifests/manifest.sig; then
+    git commit -q -m "$message"
+    committed=1
+  fi
+  # Another operator may have pushed a signature meanwhile. Then this
+  # one's commit is taken back and the command is run again on what they
+  # pushed.
+  if ! { if [ -n "$pr" ]; then git push -q; else git push -q -u origin "$branch"; fi; }; then
+    [ "$committed" = 0 ] || git reset -q --hard HEAD~1
+    die "the branch could not be pushed: if another operator signed meanwhile, run the same command again"
+  fi
+  if [ "$status" = 3 ]; then
+    git switch -q "$start" 2>/dev/null || true
+    finished=1
+    echo "manifest revision $new is pushed with fewer signatures than the network asks for (see above). The operator whose signature completes them merges it, with the same command${pr:+: scripts/sign.sh manifest $pr}"
+    return
+  fi
   if [ -n "$pr" ]; then
-    git push -q
     wait_checks "$pr"
     gh pr merge "$pr" --merge --delete-branch --match-head-commit "$(git rev-parse HEAD)"
     git switch -q main
@@ -229,7 +283,6 @@ sign_manifest() {
     finished=1
     echo "manifest revision $new merged; agents apply it within five minutes"
   else
-    git push -q -u origin "$branch"
     finished=1
     echo "signed and pushed $branch; open its pull request and merge it, then agents apply it within five minutes"
   fi
