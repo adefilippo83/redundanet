@@ -1,0 +1,361 @@
+# RFC 0002: A quorum of maintainers
+
+Two of three people sign the member list and the releases, so that no single
+person controls the network.
+
+- Status: Draft
+- Version: 1
+- Date: 2026-12-13
+- Author: Alessandro De Filippo
+- Discussion: to be opened with the pull request that adds this document
+
+---
+
+## Summary
+
+RedundaNet has one maintainer. That person holds the operator key, which
+signs the member list, and the release key, which signs what every device
+installs. RFC 0001 lists it among its risks as certain ("One maintainer: bus
+factor") and leaves the answer for later: "one operator key at first, a
+threshold later".
+
+This RFC is the threshold. A network names several operators and how many of
+them must sign a revision of the manifest: its quorum. Every device counts
+the signatures. The same rule then goes on the release index. With two of
+three, no single person can admit a member, remove one, ship a binary, or
+stop the network by leaving with a key, and a stolen key is replaced by the
+other two with an ordinary revision.
+
+The cryptography stays what it is: Ed25519 signatures, each made with one
+person's own key and checked with the standard library. What changes is how
+many a device asks for.
+
+A network that does not ask for a quorum is unchanged, down to the bytes of
+its signature file.
+
+## What one person holds today
+
+Read in the code of the released agent (3.0.61).
+
+| What | Who checks it | Today |
+| --- | --- | --- |
+| The operator key | Every device, before it applies a manifest (`internal/manifest`, `internal/membership`) | `manifest.sig` holds one signature. A device accepts it from any one of the operator keys it trusts. The live network lists one operator. |
+| The release key | Every device, before it installs (`internal/release`, `internal/update`) | `index.sig` holds one signature, by the one key built into the binary (`internal/version`) or the key its rotation chain ends at. |
+| The repository | GitHub | One person's account. It serves the manifest, the index and the release archives, and decides what is merged. |
+| The site | redundanet.com | Serves the one-line installers. A first install checks its archive against the index as served, not against the index's signature. |
+| The hub | `hub-hetzner` | One person's rented server. It holds no key but its own: it can admit nobody and delete nothing. |
+
+Three facts about operator keys shape the design.
+
+- A device takes its operator keys from the descriptor it joined with (the
+  one built into the binary, on the live network) and from then on from the
+  manifests those keys signed: a manifest names the operators of the next
+  one.
+- Several operators can be listed today, and then any one of them signs. So
+  a second operator today is a second key that can sign alone: more people,
+  and less safety.
+- A stolen key cannot be removed through the manifest, because the thief's
+  revisions continue the chain as well as the owner's. The way out is a new
+  descriptor from outside the chain, carried by a release
+  (`docs/operators.md`, "Changing the operator keys").
+
+## The quorum on the manifest
+
+One key in the manifest:
+
+```yaml
+network:
+  operator_quorum: 2
+operators:
+  - name: adefilippo83
+    key: <operator public key>
+  - name: <second operator>
+    key: <operator public key>
+  - name: <third operator>
+    key: <operator public key>
+```
+
+`operator_quorum` is how many of the listed operators must sign the next
+revision. Without the key it is 1, which is today's rule.
+
+### The rule
+
+A device applies a revision only when `manifest.sig` carries valid
+signatures by at least as many different operators as the quorum asks.
+Both the operators and the quorum are those of **the manifest the device has
+in force**, never those of the file it is checking: a revision cannot lower
+the bar for itself.
+
+- A device with no manifest yet takes both from the descriptor it joined
+  with, which gains the quorum beside the keys. So does a device whose keys
+  a new descriptor replaced. A descriptor without a quorum reads as it does
+  today.
+- What the quorum signs can change everything a manifest holds, the
+  operators and the quorum included. A new operator's signature counts from
+  the revision after the one that lists them.
+- A signature by a key the device does not trust is not counted. A
+  signature by a key it trusts that does not verify, or the same key twice,
+  makes the device refuse the whole file: a damaged file is not half
+  believed.
+- `redundanet validate` refuses a quorum below 1 or above the number of
+  operators, which nobody could ever meet. It warns when the quorum equals
+  that number, because then one lost key stops every change.
+
+### The signature file
+
+The record that is signed does not change: `{network, revision, issued_at,
+sha256}` under the domain `manifest`. Every operator signs the same bytes,
+so no signed record changes its encoding and the known-answer tests stay as
+they are.
+
+`manifest.sig` gains one key:
+
+```yaml
+network: redundanet
+revision: 20
+issued_at: 2027-01-10T09:00:00Z
+sha256: <of manifest.yaml>
+operator: <key of the first signer>
+signature: <base64>
+cosignatures:
+  - operator: <key of another signer>
+    signature: <base64>
+```
+
+The first signature stays where it is today and the others follow under
+`cosignatures`. A file with one signature is byte for byte today's file.
+The first signer sets `issued_at`, and the age of a manifest counts from it.
+
+### Signing, for the people
+
+Each operator signs on their own machine, when they can, in any order.
+Nothing is exchanged between them but the pull request.
+
+- `redundanet manifest sign` makes the first signature, as today.
+- `redundanet manifest cosign --key operator.key` adds one. It parses and
+  validates the manifest it has on disk and computes the hash there. It
+  refuses unless network, revision and hash equal what the file says, every
+  signature already in the file verifies, this key has not signed yet, and
+  `issued_at` is not ahead of its clock.
+- `redundanet manifest verify --base FILE` counts against the operators and
+  the quorum of FILE, the manifest in force. It prints who signed, by name,
+  and how many signatures are missing.
+- `scripts/sign.sh manifest PR` is the same command for every operator. It
+  builds the tool from main, shows the difference against main, validates
+  and asks. Then it makes the first signature or adds one, and pushes to the
+  pull request's branch. It merges only when the quorum is there; before
+  that it says how many are missing.
+- The `validate` check on a pull request verifies the signatures against
+  the manifest on main. Today it verifies against a key kept in a
+  repository variable or, without one, against the operators the manifest
+  lists itself. Main takes a manifest only with its quorum.
+- `redundanet network status` shows the quorum in force and who signed the
+  revision in force.
+
+The review stays in Git, as RFC 0001 has it: a pull request proposes and
+records, and a signature is an operator's statement that this is the
+revision devices should run. What is new is that the statement is made more
+than once, each time by a person who read the difference on their own
+machine.
+
+### Where the check lives
+
+One function, `Signature.Verify` in `internal/manifest`, takes the keys and
+the quorum. Everything that checks a manifest calls it: a device
+(`internal/membership`), `manifest verify`, a hub or an agent run from a
+manifest file, and the check of a hub's report, which follows the chain of
+revisions and takes each quorum from the revision before. A device keeps the
+quorum beside the keys it pinned.
+
+### Rollout
+
+An agent refuses a manifest with a key it does not know and stays on the
+revision it had. So the order is the one every new key has had.
+
+1. The release that knows the quorum. Nothing changes on any network.
+2. Every device of the network runs it. The status page shows the versions.
+3. One revision, signed under the old rule by the key in force. It lists the
+   new operators, sets `operator_quorum`, raises `min_version` to that
+   release, and carries the new descriptor in `agent/internal/version` in
+   the same change, as a change of operators does today.
+4. The next release brings that descriptor to new installs. Until it is
+   out, a device installed from an older release knows one key, so that key
+   is among the signers of every revision.
+
+From the revision of point 3 on, every revision takes the quorum.
+
+### What it buys
+
+- **A stolen key signs nothing alone.** The other operators replace it with
+  an ordinary revision. No release and no descriptor sent out of band: this
+  is the recovery that RFC 0001 says a single key does not have.
+- **A lost key, or a person who leaves,** is the same revision.
+- **No single person admits, removes or blocks,** and each revision names
+  the people who signed it.
+
+## The quorum on the release index
+
+Whoever signs the release index decides what every device runs within the
+hour, and the rule above is part of that code. So the manifest's quorum is
+half of the claim and this is the other half. It is built second, and its
+details are settled then. This section fixes the rules.
+
+- **The keys and the quorum are in source,** in `agent/internal/version`,
+  where the one release key is today: a list of keys and a number. No
+  variable, secret or workflow input sets them, as now.
+- **`index.sig` gains `cosignatures`,** as `manifest.sig` does. The signed
+  record does not change.
+- **A binary installs only from an index that the quorum of its own
+  built-in keys signed.**
+- **Each signer rebuilds.** `scripts/sign.sh release X.Y.Z` already builds
+  the tag from source with the tag's own build script, and refuses unless
+  every binary on the release equals the one built there. Each signer runs
+  it on their own machine and adds a signature to the index's pull request.
+  The last one merges and publishes. A signature then says "I built this
+  source and got these bytes", from as many machines as the quorum.
+- **The set of keys changes with a release.** A release whose source lists
+  the new keys, signed by the quorum of the old ones, hands over. One key at
+  a time, so that a device that slept through the change still finds a
+  quorum of the keys it knows.
+- **Release keys and operator keys stay separate,** also where the same
+  people hold both.
+- **A binary from before trusts one key, and nothing but its own update
+  changes that.** While the maintainer's present release key is the first
+  signature, such a binary updates by itself, and for that binary the one
+  key still decides. An index without that signature is good for every
+  binary from the quorum release on; an older binary is then installed again
+  with the installer.
+
+A release signature does not say that the source is good. That is review,
+which is why step 5 asks that main take a change only with the review of
+someone other than its author.
+
+## Accounts
+
+A key is not the only thing one person can leave with.
+
+| What | Today | With this RFC |
+| --- | --- | --- |
+| The repository | The maintainer's own account | An organization with at least two owners. The addresses of the manifest and of the index are in the descriptor and in `internal/version`, so a release carries the move. |
+| Merging to main | The owner decides | A review by another maintainer is required, also for the owner. |
+| The site and the domain | The maintainer's | A second person can renew the domain and publish the site. `COMMUNITY.md` says who. |
+| The hub | The maintainer's rented server | Not changed here. A hub can admit nobody and delete nothing; with it down there are no new connections and no repair scheduling. A second hub run by another person is question 7. |
+
+## The people and the rules
+
+`COMMUNITY.md` says today that the network has one operator and that a
+threshold is "to confirm". Before a key is made, it says:
+
+- who the operators are;
+- what an operator checks before signing: the difference against main, on
+  their own machine, and for a new member the ten-group code against the
+  join request;
+- how soon an operator answers a revision that waits, and after how long a
+  silence the others replace them;
+- that an operator is added or removed by a revision under the quorum;
+- that a key is kept offline, never on a server and never in CI, as today;
+- that the removal of a member against their will is decided by the quorum,
+  in public on a pull request. That item is "to confirm" there today.
+
+## Limits, said plainly
+
+- **Two who agree can do what one can today.** It is a quorum of people who
+  trust each other, which is what this network is made of. It protects
+  against one stolen key, one mistake and one absence, not against the
+  operators together.
+- **Nothing is signed while fewer than the quorum can be reached.** No new
+  member, no removal, no change. A manifest is also signed again before
+  `signature_max_age_days` (90) have run, and that takes the quorum too;
+  past them, devices keep working and admit no device they have not seen.
+  A member's own acts need no operator: a lost device is revoked by its
+  member, as now.
+- **Keys lost below the quorum** leave the path that exists today: a new
+  descriptor in a release.
+- **A device on an agent from before** stays on the revision it had and
+  under the old rule until it has updated, which a device that is switched
+  on does within the hour.
+- **Until the release index has its quorum, one person still decides what
+  devices run.** Nothing we write says "no single person" before step 4 is
+  done.
+- **A first install trusts the repository and the site.** The installer
+  checks the archive against the index as served; the installed binary
+  checks the signatures from then on.
+- **A signature given without reading is one person's decision with more
+  steps.** The tools show the difference; reading it is the operator's
+  part.
+
+## Alternatives considered
+
+**A threshold signature (FROST, RFC 9591).** The operators would hold shares
+of one key and produce one ordinary Ed25519 signature. Its strength is real:
+the quorum is in the key, so no device counts anything, nothing that
+verifies changes, and a device that has not updated asks for the quorum
+too. It was not chosen for what it asks of the people who sign:
+
+- the key must be made jointly by all of them, in a procedure the standard
+  does not cover, or by one person who then saw the whole key;
+- signing takes two rounds among signers fixed in advance, with a secret
+  number that reveals a share if it is ever used twice;
+- a share lives in software: the common hardware tokens cannot hold one;
+- the signature does not say who signed;
+- one stolen share cannot be revoked by itself;
+- it needs a cryptographic library that Go's standard library does not
+  have, to be chosen and checked.
+
+Here the counting is a few lines that tests pin, and devices update within
+the hour, so what FROST saves is small and what it costs falls on a few
+volunteers for years. The door stays open: a group key is an ordinary
+operator key, and a network could list one with a quorum of 1.
+
+**Required reviews on GitHub alone.** They bind the repository, not the
+devices, and the account's owner can set them aside.
+
+**One key split into parts** (Shamir). The whole key exists each time it
+signs, in the hands of whoever put it together.
+
+## The steps, in order
+
+Each ends with something that runs.
+
+1. **The people and the rules.** Two more operators, and `COMMUNITY.md`
+   filled in as above. Exit: it is merged and names three people.
+2. **The agent.** The key, the rule, `cosignatures`, the quorum in the
+   descriptor, `manifest cosign`, `verify --base`, `sign.sh` and the
+   `validate` check, the docs, and one more hard rule in `CLAUDE.md`: the
+   quorum a device applies is the one of the manifest in force. Exit: on a
+   network made for the trial, with real processes, a revision with one
+   signature of two is refused by every device and `network status` says
+   why; with two it is applied; two operators replace the third; a new
+   device joins from a descriptor with a quorum; a device on the release
+   before stays on its revision and takes the new one after its update.
+3. **The live network.** The rollout above. Exit: a revision of the live
+   manifest signed by two people, applied by every device.
+4. **The release index.** Exit: a release whose index two people signed,
+   each after building it, installed by every device.
+5. **Accounts.** The organization, the required review, the second person
+   for the site and the domain. Exit: `COMMUNITY.md` lists who holds what,
+   and each of them has done their part once.
+
+## What this changes in RFC 0001
+
+- F5, "one operator key at first, a threshold later": this is the later.
+- The open question "Manifest signing threshold" is answered: two of three.
+- Phase 4 loses "threshold signing of the manifest" when step 3 is done.
+- The threat table's row "A stolen operator key" changes when step 3 is
+  done: such a key signs nothing alone and is replaced by a revision. The
+  row for the release pipeline changes with step 4.
+- "The rules that rest on trust" asks who holds the operator key and how a
+  second operator is added. Step 1 answers both.
+
+## Questions for the maintainer
+
+| | Question | What this draft assumes |
+| --- | --- | --- |
+| 1 | Plain signatures that devices count, or one threshold signature (FROST)? | Plain signatures, for the reasons under "Alternatives considered". |
+| 2 | How many? | Two of three. It survives one lost key and one stolen key, and grows by a revision. |
+| 3 | Who are the other two? | Not named here. Members of the network, chosen by the maintainer. |
+| 4 | Does the maintainer's key stay one of the three? | Yes. |
+| 5 | Should any act take fewer signatures, such as an urgent removal? | No. One rule for every revision; a member's own revocation of a device needs no operator already. |
+| 6 | Are the release signers the same people as the operators? | They may be, with separate keys. |
+| 7 | A second hub, run by another person? | Not in this RFC. |
+| 8 | Does the repository move to an organization, and when? | Yes, in step 5, with a release that carries the new addresses. |
