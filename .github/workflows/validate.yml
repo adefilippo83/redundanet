@@ -30,10 +30,11 @@ jobs:
       # A manifest that changed is checked as every device checks it:
       # against the operators and the quorum of the manifest it replaces,
       # so main takes a revision only with the signatures the network asks
-      # for. A manifest that did not change was checked when it came in;
-      # it is checked again against REDUNDANET_OPERATOR_KEY, which may
-      # hold several keys with commas between them, and without the
-      # variable only for being signed by a key it lists itself.
+      # for, and as a device counts that joins now, against its own
+      # operators and quorum. A manifest that did not change was checked
+      # when it came in; it is checked again against
+      # REDUNDANET_OPERATOR_KEY, which may hold several keys with commas
+      # between them, and without the variable for the second count alone.
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

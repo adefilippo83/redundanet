@@ -248,7 +248,9 @@ sign_manifest() {
   fi
 
   # Enough signatures, too few, or a file that does not verify: the tool
-  # says which by its exit status, 3 for good and too few.
+  # says which by its exit status, 3 for good and too few. It counts for
+  # the devices that follow the network, against main's manifest, and for
+  # a device that joins now, against this revision's own operators.
   local status=0
   "$tmp/rn" manifest verify --manifest manifests/manifest.yaml --base "$base" || status=$?
   case "$status" in

@@ -171,7 +171,7 @@ Parses the v3 half of the manifest (v2 keys set aside, anything else unknown is 
 ```
 redundanet manifest sign [--key operator.key] [--manifest manifests/manifest.yaml] [--out FILE] [--base FILE]
 ```
-Validates, then writes `manifest.sig` beside the manifest (or `--out`): the operator's signature over the network, the revision, the time and the file's hash. It is the first signature of a manifest, and it refuses to write over the signatures other operators gave the same manifest. With `--base`, the manifest in force that this revision replaces, it refuses a key that manifest does not list as an operator.
+Validates, then writes `manifest.sig` beside the manifest (or `--out`): the operator's signature over the network, the revision, the time and the file's hash. It is the first signature of a manifest, and it refuses to write over the signatures other operators gave the same manifest. With `--base`, the manifest in force that this revision replaces, it refuses a key that neither that manifest nor the revision lists as an operator.
 
 ```
 redundanet manifest cosign [--key operator.key] [--manifest manifests/manifest.yaml] [--sig FILE] [--base FILE]
@@ -181,7 +181,7 @@ Adds this operator's signature to a `manifest.sig` another operator started, for
 ```
 redundanet manifest verify [--manifest FILE] [--sig FILE] [--base FILE | --trust KEY,... [--quorum N]]
 ```
-Checks the signatures against the file. With `--base`, the manifest in force that this revision replaces, it counts them as a device does, against that manifest's operators and its `operator_quorum`, and names who signed. With `--trust` it counts against the keys given and asks for `--quorum` of them, one unless said. With neither it uses the operators listed in the manifest itself, which proves consistency, not authenticity. Reports the age and whether `signature_max_age_days` has passed. Exit status 3 means the signatures are good and fewer than asked, with who signed and who has not on standard output; 1 is any other failure.
+Checks the signatures against the file. With `--base`, the manifest in force that this revision replaces, it counts them twice and names who signed: against that manifest's operators and its `operator_quorum`, as a device does that follows the network, and against the revision's own operators and quorum, as a device does that joins now with a descriptor made from it. With `--trust` it counts against the keys given and asks for `--quorum` of them, one unless said. With neither it makes the second count alone, which proves consistency, not authenticity. Reports the age and whether `signature_max_age_days` has passed. Exit status 3 means the signatures are good and fewer than asked for either count, with who signed and who has not on standard output; 1 is any other failure.
 
 ```
 redundanet network descriptor [--manifest manifests/manifest.yaml] --repository URL

@@ -43,7 +43,7 @@ Anyone can check a signature:
 redundanet manifest verify --manifest manifests/manifest.yaml [--sig manifests/manifest.sig] [--base FILE | --trust KEY,... [--quorum N]]
 ```
 
-With `--base` it checks as a device does: against the operators and the quorum of the manifest in force, the one this revision replaces (`git show origin/main:manifests/manifest.yaml > base.yaml`). With `--trust` it checks against the keys given, and `--quorum` of them, one unless said. With neither it uses the operators listed in the manifest itself, which proves consistency, not authenticity; agents pin the keys from the descriptor they joined with. The output also says when the signature is past `signature_max_age_days`: known devices keep working, new ones wait for a re-sign.
+With `--base` it checks as devices do, both ways: against the operators and the quorum of the manifest in force, the one this revision replaces (`git show origin/main:manifests/manifest.yaml > base.yaml`), which is the count of a device that follows the network, and against the revision's own operators and quorum, which is the count of a device that joins now. With `--trust` it checks against the keys given, and `--quorum` of them, one unless said. With neither it makes the second count alone, against the operators listed in the manifest itself, which proves consistency, not authenticity; agents pin the keys from the descriptor they joined with. The output also says when the signature is past `signature_max_age_days`: known devices keep working, new ones wait for a re-sign.
 
 A manifest that is broken on main does not reach an agent: it keeps its last good copy until a valid signed revision appears.
 
@@ -67,24 +67,27 @@ Without the key any one listed operator signs, which is the rule of a network wi
 
 **The rule.** A device applies a revision only when `manifest.sig` carries valid signatures by at least `operator_quorum` different operators, and both the operators and the number are those of the manifest the device has in force, never those of the revision it is checking. So a revision cannot lower the quorum for itself: the revision that sets a quorum is signed under the rule before it, and the one that lowers it or changes the operators takes the quorum in force. A new operator's signature counts from the revision after the one that lists them. A signature by a key the device does not trust is not counted. One by a key it trusts that does not verify, or the same key twice, makes the device refuse the whole file.
 
+**Two counts.** A device that follows the network counts against the manifest it has. A device that joins now has none: it has a descriptor, made from the newest revision, with that revision's operators and quorum, and counts against those. A revision that changes who signs, or how many, must hold for both, or the devices follow it and no new device can join until the next one. So the revision that sets a quorum is signed by an operator in force and by enough of its own operators to make the quorum it sets, and a revision that hands the network to another key is signed by the key that leaves and the key that comes. `manifest verify --base`, the signing script and the check on GitHub ask both.
+
 **Signing.** Each operator signs on their own machine, in any order, and nothing passes between them but the pull request:
 
 ```bash
 scripts/sign.sh manifest PR
 ```
 
-The first operator's run signs and pushes; it says how many signatures are missing and does not merge. Each further run shows who has signed, adds that operator's signature and pushes. The run that completes the quorum waits for the checks and merges. By hand, the first signature is `manifest sign` and each further one is
+The first operator's run signs and pushes; it says how many signatures are missing and does not merge. Each further run shows who has signed, adds that operator's signature and pushes. The run that completes both counts waits for the checks and merges. The order is free: an operator the revision adds may sign before one in force. By hand, the first signature is `manifest sign` and each further one is
 
 ```bash
 redundanet manifest cosign --key operator.key --manifest manifests/manifest.yaml [--base base.yaml]
 ```
 
-which signs the same record as the first signature, so `issued_at` stays the first signer's and the age of the manifest counts from it. It reads the manifest on the operator's own disk and refuses unless its hash, network and revision are the file's, every signature already there verifies, and `issued_at` is not more than five minutes ahead of the clock. An operator who has signed already adds nothing. `manifest sign` refuses to write over other operators' signatures of the same manifest. With `--base`, both refuse a key the manifest in force does not list, whose signature would not count.
+which signs the same record as the first signature, so `issued_at` stays the first signer's and the age of the manifest counts from it. It reads the manifest on the operator's own disk and refuses unless its hash, network and revision are the file's, every signature already there verifies, and `issued_at` is not more than five minutes ahead of the clock. An operator who has signed already adds nothing. `manifest sign` refuses to write over other operators' signatures of the same manifest. With `--base`, both refuse a key that neither the manifest in force nor the revision lists, whose signature would not count.
 
-`manifest verify --base` prints who signed and who has not, and ends with status 3 when the signatures are good and too few, 1 for anything else that fails:
+`manifest verify --base` prints who signed and who has not, and ends with status 3 when the signatures are good and too few for either count, 1 for anything else that fails:
 
 ```
 testnet revision 5: 1 of the 2 signatures the network asks for; signed: anna; not yet: bruno, carla
+testnet revision 2: 1 of the 2 signatures a device that joins now asks for, of this revision's own operators; signed: anna; not yet: bruno, carla
 ```
 
 `manifest.sig` keeps its first signature where it always was and lists the others under `cosignatures`. A file with one signature is byte for byte what it was before.
@@ -92,10 +95,10 @@ testnet revision 5: 1 of the 2 signatures the network asks for; signed: anna; no
 **Setting it on a network.** An agent from before this key refuses a manifest that carries it, as it refuses any key it does not know, and stays on the revision it had, under the old rule. So:
 
 1. Every device runs a release that knows the key. The hub's status page shows the versions.
-2. One revision, signed under the rule in force, lists the operators, sets `operator_quorum` and raises `min_version` to that release. Put the new descriptor in `version.go` in the same change (below): the descriptor carries the quorum, for a device that has only the descriptor to go by.
+2. One revision lists the operators, sets `operator_quorum` and raises `min_version` to that release. It is signed for both counts: by an operator in force, which is the rule before it, and by enough of the operators it lists to make the quorum it sets. Put the new descriptor in `version.go` in the same change (below): the descriptor carries the quorum, for a device that has only the descriptor to go by.
 3. The next release brings that descriptor to new installs. Until it is out, a device installed from an older release knows the earlier keys, so one of those is among the signers of every revision.
 
-A device counts against the manifest it has. One that has not applied the revision of point 2 yet, because it was switched off or is new, is still under the rule before it: it takes the newest revision when one of the keys it knows is among the signers, and is under the quorum from then on. When none is, it waits for a release that carries the new descriptor, or for `redundanet network join` with one.
+A device counts against the manifest it has, and asks for the newest revision only. One that was switched off while the operators or the quorum changed counts the newest revision against what it knew: it takes it when enough of the operators it knew are among the signers, and is under the new rule from then on. When too few are, it keeps the revision it has and waits for a revision that enough of them signed, for a release that carries the new descriptor, or for `redundanet network join` with one. So after a change of operators, have operators from before the change sign for a while.
 
 `redundanet network status` shows `operator_quorum` where it is more than one, and `signed_by`, the operators who signed the revision in force. A revision with too few signatures leaves every device on the one it has, with the reason in `last_error`.
 
@@ -229,7 +232,7 @@ When the hubs or the operator keys change, put the new descriptor in `version.go
 
 There are two ways, and they are for different days.
 
-**An ordinary change** goes through the manifest: a manifest signed by a current key, or by the quorum where there is one, lists the operators of the next one. Add the new key first and remove the old one in a later revision, or do both at once; either way the device keeps the list it has across restarts, also when the key that signed it has left. Put the new descriptor in `version.go` in the same change. When a release brings a descriptor whose keys the devices already trust through the manifest, nothing more happens.
+**An ordinary change** goes through the manifest: a manifest signed by a current key, or by the quorum where there is one, lists the operators of the next one. Add the new key first and remove the old one in a later revision, or do both at once. Done at once, the revision is signed by both keys, the one that leaves and the one that comes: a device that joins at that revision knows only the second. Either way the device keeps the list it has across restarts, also when the key that signed it has left. Put the new descriptor in `version.go` in the same change. When a release brings a descriptor whose keys the devices already trust through the manifest, nothing more happens.
 
 **A stolen key** on a network with a quorum signs nothing alone, and the other operators remove it with an ordinary change. Without a quorum, or when keys are stolen or lost below it, it cannot be removed that way: the thief can sign manifests too, or nobody can. The way out is the descriptor: a device takes its operator keys from a descriptor (the one built into a release, or one given to `network join`) when the descriptor's keys differ both from the keys of the descriptor it had and from the keys it trusts now. From that moment:
 

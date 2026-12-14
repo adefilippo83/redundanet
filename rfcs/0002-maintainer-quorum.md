@@ -174,10 +174,12 @@ revision it had. So the order is the one every new key has had.
 
 1. The release that knows the quorum. Nothing changes on any network.
 2. Every device of the network runs it. The status page shows the versions.
-3. One revision, signed under the old rule by the key in force. It lists the
-   new operators, sets `operator_quorum`, raises `min_version` to that
-   release, and carries the new descriptor in `agent/internal/version` in
-   the same change, as a change of operators does today.
+3. One revision that lists the new operators, sets `operator_quorum`,
+   raises `min_version` to that release, and carries the new descriptor in
+   `agent/internal/version` in the same change, as a change of operators
+   does today. It is signed by the key in force, which is the old rule,
+   and by enough of the new operators to make the quorum it sets (see
+   "Found after 3.0.62").
 4. The next release brings that descriptor to new installs. Until it is
    out, a device installed from an older release knows one key, so that key
    is among the signers of every revision.
@@ -387,6 +389,46 @@ Not done: the trial on a network with running agents and a hub, which is
 what the step's exit asks, and the script against GitHub itself. Not
 changed: the informational signature step of the join workflow, which
 still checks against one key.
+
+## Found after 3.0.62
+
+Found on 14 December 2026, the day 3.0.62 was released, while the same rule
+was built into another program that serves manifests and was run against
+the released agent. No network had set the key. What a device does is
+right and did not change; the tools and the documentation were short of it.
+
+**A device that joins now counts differently from one that follows.** It
+has no manifest in force. It has a descriptor, made from the newest
+revision, with that revision's operators and quorum, and it counts against
+those. The revision that sets a quorum was to be signed "under the old
+rule by the key in force": one signature. A device that follows takes it.
+A device that joins at that moment asks two and refuses it, until the next
+revision. The same has always been so for a network handed to another key
+in one step, signed by the key that leaves.
+
+So a revision is counted twice before it is published: against the
+manifest in force, and against its own operators and quorum. The second
+is `Signature.Joins`. `manifest verify --base` makes both counts and ends
+with status 3 when either is short, so the signing script goes on
+collecting and the `validate` check stays red. `manifest verify` without
+`--base` or `--trust`, and a hub or agent run from a manifest file, make
+the second count; before, they asked for one of the file's own operators,
+whatever quorum it set. `sign` and `cosign` with `--base` take a key that
+the revision lists and the manifest in force does not: an operator a
+revision adds signs it for the second count. The order is free: when no
+operator in force has signed yet, that is none of the signatures asked
+for, not a failure.
+
+**A device that was away while the operators changed.** An agent asks for
+the newest revision only, and counts it against the operators it knew.
+When too few of those signed it, the device keeps the revision it has. It
+follows again with a revision that enough of them signed, or with a newer
+descriptor. This is so for any change of operators, with or without a
+quorum; a quorum makes such changes ordinary. The documentation now says
+it, and says to have operators from before a change sign for a while.
+The lasting answer is an agent that asks for the revisions in between
+when the newest one does not count. That needs every revision served by
+its number, which the repository does not do today. It is not built.
 
 ## What this changes in RFC 0001
 

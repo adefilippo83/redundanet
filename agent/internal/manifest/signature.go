@@ -143,23 +143,39 @@ func (m *Manifest) Trust() Trust {
 	return t
 }
 
-// OwnTrust is what a manifest file can be checked against when nothing
-// but the file is at hand: one of the operators it lists itself. That
-// proves the file consistent and no more. The quorum it sets is for the
-// revision after it, and what the revision before it asked is not in it.
-func (m *Manifest) OwnTrust() Trust {
-	return Trust{Keys: m.Trust().Keys, Quorum: 1}
-}
-
 // QuorumError is a signature file whose signatures are good and too few.
+//
+// Joining says who asked. Without it the count is against the manifest in
+// force, as a device counts that follows the network. With it the count
+// is against the manifest's own operators and quorum, as a device counts
+// that joins now and has nothing but a descriptor made from this
+// manifest (Joins).
 type QuorumError struct {
 	Revision uint64
 	Signed   []identity.Key // the trusted operators whose signatures verify
 	Need     int
+	Joining  bool
 }
 
 func (e *QuorumError) Error() string {
+	if e.Joining {
+		return fmt.Sprintf("manifest.sig: revision %d carries the signatures of %d of its own operators and asks %d of them: a device that joins now, with this revision's operators to go by, would refuse it", e.Revision, len(e.Signed), e.Need)
+	}
 	return fmt.Sprintf("manifest.sig: revision %d carries %d of the %d operator signatures the network asks for", e.Revision, len(e.Signed), e.Need)
+}
+
+// UntrustedError is a signature file none of whose signers the trust
+// names. A device refuses it. A tool that collects signatures may count
+// it as none yet, when the file is otherwise the manifest's.
+type UntrustedError struct {
+	Signers []identity.Key
+}
+
+func (e *UntrustedError) Error() string {
+	if len(e.Signers) == 1 {
+		return fmt.Sprintf("manifest.sig: operator %s is not one this device trusts", e.Signers[0].Short())
+	}
+	return fmt.Sprintf("manifest.sig: none of the %d operators that signed is one this device trusts", len(e.Signers))
 }
 
 // signer is one signature in the file with its key read.
@@ -341,10 +357,11 @@ func (s *Signature) Verify(data []byte, trust Trust) (*Manifest, error) {
 		}
 	}
 	if known == 0 {
-		if len(all) == 1 {
-			return nil, fmt.Errorf("manifest.sig: operator %s is not one this device trusts", all[0].key.Short())
+		signers := make([]identity.Key, len(all))
+		for i, x := range all {
+			signers[i] = x.key
 		}
-		return nil, fmt.Errorf("manifest.sig: none of the %d operators that signed is one this device trusts", len(all))
+		return nil, &UntrustedError{Signers: signers}
 	}
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != s.SHA256 {
@@ -363,6 +380,47 @@ func (s *Signature) Verify(data []byte, trust Trust) (*Manifest, error) {
 	}
 	if m.Network.Name != s.Network || m.Revision != s.Revision {
 		return nil, errors.New("manifest.sig: network or revision differ from the manifest")
+	}
+	return m, nil
+}
+
+// Joins checks the signatures as a device does that joins now. Such a
+// device has no manifest in force: it has a descriptor, which is made from
+// the newest manifest and carries that manifest's operators and quorum,
+// and it takes the manifest only when that many of those signed it. So
+// the count here is against the manifest's own operators and its own
+// quorum.
+//
+// A device that follows the network counts against the manifest it has
+// (Verify). A revision that changes who signs, or how many, has to
+// satisfy both, or the network has a revision its devices follow and no
+// new device can join with: the tools that publish ask both. It is also
+// all that can be asked when nothing but the file is at hand.
+//
+// Too few of the manifest's own operators among the signers, none at all
+// included, is a *QuorumError with Joining set: an operator the manifest
+// names can still add a signature. That is how a revision that hands the
+// network to another key is signed, first by the key that leaves and
+// then by the one that comes.
+func (s *Signature) Joins(data []byte) (*Manifest, error) {
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != s.SHA256 {
+		return nil, errors.New("manifest.sig: the manifest file is not the one that was signed")
+	}
+	m, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if m.Network.Name != s.Network || m.Revision != s.Revision {
+		return nil, errors.New("manifest.sig: network or revision differ from the manifest")
+	}
+	own := m.Trust()
+	signed, err := s.SignedBy(own)
+	if err != nil {
+		return nil, err
+	}
+	if len(signed) < own.Need() {
+		return nil, &QuorumError{Revision: s.Revision, Signed: signed, Need: own.Need(), Joining: true}
 	}
 	return m, nil
 }

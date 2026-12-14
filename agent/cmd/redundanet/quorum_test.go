@@ -192,12 +192,17 @@ func TestTwoOperatorsSignARevision(t *testing.T) {
 	}
 }
 
-// The revision that sets the quorum is signed under the rule before it,
-// and a network without a quorum signs and verifies as it always did.
-func TestTheManifestCommandsWithoutAQuorum(t *testing.T) {
-	r := newQuorumRepo(t, "anna", "bruno", "carla")
+// A revision is counted twice before it is published. Against the manifest
+// in force, as a device counts that follows the network. And against its
+// own operators and quorum, as a device counts that joins now with a
+// descriptor made from it. The revision that sets a quorum satisfies the
+// first with one signature and the second only with two.
+func TestARevisionIsCountedForADeviceThatJoinsNow(t *testing.T) {
+	r := newQuorumRepo(t, "anna", "bruno", "carla", "stranger")
 	r.write(r.base, r.text(1, 0, "anna"))
 	r.write(r.next, r.text(2, 2, "anna", "bruno", "carla"))
+	var status *exitError
+	var few *manifest.QuorumError
 
 	if _, err := r.run(signCmd, "--key", r.key("anna"), "--base", r.base); err != nil {
 		t.Fatal(err)
@@ -206,27 +211,139 @@ func TestTheManifestCommandsWithoutAQuorum(t *testing.T) {
 	if strings.Contains(string(one), "cosignatures") {
 		t.Fatalf("a file with one signature has the key of more:\n%s", one)
 	}
-	// Against the manifest in force, which asks one signature.
-	out, err := r.run(verifyCmd, "--base", r.base)
-	if err != nil || !strings.Contains(out, "by operator "+r.keys["anna"].Public().String()[:8]) {
-		t.Fatalf("the revision that sets the quorum, against the one before: %q %v", out, err)
+	// Enough for the devices that follow, too few for one that joins:
+	// said so, with the status that another signature mends.
+	const joining = "testnet revision 2: 1 of the 2 signatures a device that joins now asks for, of this revision's own operators; signed: anna; not yet: bruno, carla\n"
+	for _, args := range [][]string{{"--base", r.base}, nil} {
+		out, err := r.run(verifyCmd, args...)
+		if !errors.As(err, &status) || status.status != statusTooFew || !errors.As(err, &few) || !few.Joining || out != joining {
+			t.Fatalf("verify %v of the revision that sets two of three, signed by the one operator in force: %q %v", args, out, err)
+		}
 	}
-	// By itself it proves only that one of its own operators signed: the
-	// quorum it sets is not for it.
-	if out, err := r.run(verifyCmd); err != nil || !strings.Contains(out, "ok: testnet revision 2") {
-		t.Fatalf("the revision that sets the quorum, by itself: %q %v", out, err)
+	// An operator the revision adds signs it for that count, also with
+	// --base, which the manifest in force does not list them in. A key
+	// neither lists is still told that its signature would not count.
+	if _, err := r.run(cosignCmd, "--key", r.key("stranger"), "--base", r.base); err == nil || !strings.Contains(err.Error(), "would not count") {
+		t.Fatalf("a stranger's signature with --base: %v", err)
+	}
+	if out, err := r.run(cosignCmd, "--key", r.key("bruno"), "--base", r.base); err != nil || !strings.Contains(out, "now carries 2") {
+		t.Fatalf("the signature of an operator the revision adds: %q %v", out, err)
+	}
+	// Now both counts hold. Against the manifest in force one operator
+	// counted; by itself, two of its own.
+	if out, err := r.run(verifyCmd, "--base", r.base); err != nil || !strings.Contains(out, "ok: testnet revision 2") || !strings.Contains(out, "by operator "+r.keys["anna"].Public().String()[:8]) {
+		t.Fatalf("against the manifest in force, with both signatures: %q %v", out, err)
+	}
+	if out, err := r.run(verifyCmd); err != nil || !strings.Contains(out, "by 2 operators (anna, bruno) where the network asks for 2") {
+		t.Fatalf("by itself, with both signatures: %q %v", out, err)
+	}
+
+	// The other order: two of its own sign first, who are not in force.
+	// Good for a device that joins, and none yet of what the devices that
+	// follow ask, which the operator in force then adds. A revision is
+	// signed in any order.
+	os.Remove(r.sigAt)
+	if _, err := r.run(signCmd, "--key", r.key("bruno"), "--base", r.base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.run(cosignCmd, "--key", r.key("carla"), "--base", r.base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.run(verifyCmd); err != nil {
+		t.Fatalf("by itself, signed by two of its own: %v", err)
+	}
+	out, err := r.run(verifyCmd, "--base", r.base)
+	if !errors.As(err, &status) || status.status != statusTooFew || out != "testnet revision 2: 0 of the 1 signatures the network asks for; signed: nobody; not yet: anna\n" {
+		t.Fatalf("against the manifest in force, signed by two it does not name: %q %v", out, err)
+	}
+	// A file that is not this manifest's is no count at all: with no operator
+	// in force among the signers it is still not "none yet".
+	r.write(r.next, r.text(2, 2, "anna", "carla", "bruno"))
+	if _, err := r.run(verifyCmd, "--base", r.base); err == nil || errors.As(err, &status) {
+		t.Fatalf("the signatures of another file, against the manifest in force: %v", err)
+	}
+	r.write(r.next, r.text(2, 2, "anna", "bruno", "carla"))
+	if _, err := r.run(cosignCmd, "--key", r.key("anna"), "--base", r.base); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := r.run(verifyCmd, "--base", r.base); err != nil || !strings.Contains(out, "ok: testnet revision 2") {
+		t.Fatalf("with the operator in force added: %q %v", out, err)
+	}
+	// Signed by a stranger alone, nobody has signed for either count.
+	os.Remove(r.sigAt)
+	if _, err := r.run(signCmd, "--key", r.key("stranger")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := r.run(verifyCmd, "--base", r.base); !errors.As(err, &status) || !strings.Contains(out, "0 of the 1 signatures the network asks for; signed: nobody; not yet: anna") {
+		t.Fatalf("signed by a stranger alone: %q %v", out, err)
+	}
+
+	// The network handed to another key in one step: the one who leaves
+	// signs for the devices that follow, the one who comes for a device
+	// that joins. With the first alone it is too few, by nobody of its own.
+	r.write(r.next, r.text(2, 0, "bruno"))
+	os.Remove(r.sigAt)
+	if _, err := r.run(signCmd, "--key", r.key("anna"), "--base", r.base); err != nil {
+		t.Fatal(err)
+	}
+	out, err = r.run(verifyCmd, "--base", r.base)
+	if !errors.As(err, &status) || status.status != statusTooFew || !strings.Contains(out, "0 of the 1 signatures a device that joins now asks for, of this revision's own operators; signed: nobody; not yet: bruno") {
+		t.Fatalf("a revision that names another operator alone, signed by the one who leaves: %q %v", out, err)
+	}
+	if _, err := r.run(cosignCmd, "--key", r.key("bruno"), "--base", r.base); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := r.run(verifyCmd, "--base", r.base); err != nil || !strings.Contains(out, "ok: testnet revision 2") {
+		t.Fatalf("the same, signed by both: %q %v", out, err)
+	}
+	// Adding the other key first needs nothing more: the signer stays.
+	r.write(r.next, r.text(2, 0, "anna", "bruno"))
+	os.Remove(r.sigAt)
+	if _, err := r.run(signCmd, "--key", r.key("anna"), "--base", r.base); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := r.run(verifyCmd, "--base", r.base); err != nil || !strings.Contains(out, "ok: testnet revision 2") {
+		t.Fatalf("a revision that adds an operator, signed by the one in force: %q %v", out, err)
+	}
+}
+
+// A network without a quorum signs and verifies as it always did.
+func TestTheManifestCommandsWithoutAQuorum(t *testing.T) {
+	r := newQuorumRepo(t, "anna", "bruno", "carla")
+	r.write(r.base, r.text(1, 0, "anna"))
+	r.write(r.next, r.text(2, 0, "anna"))
+
+	if _, err := r.run(signCmd, "--key", r.key("anna"), "--base", r.base); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--base", r.base}, nil, {"--trust", r.keys["anna"].Public().String()}} {
+		if out, err := r.run(verifyCmd, args...); err != nil || !strings.Contains(out, "ok: testnet revision 2") || !strings.Contains(out, "by operator "+r.keys["anna"].Public().String()[:8]) {
+			t.Fatalf("verify %v: %q %v", args, out, err)
+		}
 	}
 	// The same operator signing anew replaces the file, as before.
 	if _, err := r.run(signCmd, "--key", r.key("anna")); err != nil {
 		t.Fatalf("the one operator signing again: %v", err)
 	}
-	// A signature file of an earlier revision is no obstacle to signing.
-	r.write(r.next, r.text(3, 2, "anna", "bruno", "carla"))
+	// A signature file of an earlier revision is no obstacle to signing,
+	// and nothing to add a signature to.
+	r.write(r.next, r.text(3, 0, "anna", "bruno"))
 	if _, err := r.run(cosignCmd, "--key", r.key("bruno")); err == nil || !strings.Contains(err.Error(), "another content") {
 		t.Fatalf("cosigning the signature file of the revision before: %v", err)
 	}
-	if _, err := r.run(signCmd, "--key", r.key("bruno")); err != nil {
+	if _, err := r.run(signCmd, "--key", r.key("anna")); err != nil {
 		t.Fatalf("the first signature of the next revision: %v", err)
+	}
+	// Signed by a key the file does not list, it is not consistent by
+	// itself: nobody of its own signed.
+	r.write(r.next, r.text(4, 0, "anna"))
+	os.Remove(r.sigAt)
+	if _, err := r.run(signCmd, "--key", r.key("carla")); err != nil {
+		t.Fatal(err)
+	}
+	var status *exitError
+	if out, err := r.run(verifyCmd); !errors.As(err, &status) || !strings.Contains(out, "signed: nobody; not yet: anna") {
+		t.Fatalf("by itself, signed by a key it does not list: %q %v", out, err)
 	}
 }
 

@@ -3,6 +3,7 @@ package manifest
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -352,5 +353,73 @@ func TestCosign(t *testing.T) {
 		if err := sig.verifyOne(signer{key: x.key, sig: x.sig}, msg); err != nil {
 			t.Fatalf("the signature of %s over the one record: %v", x.key.Short(), err)
 		}
+	}
+}
+
+// Joins counts as a device does that joins now: against the manifest's
+// own operators and its own quorum.
+func TestJoins(t *testing.T) {
+	a, b, c, stranger := fixedKey(1), fixedKey(2), fixedKey(3), fixedKey(9)
+	sets := quorumYAML(8, "2", a, b, c)
+	var few *QuorumError
+
+	// One of its own where it asks two: good and too few, for joining.
+	_, err := signedBy(t, sets, a).Joins([]byte(sets))
+	if !errors.As(err, &few) || !few.Joining || few.Need != 2 || len(few.Signed) != 1 || few.Signed[0] != a.Public() || !strings.Contains(err.Error(), "a device that joins now") {
+		t.Fatalf("one of its own two: %v", err)
+	}
+	if m, err := signedBy(t, sets, c, a).Joins([]byte(sets)); err != nil || m.Revision != 8 {
+		t.Fatalf("two of its own: %v", err)
+	}
+	// Nobody of its own is a count too, of none: an operator it names can
+	// still add a signature.
+	_, err = signedBy(t, sets, stranger).Joins([]byte(sets))
+	if !errors.As(err, &few) || !few.Joining || len(few.Signed) != 0 || few.Need != 2 {
+		t.Fatalf("signed by a stranger alone: %v", err)
+	}
+	// A stranger beside one of its own does not make two.
+	if _, err := signedBy(t, sets, a, stranger).Joins([]byte(sets)); !errors.As(err, &few) || len(few.Signed) != 1 {
+		t.Fatalf("one of its own and a stranger: %v", err)
+	}
+	// Without the key one of its own is enough, and with a quorum of one.
+	for _, written := range []string{"", "1"} {
+		plain := quorumYAML(8, written, a, b, c)
+		if _, err := signedBy(t, plain, b).Joins([]byte(plain)); err != nil {
+			t.Fatalf("one of its own, quorum %q: %v", written, err)
+		}
+	}
+	// It is still this file and these signatures.
+	changed := strings.Replace(sets, "contribution_gb: 100", "contribution_gb: 900", 1)
+	if _, err := signedBy(t, sets, a, b).Joins([]byte(changed)); err == nil || errors.As(err, &few) || !strings.Contains(err.Error(), "not the one that was signed") {
+		t.Fatalf("a changed file: %v", err)
+	}
+	bad := signedBy(t, sets, a, b, c)
+	bad.Cosignatures[1].Signature = bad.Cosignatures[0].Signature
+	if _, err := bad.Joins([]byte(sets)); err == nil || errors.As(err, &few) || !strings.Contains(err.Error(), "does not verify") {
+		t.Fatalf("a signature of its own that does not verify: %v", err)
+	}
+	// Signatures two of its own gave, with their keys, to a record that
+	// names another network or another revision for these very bytes:
+	// good signatures, and not of this manifest.
+	for what, change := range map[string]func(*Signature){
+		"another network":  func(s *Signature) { s.Network = "elsewhere" },
+		"another revision": func(s *Signature) { s.Revision = 9 },
+	} {
+		forged := signedBy(t, sets, a)
+		change(forged)
+		msg, err := forged.message()
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(a.priv, msg))
+		forged.Cosignatures = []Cosignature{{Operator: b.Public().String(), Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(b.priv, msg))}}
+		if _, err := forged.Joins([]byte(sets)); err == nil || errors.As(err, &few) || !strings.Contains(err.Error(), "network or revision differ") {
+			t.Fatalf("signatures over a record for %s: %v", what, err)
+		}
+	}
+	// What follows the network says it differently.
+	_, err = signedBy(t, sets, a).Verify([]byte(sets), trustOf(2, a, b, c))
+	if !errors.As(err, &few) || few.Joining || strings.Contains(err.Error(), "joins") {
+		t.Fatalf("the count of a device that follows: %v", err)
 	}
 }

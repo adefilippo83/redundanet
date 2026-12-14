@@ -183,11 +183,9 @@ func loadRuntime(ctx context.Context, dir, network, mPath, sigPath string, verbo
 	if err != nil {
 		return nil, err
 	}
-	pre, err := manifest.Parse(data)
-	if err != nil {
-		return nil, err
-	}
-	m, err := sig.Verify(data, pre.OwnTrust())
+	// As a device that joins with this file would count: against the
+	// operators the file lists itself, as many as it asks.
+	m, err := sig.Joins(data)
 	if err != nil {
 		return nil, err
 	}
