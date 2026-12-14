@@ -53,7 +53,7 @@ Joins the network built into the binary or, with a descriptor, the one it names:
 ```
 redundanet network status [--refresh]
 ```
-What the device believes about its network, as JSON; `--refresh` fetches first.
+What the device believes about its network, as JSON; `--refresh` fetches first. `signed_by` names the operators who signed the member list in force, and `operator_quorum` is there when the next one takes the signatures of more than one. A list the device refused is in `last_error`, for example one that carries fewer signatures than the network asks for.
 
 ```
 redundanet service install [--network NAME] [--channel early]
@@ -169,19 +169,24 @@ redundanet validate [--manifest manifests/manifest.yaml]
 Parses the v3 half of the manifest (v2 keys set aside, anything else unknown is an error), applies the rules, prints errors, warnings and the allocation per member; exits 1 on errors.
 
 ```
-redundanet manifest sign [--key operator.key] [--manifest manifests/manifest.yaml] [--out FILE]
+redundanet manifest sign [--key operator.key] [--manifest manifests/manifest.yaml] [--out FILE] [--base FILE]
 ```
-After a merge: validates, then writes `manifest.sig` beside the manifest (or `--out`), the operator's signature over the network, the revision, the time and the file's hash.
+Validates, then writes `manifest.sig` beside the manifest (or `--out`): the operator's signature over the network, the revision, the time and the file's hash. It is the first signature of a manifest, and it refuses to write over the signatures other operators gave the same manifest. With `--base`, the manifest in force that this revision replaces, it refuses a key that manifest does not list as an operator.
 
 ```
-redundanet manifest verify [--manifest FILE] [--sig FILE] [--trust KEY,...]
+redundanet manifest cosign [--key operator.key] [--manifest manifests/manifest.yaml] [--sig FILE] [--base FILE]
 ```
-Checks the signature against the file. Without `--trust` it uses the operators listed in the manifest itself, which proves consistency, not authenticity. Reports the age and whether `signature_max_age_days` has passed.
+Adds this operator's signature to a `manifest.sig` another operator started, for a network whose manifest sets `operator_quorum`. It signs the same record, so the time stays the first signer's. It refuses unless the manifest on disk is the one the file signs, every signature already there verifies, and the file's time is not more than five minutes ahead of the clock. An operator who has signed already adds nothing and gets no error. `--base` as for `sign`.
+
+```
+redundanet manifest verify [--manifest FILE] [--sig FILE] [--base FILE | --trust KEY,... [--quorum N]]
+```
+Checks the signatures against the file. With `--base`, the manifest in force that this revision replaces, it counts them as a device does, against that manifest's operators and its `operator_quorum`, and names who signed. With `--trust` it counts against the keys given and asks for `--quorum` of them, one unless said. With neither it uses the operators listed in the manifest itself, which proves consistency, not authenticity. Reports the age and whether `signature_max_age_days` has passed. Exit status 3 means the signatures are good and fewer than asked, with who signed and who has not on standard output; 1 is any other failure.
 
 ```
 redundanet network descriptor [--manifest manifests/manifest.yaml] --repository URL
 ```
-Prints the network descriptor (name, hubs, operator keys, where the manifest is served) for invite links and for the one built into the binary, `Network` in `agent/internal/version`, which a test keeps equal to the manifest. `URL` is the base under which `manifests/manifest.yaml` and `manifest.sig` are served, for example `https://raw.githubusercontent.com/OWNER/REPO/main`.
+Prints the network descriptor (name, hubs, operator keys and their quorum where the manifest sets one above 1, where the manifest is served) for invite links and for the one built into the binary, `Network` in `agent/internal/version`, which a test keeps equal to the manifest. `URL` is the base under which `manifests/manifest.yaml` and `manifest.sig` are served, for example `https://raw.githubusercontent.com/OWNER/REPO/main`.
 
 ```
 redundanet hub [--network NAME] [--udp :4433] [--tcp :4443] [--probe-udp :655] [--status 127.0.0.1:4480]

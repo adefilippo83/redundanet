@@ -187,11 +187,7 @@ func loadRuntime(ctx context.Context, dir, network, mPath, sigPath string, verbo
 	if err != nil {
 		return nil, err
 	}
-	var trusted []identity.Key
-	for _, o := range pre.Operators {
-		trusted = append(trusted, o.Key)
-	}
-	m, err := sig.Verify(data, trusted)
+	m, err := sig.Verify(data, pre.OwnTrust())
 	if err != nil {
 		return nil, err
 	}

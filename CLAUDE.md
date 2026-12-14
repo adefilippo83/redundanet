@@ -76,6 +76,15 @@ that chain.
   manifest edit raises `revision` by one; `redundanet validate --manifest
   manifests/manifest.yaml` must pass (CI runs it); the maintainer signs `manifest.sig` offline. Unknown
   keys are errors; the v2 keys are the only ones set aside.
+- **A manifest is counted against the one in force.** Where a manifest
+  sets `network.operator_quorum`, the next revision takes that many
+  operators' signatures. The operators and the number a device counts
+  against are those of the manifest it has in force, or of the descriptor
+  when it has none, never those of the manifest it is checking: a revision
+  cannot lower the bar for itself. The counting is in one place,
+  `Signature.Verify` in `internal/manifest`. Every operator signs the same
+  record, which did not change, and a network without the key keeps
+  `manifest.sig`, `operators.yaml` and its descriptor byte for byte.
 - **`migrate-node` stops and starts the whole stack.** The Tahoe services
   share tinc's network namespace, so the stack is only ever taken down whole
   (every profile named) and brought back in one `up`, tinc first; never one

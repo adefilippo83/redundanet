@@ -336,6 +336,58 @@ Each ends with something that runs.
    for the site and the domain. Exit: `COMMUNITY.md` lists who holds what,
    and each of them has done their part once.
 
+## Step 2 as built
+
+In the agent, on the branch `agent/operator-quorum`, 14 December 2026. It
+follows "The quorum on the manifest" above. What building it settled beyond
+the draft:
+
+- **A manifest's quorum is never applied to the manifest itself,** also
+  where nothing else is at hand. `manifest verify` without `--base` or
+  `--trust`, and a hub or agent run from a manifest file, ask for one of
+  the operators the file lists, which proves it consistent and no more.
+  A report's first revision is made good by one operator the reader
+  trusts, and each later one by the quorum of the revision before it.
+- **`manifest verify` ends with status 3** for signatures that are good and
+  too few, and 1 for any other failure. `scripts/sign.sh` tells the two
+  apart by it: on 3 it pushes and says who has not signed, and it merges
+  only on 0.
+- **`--trust` takes `--quorum`,** for whoever checks against keys given by
+  hand.
+- **`manifest sign` does not write over other operators' signatures** of
+  the same manifest. `sign` and `cosign` take `--base` and refuse a key
+  the manifest in force does not list, whose signature would not count.
+  An operator who has signed already adds nothing and gets no error, so
+  the script can be run again after a push that failed.
+- **A cosigner's clock** may be five minutes behind the first signer's.
+- **The key's shape is strict.** `operator_quorum` with nothing under it,
+  in words, with a fraction or below 1 is an error for the whole manifest,
+  never "one".
+- **A quorum of one is written nowhere.** The descriptor, `operators.yaml`
+  and the anchor leave it out, so each file of a network without a quorum
+  is byte for byte what it was. A test holds the signature file and the
+  signed record to values made by the agent before this change.
+- **A device from before, or one that slept, is under the rule it has.**
+  It takes the newest revision when a key it knows is among the signers,
+  and waits for a newer descriptor when none is. The docs say so.
+- **The `validate` check** counts a changed manifest against the one of
+  the commit before, which on a pull request is the base. A manifest
+  changed without a higher revision now fails it.
+- **Two operators at the same moment:** the later push is refused, the
+  script takes its own commit back and says to run it again.
+
+Tried, beyond the tests: the new binary and the one from main on a
+made-up network served on one machine, through every point of the step's
+exit; the `validate` job's own script through a sequence of commits; and
+`scripts/sign.sh manifest` for one operator and for two, against a bare
+repository with a stand-in for `gh`. Each rule was taken out in turn, 52
+in all, and a test failed every time.
+
+Not done: the trial on a network with running agents and a hub, which is
+what the step's exit asks, and the script against GitHub itself. Not
+changed: the informational signature step of the join workflow, which
+still checks against one key.
+
 ## What this changes in RFC 0001
 
 - F5, "one operator key at first, a threshold later": this is the later.

@@ -64,6 +64,9 @@ func networkDescriptor(args []string) error {
 	for _, o := range m.Operators {
 		d.Operators = append(d.Operators, o.Key)
 	}
+	// What a device that has only the descriptor must ask of its first
+	// manifest: the quorum of the manifest the descriptor is printed from.
+	d.Quorum = m.Network.OperatorQuorum
 	s, err := d.Encode()
 	if err != nil {
 		return err
@@ -124,6 +127,9 @@ func networkJoin(args []string) error {
 	fmt.Printf("joined %s: manifest revision %d, %d members, %d hubs, signed %s\n", st.Network, st.Revision, st.Members, st.Hubs, st.SignedAt.Format(time.RFC3339))
 	if st.AwaitingOperators {
 		fmt.Println("this descriptor replaced the operator keys of this device; the member list above is the last one under the earlier keys and stays until one signed by a new key is published")
+	}
+	if st.OperatorQuorum > 1 {
+		fmt.Printf("a member list takes the signatures of %d operators\n", st.OperatorQuorum)
 	}
 	fmt.Printf("operators pinned: %d; the identity of this device must now be certified by a member listed there\n", len(d.Operators))
 	return nil

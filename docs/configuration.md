@@ -13,7 +13,7 @@ Top level:
 | `schema` | `3`; the agent refuses any other value. |
 | `revision` | A whole number, at least 1 and small enough for 64 bits, raised by one with every change; an agent applies only a revision above the last one it applied. A number written with a fraction or an exponent is refused. |
 | `network` | The network's parameters, below. |
-| `operators` | The keys whose signature makes a manifest take effect: a list of `name` and `key`. |
+| `operators` | The keys whose signature makes a manifest take effect: a list of `name` and `key`. Any one of them signs, unless `network.operator_quorum` asks for more. |
 | `hubs` | The hubs: `name`, `key` (the hub's device key), `relay` (host:port of the QUIC relay), `tcp` (host:port of the TLS carrier; without it, port 443 on the relay's host), `status` and `join` (https URLs, optional). `status` is where the hub's status page is, where devices look for its pairing mailbox, under `/pair/`, and where a device asks for the manifest, under `/manifests/`, when the address it joined with does not give it. `join` is where a device with an invite sends its join request, under `/request`; a network without one takes no invites. A running agent keeps a channel to every hub listed, in this order: it dials a hub that a revision adds when it applies the revision, within five minutes of its publication, and leaves a hub that a revision takes off. |
 | `members` | One entry per member, below. |
 | `storage` | One entry per storage device: `member`, `device` (its device key), `name`, and optionally `udp_port`, a port between 1024 and 65535 the member forwards on their router. |
@@ -28,11 +28,13 @@ Top level:
 | `encoding_transition` | none | `{from, to, deadline}`: a k-of-n change in progress. `to` must equal `encoding`; the deadline is a date. Until it, servers account shares under `from` at zero when a member stores under `to`, so members convert without deleting first (a new share under `from` is still measured against everything the member holds); `validate` warns once it has passed. |
 | `reserve_percent` | 15 | The share of contributions held back for repair, 0 to 50. Allocations come out of the rest. |
 | `grace_days` | 30 | How long servers keep a leaving or unlisted member's shares and roots, on their own clocks, before purging them. |
+| `retention_lock` | none | `{days: N}`, N from 30 to 365: storage servers drop nothing in less than N days, whoever asks. A deleted object, a leaving or removed member's data, a surplus share and the roots of earlier days all wait that long. Setting or raising it applies at once; lowering it or taking it out applies on each server only after the days in force have run on its own clock. The key in any other shape is an error. An agent from before the key refuses a manifest that carries it; [operators.md](operators.md#the-retention-lock) has the rules and the order of a rollout. |
 | `min_version` | none | The lowest agent version admitted; the self-updater installs a release that satisfies it. MAJOR.MINOR.PATCH with an optional pre-release suffix. |
 | `signature_max_age_days` | 90 | Past this age of `manifest.sig`, a node keeps working for devices it already admitted and refuses new ones until an operator re-signs. |
 | `quota_headroom` | 2 | Servers refuse a member's writes past this multiple of the member's budget; the exact budget is the client's. |
 | `objects_per_gb` | 1000 | The object-count bound per GB of allocation. |
 | `repair_after_hours` | 72 | A server silent this long is dead: its shares count no more and repair is scheduled. Down is ten minutes without a heartbeat. |
+| `operator_quorum` | 1 | How many of the listed operators must sign the revision after this one: a whole number from 1 to the number of operators. A device counts a revision's signatures against the operators and the quorum of the manifest it has in force, so the key takes effect from the next revision on. The key with nothing under it, or with a number in words, is an error. An agent from before the key refuses a manifest that carries it, as it refuses any key it does not know; [operators.md](operators.md#more-than-one-operator-the-quorum) has the order of a rollout. |
 
 A member entry:
 
@@ -106,7 +108,7 @@ What is in it:
 | File | What |
 | --- | --- |
 | `identity` | The device key, the member secret and the device certificate. Sealed with XChaCha20-Poly1305 under an Argon2id key when made with `--passphrase`; otherwise the file mode is its protection, as on a headless node. The member signing key is never in it. |
-| `network.yaml` | The network descriptor the device joined with: the pinned operator keys, the hubs, where the manifest is served. |
+| `network.yaml` | The network descriptor the device joined with: the pinned operator keys, their quorum where it is more than one, the hubs, where the manifest is served. |
 | `manifest.yaml`, `manifest.sig` | The last good signed manifest, for offline starts. |
 | `backup.yaml` | Above. |
 | `local.sqlite` | The device's local database: files by scan key and hash, capabilities, placement, restore tests. A cache, rebuilt when lost. It records the member and the device it served: under a new device key its root counters start again, and under another member it is emptied. |

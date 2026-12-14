@@ -1,7 +1,8 @@
 // Package manifest reads, checks and signs the network manifest of RFC 0001:
 // a YAML file in a Git repository, reviewed by people, that lists the
 // operators, the hubs, the members and the storage devices, and takes effect
-// on a node only when an operator's signature over it verifies.
+// on a node only when the signatures of enough operators over it verify:
+// one, or the quorum the manifest in force asks for.
 //
 // During the migration the same file also carries the RedundaNet 2 keys
 // (`nodes`, `introducer_furl`, the VPN and Tahoe settings under `network`).
@@ -85,6 +86,11 @@ type Network struct {
 	QuotaHeadroom       int
 	ObjectsPerGB        int
 	RepairAfterHours    int
+	// OperatorQuorum is `network.operator_quorum`: how many of the listed
+	// operators must sign the revision after this one (see Trust). 1
+	// without the key, which is any one of them; 0 in a Manifest that was
+	// not parsed reads as 1.
+	OperatorQuorum int
 }
 
 // RetentionLock is `network.retention_lock`: while a manifest sets it, a
@@ -271,6 +277,7 @@ type rawNetwork struct {
 	QuotaHeadroom       *int           `yaml:"quota_headroom"`
 	ObjectsPerGB        *int           `yaml:"objects_per_gb"`
 	RepairAfterHours    *int           `yaml:"repair_after_hours"`
+	OperatorQuorum      yaml.Node      `yaml:"operator_quorum"`
 	Rest                map[string]any `yaml:",inline"`
 }
 
@@ -373,6 +380,9 @@ func Parse(data []byte) (*Manifest, error) {
 		return nil, err
 	}
 	m.Network.RetentionLock = lock
+	if m.Network.OperatorQuorum, err = parseQuorum(&n.OperatorQuorum); err != nil {
+		return nil, err
+	}
 	for i, o := range raw.Operators {
 		k, err := identity.ParseKey(o.Key)
 		if err != nil {
@@ -448,6 +458,25 @@ func parseLock(node *yaml.Node) (*RetentionLock, error) {
 		return nil, bad
 	}
 	return &RetentionLock{Days: days}, nil
+}
+
+// parseQuorum reads `network.operator_quorum`: a whole number, at least 1.
+// Without the key it is 1. The key written with nothing under it, or with
+// a number in words, is refused and not taken for 1: whoever wrote it
+// meant more than one signature.
+func parseQuorum(node *yaml.Node) (int, error) {
+	if node.Kind == 0 {
+		return 1, nil // the key is not in the file
+	}
+	bad := errors.New("manifest: `network.operator_quorum` must be a whole number, at least 1")
+	if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!int" {
+		return 0, bad
+	}
+	var q int
+	if err := node.Decode(&q); err != nil || q < 1 {
+		return 0, bad
+	}
+	return q, nil
 }
 
 func intOr(p *int, def int) int {
@@ -584,6 +613,13 @@ func (m *Manifest) Validate() Problems {
 			ps.errorf("operators: key of %q already used by %s", o.Name, who)
 		}
 		seenKeys[o.Key] = "operator " + o.Name
+	}
+	// More signatures than there are operators could never be given, and
+	// no later revision could mend it: nothing would ever be signed again.
+	if q := n.OperatorQuorum; len(m.Operators) > 0 && q > len(m.Operators) {
+		ps.errorf("network.operator_quorum is %d and the manifest lists %d operators: no revision after this one could be signed", q, len(m.Operators))
+	} else if q > 1 && q == len(m.Operators) {
+		ps.warnf("network.operator_quorum equals the number of operators (%d): one lost key stops every change", q)
 	}
 	for _, h := range m.Hubs {
 		if !nameRe.MatchString(h.Name) || seenNames["hub:"+h.Name] {

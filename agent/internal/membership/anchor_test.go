@@ -184,7 +184,7 @@ func TestThePreviousBinaryStillStartsWhileWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinned, err := loadTrust(filepath.Join(dir, fileTrust))
-	if err != nil || len(pinned) != 1 || pinned[0] != w.op.Public() {
+	if err != nil || len(pinned.Keys) != 1 || pinned.Keys[0] != w.op.Public() {
 		t.Fatalf("operators.yaml while waiting: %v %v", pinned, err)
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, fileManifest))
