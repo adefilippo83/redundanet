@@ -54,9 +54,9 @@ func runManifest(args []string) error {
 }
 
 // statusTooFew is the exit status of `manifest verify` for a signature
-// file whose signatures are good and fewer than the network asks for: the
-// one outcome that another operator's signature mends, which a script
-// that collects signatures tells from every other failure by it.
+// file whose signatures are good and fewer than asked for, by either
+// count: the one outcome that another operator's signature mends, which a
+// script that collects signatures tells from every other failure by it.
 const statusTooFew = 3
 
 // exitError ends a command with a status of its own.
@@ -89,15 +89,19 @@ func baseManifest(path string, next *manifest.Manifest) (*manifest.Manifest, err
 	return base, nil
 }
 
-// operatorOf refuses a key that the manifest in force does not list: its
-// signature would be made and never counted.
-func operatorOf(base *manifest.Manifest, k *manifest.OperatorKey) error {
-	for _, o := range base.Operators {
-		if o.Key == k.Public() {
-			return nil
+// operatorOf refuses a key whose signature would be made and never
+// counted: one that neither the manifest in force lists, for the devices
+// that follow the network, nor the revision itself, for a device that
+// joins with it. An operator a revision adds signs it for the second.
+func operatorOf(base, next *manifest.Manifest, k *manifest.OperatorKey) error {
+	for _, m := range []*manifest.Manifest{base, next} {
+		for _, o := range m.Operators {
+			if o.Key == k.Public() {
+				return nil
+			}
 		}
 	}
-	return fmt.Errorf("the key %s is not an operator of revision %d, the manifest in force: its signature would not count", k.Public().Short(), base.Revision)
+	return fmt.Errorf("the key %s is an operator neither of revision %d, the manifest in force, nor of revision %d: its signature would not count", k.Public().Short(), base.Revision, next.Revision)
 }
 
 // operatorNames names keys as a manifest lists them, and by the start of
@@ -130,7 +134,7 @@ func newSignFlags(name, sigUsage string) signFlags {
 		key:      fs.String("key", "operator.key", "operator key file"),
 		manifest: fs.String("manifest", "manifests/manifest.yaml", "manifest file"),
 		sig:      fs.String(sigUsage, "", "signature file (default: manifest.sig beside the manifest)"),
-		base:     fs.String("base", "", "the manifest in force, which this revision replaces: refuse a key it does not list as an operator"),
+		base:     fs.String("base", "", "the manifest in force, which this revision replaces: refuse a key that neither it nor this revision lists as an operator"),
 	}
 }
 
@@ -156,7 +160,7 @@ func (f signFlags) load() (k *manifest.OperatorKey, data []byte, sigPath string,
 		if err != nil {
 			return nil, nil, "", err
 		}
-		if err := operatorOf(base, k); err != nil {
+		if err := operatorOf(base, m, k); err != nil {
 			return nil, nil, "", err
 		}
 	}
@@ -245,10 +249,12 @@ func manifestCosign(args []string, out io.Writer) error {
 
 // manifestVerify checks a signature file against a manifest and against
 // whom the caller trusts. With --base that is the manifest in force: its
-// operators and its quorum, which is what every device asks of the
-// revision. With --trust it is the keys given, and --quorum of them.
-// With neither it is one of the operators the manifest lists itself,
-// which proves only that the file is consistent.
+// operators and its quorum, which is what a device asks that follows the
+// network. Then the revision's own operators and quorum, which is what a
+// device asks that joins now with a descriptor made from it: a revision
+// has to satisfy both to be published. With --trust it is the keys
+// given, and --quorum of them. With neither it is the second count
+// alone, which is all a file can prove of itself.
 func manifestVerify(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("manifest verify", flag.ContinueOnError)
 	mPath := fs.String("manifest", "manifests/manifest.yaml", "manifest file")
@@ -282,6 +288,8 @@ func manifestVerify(args []string, out io.Writer) error {
 	}
 	var trusted manifest.Trust
 	var names *manifest.Manifest // who is called what
+	var joins *manifest.Manifest // with --base: the revision, for the second count
+	joining := false             // the count is the one of a device that joins now
 	switch {
 	case *basePath != "":
 		next, err := manifest.Parse(data)
@@ -292,7 +300,7 @@ func manifestVerify(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		trusted, names = base.Trust(), base
+		trusted, names, joins = base.Trust(), base, next
 	case *trust != "":
 		trusted.Quorum = *quorum
 		for _, s := range strings.Split(*trust, ",") {
@@ -307,11 +315,33 @@ func manifestVerify(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		trusted, names = own.OwnTrust(), own
+		trusted, names, joining = own.Trust(), own, true
 		fmt.Fprintln(os.Stderr, "note: trusting the operators listed in the manifest itself; pass --base or --trust to check against the keys in force")
 	}
-	m, err := sig.Verify(data, trusted)
+	var m *manifest.Manifest
+	if joining {
+		m, err = sig.Joins(data)
+	} else {
+		m, err = sig.Verify(data, trusted)
+	}
 	var few *manifest.QuorumError
+	var nobody *manifest.UntrustedError
+	switch {
+	case err == nil && joins != nil:
+		// Good for the devices that follow the network. Now for one that
+		// joins with this revision.
+		if _, err = sig.Joins(data); errors.As(err, &few) {
+			trusted, names = joins.Trust(), joins
+		}
+	case joins != nil && errors.As(err, &nobody):
+		// No operator in force has signed yet, and one of the revision's
+		// own may have: a revision is signed in any order. When the file
+		// is otherwise this manifest's, that is none of the signatures
+		// the network asks for, which an operator in force mends.
+		if _, bound := sig.Joins(data); bound == nil || errors.As(bound, &few) {
+			err = &manifest.QuorumError{Revision: sig.Revision, Need: trusted.Need()}
+		}
+	}
 	if errors.As(err, &few) {
 		var missing []identity.Key
 		for _, k := range trusted.Keys {
@@ -323,7 +353,15 @@ func manifestVerify(args []string, out io.Writer) error {
 				missing = append(missing, k)
 			}
 		}
-		fmt.Fprintf(out, "%s revision %d: %d of the %d signatures the network asks for; signed: %s; not yet: %s\n", sig.Network, sig.Revision, len(few.Signed), few.Need, operatorNames(names, few.Signed), operatorNames(names, missing))
+		asks := "the network asks for"
+		if few.Joining {
+			asks = "a device that joins now asks for, of this revision's own operators"
+		}
+		who := "nobody"
+		if len(few.Signed) > 0 {
+			who = operatorNames(names, few.Signed)
+		}
+		fmt.Fprintf(out, "%s revision %d: %d of the %d signatures %s; signed: %s; not yet: %s\n", sig.Network, sig.Revision, len(few.Signed), few.Need, asks, who, operatorNames(names, missing))
 		return &exitError{err: err, status: statusTooFew}
 	}
 	if err != nil {
