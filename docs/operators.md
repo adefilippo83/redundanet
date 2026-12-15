@@ -28,13 +28,13 @@ Every change to membership is a pull request against `manifests/manifest.yaml`: 
    scripts/sign.sh manifest PR        # a number or the branch, for example join-request/42; no argument signs the current branch
    ```
 
-   It builds the signing tool from main, checks out the pull request, shows the manifest diff, refuses a revision that does not rise, validates, asks, signs, pushes `manifests/manifest.sig`, waits for the checks and merges. It refuses a key that the manifest on main does not list as an operator. On a network with a quorum every operator runs this same command, and it merges only once enough have signed (below). `--dry-run` stops before signing; the key file is `~/.redundanet/operator.key` unless `OPERATOR_KEY` names another. By hand it is:
+   It builds the signing tool from main, checks out the pull request, shows the manifest diff, refuses a revision that does not rise, validates, asks, signs, pushes `manifests/manifest.sig` and a copy of the pair under the revision's number (`manifests/revisions/NUMBER/`, below), waits for the checks and merges. It refuses a key that the manifest on main does not list as an operator. On a network with a quorum every operator runs this same command, and it merges only once enough have signed (below). `--dry-run` stops before signing; the key file is `~/.redundanet/operator.key` unless `OPERATOR_KEY` names another. By hand it is:
 
    ```bash
    redundanet manifest sign --key operator.key --manifest manifests/manifest.yaml
    ```
 
-   which validates, then writes `manifests/manifest.sig`: the operator's signature over the network, the revision, the time and the file's hash. Commit the manifest and the signature together. CI shows the signature check red until the signature matches the file and carries the signatures the manifest on main asks for, which is why the operator signs the branch before merging.
+   which validates, then writes `manifests/manifest.sig`: the operator's signature over the network, the revision, the time and the file's hash. Commit the manifest and the signature together, and the same two files as `manifests/revisions/NUMBER/manifest.yaml` and `manifest.sig`, where NUMBER is the revision. CI shows the signature check red until the signature matches the file and carries the signatures the manifest on main asks for, which is why the operator signs the branch before merging, and red too while the copy under the number is not the pair.
 4. Every agent fetches the pair within five minutes and applies it at once; devices the new policy no longer admits are disconnected.
 
 Anyone can check a signature:
@@ -98,7 +98,23 @@ testnet revision 2: 1 of the 2 signatures a device that joins now asks for, of t
 2. One revision lists the operators, sets `operator_quorum` and raises `min_version` to that release. It is signed for both counts: by an operator in force, which is the rule before it, and by enough of the operators it lists to make the quorum it sets. Put the new descriptor in `version.go` in the same change (below): the descriptor carries the quorum, for a device that has only the descriptor to go by.
 3. The next release brings that descriptor to new installs. Until it is out, a device installed from an older release knows the earlier keys, so one of those is among the signers of every revision.
 
-A device counts against the manifest it has, and asks for the newest revision only. One that was switched off while the operators or the quorum changed counts the newest revision against what it knew: it takes it when enough of the operators it knew are among the signers, and is under the new rule from then on. When too few are, it keeps the revision it has and waits for a revision that enough of them signed, for a release that carries the new descriptor, or for `redundanet network join` with one. So after a change of operators, have operators from before the change sign for a while.
+**A device that missed a change of operators.** A device counts against the manifest it has, and at each fetch asks for the newest revision. One that was switched off while the operators or the quorum changed, or that did not fetch between two revisions published within its five minutes, counts the newest revision against what it knew. It takes it when enough of the operators it knew are among the signers, and is under the new rule from then on.
+
+When too few are, an agent from 3.0.63 asks for the revisions in between. Every signed revision is kept under its number, beside the one that is served:
+
+```
+manifests/manifest.yaml                    the newest
+manifests/manifest.sig
+manifests/revisions/19/manifest.yaml       revision 19, as it was signed
+manifests/revisions/19/manifest.sig
+```
+
+`scripts/sign.sh manifest` writes the two files with every signature, and the `validate` check asks that the ones under the number of the revision that is served are that pair, and that nothing kept of an earlier revision changed or went. The device asks the address its list came from for each number after the revision it has, and takes each as it would have taken it when it was the newest: on the signatures of the operators in force at that moment, a higher revision only, the revision of that number and no other. Then it counts the newest again. So it arrives where it would be had it been there, and an address that makes revisions up gets no further than one that makes the newest up.
+
+- **How much it asks.** At most 64 revisions in one fetch; a device further behind goes on at the next. A number no revision has is passed over. An address that lacks eight numbers in a row is taken not to keep them, and is not asked the same again for an hour.
+- **What the device says.** Its log has "asking for the revisions in between" and one line for each revision it takes. When it is still short, `last_error` keeps the reason it always gave and adds what was asked for and how many were taken.
+- **Who does not ask.** A device that has no list yet: it has a descriptor and no revision to count from. One that joins with a descriptor from before a change of operators needs a release that carries the new descriptor, or `redundanet network join` with one. Nor a device whose operator keys a new descriptor replaced, which waits for a list signed by the new keys.
+- **An agent before 3.0.63** keeps the revision it has and waits for a revision that enough of the operators it knew signed. So until every device runs 3.0.63: after a change of operators, have operators from before the change sign for a while, and do not publish two revisions within five minutes of each other around it.
 
 `redundanet network status` shows `operator_quorum` where it is more than one, and `signed_by`, the operators who signed the revision in force. A revision with too few signatures leaves every device on the one it has, with the reason in `last_error`.
 

@@ -48,14 +48,24 @@ for t in gh go git; do command -v "$t" >/dev/null || die "$t is needed"; done
 [ -z "$(git status --porcelain --untracked-files=no)" ] || die "the working tree has changes; commit or set them aside first"
 start=$(git branch --show-current)
 tmp=$(mktemp -d)
-finished=0 made_branch=""
+finished=0 made_branch="" made_kept=""
 # A run that stops early, a dry run included, leaves the repository as it
 # found it: the files this script writes are put back, the branch it made
 # goes, and the starting branch is checked out again.
 cleanup() {
   rm -rf "$tmp"
   [ "$finished" = 1 ] && return
-  git checkout -q -- releases/index.yaml releases/index.sig manifests/manifest.sig 2>/dev/null || true
+  # Each by itself: one path that the branch at hand does not have, such
+  # as the kept revisions on a branch from before they were kept, must not
+  # keep the others from being put back.
+  local written
+  for written in releases/index.yaml releases/index.sig manifests/manifest.sig manifests/revisions; do
+    git checkout -q -- "$written" 2>/dev/null || true
+  done
+  if [ -n "$made_kept" ]; then
+    rm -f "$made_kept/manifest.yaml" "$made_kept/manifest.sig"
+    rmdir "$made_kept" 2>/dev/null || true
+  fi
   if [ -n "$start" ] && [ "$(git branch --show-current)" != "$start" ]; then
     git switch -q "$start" 2>/dev/null || true
   fi
@@ -258,11 +268,21 @@ sign_manifest() {
     *) die "manifest.sig does not verify against main's manifest; nothing was pushed" ;;
   esac
 
+  # The revision is kept under its number too, beside the one that is
+  # served: a device that missed a change of operators asks for the
+  # revisions in between there, and takes each on its signatures. The two
+  # files under a number are always the pair as it is signed so far.
+  local kept="manifests/revisions/$new"
+  [ -d "$kept" ] || made_kept="$kept"
+  mkdir -p "$kept"
+  cp manifests/manifest.yaml manifests/manifest.sig "$kept/"
+
   local committed=0
-  git add manifests/manifest.sig
-  if ! git diff --cached --quiet -- manifests/manifest.sig; then
+  git add manifests/manifest.sig "$kept"
+  if ! git diff --cached --quiet -- manifests/manifest.sig "$kept"; then
     git commit -q -m "$message"
     committed=1
+    made_kept=""
   fi
   # Another operator may have pushed a signature meanwhile. Then this
   # one's commit is taken back and the command is run again on what they

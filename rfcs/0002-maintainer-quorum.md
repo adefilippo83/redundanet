@@ -428,7 +428,63 @@ quorum; a quorum makes such changes ordinary. The documentation now says
 it, and says to have operators from before a change sign for a while.
 The lasting answer is an agent that asks for the revisions in between
 when the newest one does not count. That needs every revision served by
-its number, which the repository does not do today. It is not built.
+its number, which the repository did not do. It is built: see below.
+
+## The revisions in between, as built
+
+Tried on a trial network on 15 December 2026, before this was built:
+two revisions published three seconds apart, the first changing the
+operators, left both devices that were running on the revision before
+them. So it is not only a device that was switched off.
+A device fetches every five minutes, and only the newest revision.
+
+**The repository keeps every signed revision under its number**, beside
+the one that is served: `manifests/revisions/NUMBER/manifest.yaml` and
+`manifest.sig`. `scripts/sign.sh manifest` writes the two files with
+every signature, in the commit that carries it. The `validate` check
+asks that the ones under the number of the revision that is served are
+that pair, and that nothing kept of an earlier revision changed or went.
+They are kept from revision 18 on. The agent asks whichever address gave
+it the list, the repository or a hub that serves the list, under the
+same paths.
+
+**An agent asks for them when the newest revision is short of
+operators**: it is the file that was signed, and none or too few of the
+operators the device knows signed it (`between` in
+`internal/membership`). It asks the address the list came from for each
+number after the revision it has and before the newest, and applies each
+through the one place a fetched list is applied: on the signatures of
+the operators in force at that moment, a higher revision only, for this
+network. What is under a number must be the revision of that number.
+Then the newest is counted again.
+
+- **Nothing is taken on other terms than a fetched list is.** An address
+  that makes revisions up gets as far as one that makes the newest up.
+  The device arrives where it would be had it fetched each revision when
+  it was the newest, and no further.
+- **Bounds.** At most 64 revisions in one fetch; the device goes on at
+  the next. A number no revision has is passed over. Eight numbers in a
+  row that an address lacks end the asking, and the same question is not
+  put to that address again for an hour.
+- **Who does not ask.** A device that has no list yet has a descriptor
+  and no revision to count from. Walking from the first revision would
+  let an address replay an old list whose operators the descriptor still
+  names, and with it a key that was taken off since. Such a device needs
+  the new descriptor, as before. Nor does a device whose operator keys a
+  new descriptor replaced.
+- **Each revision taken on the way is kept**, as a fetched one is, so a
+  device that stops half way starts again from where it got to.
+
+Tried with the built agent on the same network: a device that was off
+while an operator was replaced and the next revision was signed by a
+pair it knew one of took both revisions within a second of its start,
+where the released 3.0.62 had stayed on its revision that morning. With
+two revisions three seconds apart, the device on this build followed at
+its next fetch and the two on 3.0.62 did not.
+
+Not done: a device that joins with an older descriptor, above. And an
+agent before this change is as it was, so the advice to have operators
+from before a change sign for a while stands until every device has it.
 
 ## What this changes in RFC 0001
 

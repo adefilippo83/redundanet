@@ -85,6 +85,13 @@ that chain.
   `Signature.Verify` in `internal/manifest`. Every operator signs the same
   record, which did not change, and a network without the key keeps
   `manifest.sig`, `operators.yaml` and its descriptor byte for byte.
+- **Every signed revision is kept under its number**, as
+  `manifests/revisions/NUMBER/manifest.yaml` and `manifest.sig`, written
+  by `scripts/sign.sh manifest` and checked by `validate`. A device that
+  missed a change of operators asks for the ones in between (`between` in
+  `internal/membership`) and applies each through `apply`, the one place
+  a fetched list is taken, never on other terms. A kept revision is not
+  edited or removed, and a device that has no list yet does not ask.
 - **`migrate-node` stops and starts the whole stack.** The Tahoe services
   share tinc's network namespace, so the stack is only ever taken down whole
   (every profile named) and brought back in one `up`, tinc first; never one
