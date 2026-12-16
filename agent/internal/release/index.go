@@ -126,14 +126,110 @@ func domainMessage(domain string, body []byte) []byte {
 	return append([]byte("redundanet/3/"+domain+"\x00"), body...)
 }
 
-// Signature is `releases/index.sig`.
+// Signature is `releases/index.sig`. The first signature is in Signer and
+// Signature, where the one signature always was; those of the release
+// keys that signed after it are under Cosignatures. Every one of them is
+// over the same record: the revision, the time and the hash. A file with
+// one signature is byte for byte what it was before there could be more.
 type Signature struct {
-	Revision  uint64    `yaml:"revision" cbor:"revision"`
-	IssuedAt  time.Time `yaml:"issued_at" cbor:"issued_at"`
-	SHA256    string    `yaml:"sha256" cbor:"sha256"`
-	Signer    string    `yaml:"signer" cbor:"-"`
-	Signature string    `yaml:"signature" cbor:"-"`
+	Revision     uint64        `yaml:"revision" cbor:"revision"`
+	IssuedAt     time.Time     `yaml:"issued_at" cbor:"issued_at"`
+	SHA256       string        `yaml:"sha256" cbor:"sha256"`
+	Signer       string        `yaml:"signer" cbor:"-"`
+	Signature    string        `yaml:"signature" cbor:"-"`
+	Cosignatures []Cosignature `yaml:"cosignatures,omitempty" cbor:"-"`
 }
+
+// Cosignature is one more release key's signature over the same record.
+type Cosignature struct {
+	Signer    string `yaml:"signer"`
+	Signature string `yaml:"signature"`
+}
+
+// Trust is whom a build believes for what it installs: the release keys
+// written in its source and how many of them must have signed an index.
+// It is the build's own, never the index's: nothing an index says changes
+// which keys the build that reads it counts, or how many.
+type Trust struct {
+	Keys   []identity.Key
+	Quorum int
+}
+
+// Need is the number of signatures asked for: at least one.
+func (t Trust) Need() int {
+	if t.Quorum < 1 {
+		return 1
+	}
+	return t.Quorum
+}
+
+// None says the build carries no release key, and installs nothing.
+func (t Trust) None() bool { return len(t.Keys) == 0 }
+
+// Check says whether a trust can be met at all: keys that differ from
+// each other, and a quorum from one to their number.
+func (t Trust) Check() error {
+	seen := map[identity.Key]bool{}
+	for _, k := range t.Keys {
+		if k.IsZero() {
+			return errors.New("a release key is empty")
+		}
+		if seen[k] {
+			return fmt.Errorf("the release key %s is listed twice", k.Short())
+		}
+		seen[k] = true
+	}
+	if len(t.Keys) > 0 && (t.Quorum < 1 || t.Quorum > len(t.Keys)) {
+		return fmt.Errorf("the release quorum is %d with %d release keys: it is from 1 to their number", t.Quorum, len(t.Keys))
+	}
+	return nil
+}
+
+// Counted is the keys whose signatures count for a build with this trust
+// that reads idx at now. A build with one key follows that key's rotation
+// records in the index, each signed by the key it retires: the key that
+// counts is the one the chain ends at. A build with several has no chain:
+// the keys that count are the ones it carries, whatever the index says.
+func (t Trust) Counted(idx *Index, now time.Time) ([]identity.Key, error) {
+	if len(t.Keys) != 1 {
+		return append([]identity.Key(nil), t.Keys...), nil
+	}
+	current := t.Keys[0]
+	for i, r := range idx.Rotations {
+		if r.ValidFrom.After(now) {
+			break
+		}
+		body, err := identity.Marshal(rotationBody{NewKey: r.NewKey, ValidFrom: r.ValidFrom.UTC().Truncate(time.Second)})
+		if err != nil {
+			return nil, err
+		}
+		sig, err := base64.StdEncoding.DecodeString(r.Signature)
+		if err != nil {
+			return nil, fmt.Errorf("rotations[%d]: %w", i, err)
+		}
+		if !ed25519.Verify(current.Public(), domainMessage(domainRotation, body), sig) {
+			return nil, fmt.Errorf("rotations[%d] is not signed by the key it retires", i)
+		}
+		current = r.NewKey
+	}
+	return []identity.Key{current}, nil
+}
+
+// QuorumError is an index that is the file that was signed, with fewer
+// signatures by the build's release keys than the build asks for.
+type QuorumError struct {
+	Revision uint64
+	Signed   []identity.Key // the release keys whose signatures verify
+	Need     int
+}
+
+func (e *QuorumError) Error() string {
+	return fmt.Sprintf("index.sig: revision %d carries %d of the %d release signatures this build asks for", e.Revision, len(e.Signed), e.Need)
+}
+
+// CosignSkew is how far ahead of this clock the time in a signature file
+// may be for a release key to add its signature to it.
+const CosignSkew = 5 * time.Minute
 
 type signatureBody struct {
 	Revision uint64    `cbor:"revision"`
@@ -199,58 +295,187 @@ func ParseSignature(data []byte) (*Signature, error) {
 	return &s, nil
 }
 
-// Verify checks the index against the embedded key: it walks the rotation
-// chain from that key and accepts a signature by the key the chain ends
-// at. It returns the index and that key.
+// Verify checks the index against one embedded key, the rule of a build
+// that carries one: it walks the rotation chain from that key and accepts
+// a signature by the key the chain ends at. It returns the index and that
+// key.
 func (s *Signature) Verify(data []byte, embedded identity.Key, now time.Time) (*Index, identity.Key, error) {
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != s.SHA256 {
-		return nil, identity.Key{}, errors.New("index.sig: the index file is not the one that was signed")
-	}
-	idx, err := Parse(data)
-	if err != nil {
-		return nil, identity.Key{}, err
-	}
-	if idx.Revision != s.Revision {
-		return nil, identity.Key{}, errors.New("index.sig: revision differs from the index")
-	}
-	current := embedded
-	for i, r := range idx.Rotations {
-		if r.ValidFrom.After(now) {
-			break
-		}
-		body, err := identity.Marshal(rotationBody{NewKey: r.NewKey, ValidFrom: r.ValidFrom.UTC().Truncate(time.Second)})
+	idx, _, current, err := s.verify(data, Trust{Keys: []identity.Key{embedded}, Quorum: 1}, now)
+	return idx, current, err
+}
+
+// VerifyTrust checks the index against a build's release keys and its
+// quorum: the file must be the one that was signed, and carry valid
+// signatures by at least that many different keys of the build. It
+// returns the index and the keys that counted, in the file's order.
+//
+//   - A signature by a key the build does not carry is not counted, and
+//     not looked at further.
+//   - A signature by a key it carries that does not verify, or two by the
+//     same key, make it refuse the whole file.
+//   - A build that carries one key follows that key's rotation chain, as
+//     every build so far: the key that counts is the one the chain ends
+//     at. A build that carries several has no chain. Its keys change with
+//     a release, whose source lists them.
+func (s *Signature) VerifyTrust(data []byte, trust Trust, now time.Time) (*Index, []identity.Key, error) {
+	idx, signed, _, err := s.verify(data, trust, now)
+	return idx, signed, err
+}
+
+// signer is one signature in the file with its key read.
+type signer struct {
+	key identity.Key
+	sig string
+}
+
+// signers reads every signature in the file, the first one first. A key
+// that does not read, or that is there twice, is an error for the whole
+// file.
+func (s *Signature) signers() ([]signer, error) {
+	all := append([]Cosignature{{Signer: s.Signer, Signature: s.Signature}}, s.Cosignatures...)
+	out := make([]signer, 0, len(all))
+	seen := map[identity.Key]bool{}
+	for i, c := range all {
+		k, err := identity.ParseKey(c.Signer)
 		if err != nil {
-			return nil, identity.Key{}, err
+			if i == 0 {
+				return nil, fmt.Errorf("index.sig: signer: %w", err)
+			}
+			return nil, fmt.Errorf("index.sig: cosignatures[%d]: signer: %w", i-1, err)
 		}
-		sig, err := base64.StdEncoding.DecodeString(r.Signature)
-		if err != nil {
-			return nil, identity.Key{}, fmt.Errorf("rotations[%d]: %w", i, err)
+		if seen[k] {
+			return nil, fmt.Errorf("index.sig: the release key %s signed twice", k.Short())
 		}
-		if !ed25519.Verify(current.Public(), domainMessage(domainRotation, body), sig) {
-			return nil, identity.Key{}, fmt.Errorf("rotations[%d] is not signed by the key it retires", i)
-		}
-		current = r.NewKey
+		seen[k] = true
+		out = append(out, signer{key: k, sig: c.Signature})
 	}
-	signer, err := identity.ParseKey(s.Signer)
+	return out, nil
+}
+
+// Signers is the keys that signed, the first one first, as the file says
+// them: nothing is verified.
+func (s *Signature) Signers() ([]identity.Key, error) {
+	all, err := s.signers()
 	if err != nil {
-		return nil, identity.Key{}, fmt.Errorf("index.sig: signer: %w", err)
+		return nil, err
 	}
-	if signer != current {
-		return nil, identity.Key{}, fmt.Errorf("index.sig: signed by %s, the release key is %s", signer.Short(), current.Short())
+	out := make([]identity.Key, len(all))
+	for i, a := range all {
+		out[i] = a.key
 	}
-	sig, err := base64.StdEncoding.DecodeString(s.Signature)
+	return out, nil
+}
+
+// verifyOne checks one signature over the file's record.
+func (s *Signature) verifyOne(a signer) error {
+	sig, err := base64.StdEncoding.DecodeString(a.sig)
 	if err != nil {
-		return nil, identity.Key{}, err
+		return fmt.Errorf("index.sig: the signature of %s: %w", a.key.Short(), err)
 	}
 	body, err := s.body()
 	if err != nil {
-		return nil, identity.Key{}, err
+		return err
 	}
-	if !ed25519.Verify(signer.Public(), domainMessage(domainIndex, body), sig) {
-		return nil, identity.Key{}, errors.New("index.sig: the signature does not verify")
+	if !ed25519.Verify(a.key.Public(), domainMessage(domainIndex, body), sig) {
+		return fmt.Errorf("index.sig: the signature of %s does not verify", a.key.Short())
 	}
-	return idx, current, nil
+	return nil
+}
+
+func (s *Signature) verify(data []byte, trust Trust, now time.Time) (*Index, []identity.Key, identity.Key, error) {
+	none := identity.Key{}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != s.SHA256 {
+		return nil, nil, none, errors.New("index.sig: the index file is not the one that was signed")
+	}
+	idx, err := Parse(data)
+	if err != nil {
+		return nil, nil, none, err
+	}
+	if idx.Revision != s.Revision {
+		return nil, nil, none, errors.New("index.sig: revision differs from the index")
+	}
+	if trust.None() {
+		return nil, nil, none, errors.New("index.sig: this build carries no release key")
+	}
+	if err := trust.Check(); err != nil {
+		return nil, nil, none, fmt.Errorf("index.sig: %w", err)
+	}
+	counted, err := trust.Counted(idx, now)
+	if err != nil {
+		return nil, nil, none, err
+	}
+	counts := map[identity.Key]bool{}
+	for _, k := range counted {
+		counts[k] = true
+	}
+	var current identity.Key
+	if len(trust.Keys) == 1 {
+		current = counted[0]
+	}
+	all, err := s.signers()
+	if err != nil {
+		return nil, nil, none, err
+	}
+	var signed []identity.Key
+	for _, a := range all {
+		if !counts[a.key] {
+			continue
+		}
+		if err := s.verifyOne(a); err != nil {
+			return nil, nil, none, err
+		}
+		signed = append(signed, a.key)
+	}
+	if len(signed) < trust.Need() {
+		// One key and one signature, by another key: the words this
+		// always had.
+		if len(trust.Keys) == 1 && len(all) == 1 {
+			return nil, nil, none, fmt.Errorf("index.sig: signed by %s, the release key is %s", all[0].key.Short(), current.Short())
+		}
+		return nil, nil, none, &QuorumError{Revision: s.Revision, Signed: signed, Need: trust.Need()}
+	}
+	return idx, signed, current, nil
+}
+
+// Cosign adds a release key's signature to a signature file that another
+// release key started, over the same record. It refuses unless the file
+// is of this index, every signature already in it verifies, and its time
+// is not ahead of this clock by more than CosignSkew. A key that has
+// signed already adds nothing: added is false.
+func (s *Signature) Cosign(k *Key, data []byte, now time.Time) (added bool, err error) {
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != s.SHA256 {
+		return false, errors.New("index.sig: the index file is not the one that was signed")
+	}
+	idx, err := Parse(data)
+	if err != nil {
+		return false, err
+	}
+	if idx.Revision != s.Revision {
+		return false, errors.New("index.sig: revision differs from the index")
+	}
+	if s.IssuedAt.After(now.Add(CosignSkew)) {
+		return false, fmt.Errorf("index.sig: its time, %s, is ahead of this clock", s.IssuedAt.UTC().Format(time.RFC3339))
+	}
+	all, err := s.signers()
+	if err != nil {
+		return false, err
+	}
+	for _, a := range all {
+		if err := s.verifyOne(a); err != nil {
+			return false, err
+		}
+		if a.key == k.Public() {
+			return false, nil
+		}
+	}
+	body, err := s.body()
+	if err != nil {
+		return false, err
+	}
+	s.Cosignatures = append(s.Cosignatures, Cosignature{Signer: k.Public().String(), Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(k.priv, domainMessage(domainIndex, body)))})
+	return true, nil
 }
 
 // Target is this build's os/arch key in the assets map.

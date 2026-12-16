@@ -5,7 +5,10 @@
 #
 #   scripts/sign.sh release VERSION   check the draft release agent/vVERSION, build it again
 #                                     here from the tag and compare, build the index revision
-#                                     that adds it, sign, merge, undraft
+#                                     that adds it, sign, merge, undraft. Where the source asks
+#                                     for more than one release key's signature, every signer
+#                                     runs this same command: the first signs, the others add
+#                                     theirs, and it merges and publishes once enough have
 #   scripts/sign.sh manifest [PR]     sign the manifest of a pull request, or of the current
 #                                     branch, and merge it once CI is green. Where the network
 #                                     asks for more than one operator's signature, every operator
@@ -175,27 +178,62 @@ sign_release() {
   git switch -q -C "$branch" origin/main
   made_branch=$branch
   "$tmp/rn" release add --index releases/index.yaml --fragment "$tmp/assets/index-fragment.yaml" --assets "$tmp/assets"
+  # A pull request of this release whose index is the one built here just
+  # now, with a signature file of that index, is another signer's start:
+  # this key's signature is added to theirs. Anything else starts again
+  # with one signature, as always.
+  local add=0
   if git rev-parse -q --verify "origin/$branch" >/dev/null; then
     if git diff --quiet "origin/$branch" -- releases/index.yaml; then
       echo "identical to the pull request's index"
+      git checkout -q "origin/$branch" -- releases/index.sig
+      if [ "$(sed -n 's/^sha256: //p' releases/index.sig)" = "$(sha256_of releases/index.yaml)" ]; then add=1; fi
     else
-      echo "note: the pull request's index differs (main moved since it was made); this one replaces it"
+      echo "note: the pull request's index differs (main moved since it was made); this one replaces it, and its signatures start again"
     fi
   fi
   local rev
   rev=$(sed -n 's/^revision: //p' releases/index.yaml)
   git --no-pager diff --stat origin/main -- releases/index.yaml
 
-  confirm "sign index revision $rev with $version and publish it?"
-  "$tmp/rn" release sign --key "$RELEASE_KEY" --index releases/index.yaml
+  local message
+  if [ "$add" = 1 ]; then
+    say "index revision $rev is signed already; your signature is added"
+    "$tmp/rn" release verify --index releases/index.yaml 2>/dev/null || true
+    confirm "add your signature to index revision $rev with $version?"
+    "$tmp/rn" release cosign --counted --key "$RELEASE_KEY" --index releases/index.yaml
+    message="releases: index revision $rev, one more signature"
+  else
+    confirm "sign index revision $rev with $version and publish it?"
+    "$tmp/rn" release sign --counted --key "$RELEASE_KEY" --index releases/index.yaml
+    message="releases: index revision $rev, $version"
+  fi
+
+  # Enough signatures, too few, or a file that does not verify: the tool
+  # counts against the release keys and the quorum in main's source, and
+  # says which by its exit status, 3 for good and too few.
+  local status=0
+  "$tmp/rn" release verify --index releases/index.yaml || status=$?
+  case "$status" in
+    0|3) ;;
+    *) die "index.sig does not verify against the release keys in main's source; nothing was pushed" ;;
+  esac
+
   git add releases/index.yaml releases/index.sig
-  git commit -q -m "releases: index revision $rev, $version"
-  git push -q --force-with-lease origin "$branch"
+  git commit -q -m "$message"
+  git push -q --force-with-lease origin "$branch" || die "the branch could not be pushed: if another signer signed meanwhile, run the same command again"
   local pr
   pr=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
   if [ -z "$pr" ]; then
     gh pr create --base main --head "$branch" --title "releases: index revision $rev, $version" --body "Signed by scripts/sign.sh." >/dev/null
     pr=$(gh pr view "$branch" --json number --jq .number)
+  fi
+  if [ "$status" = 3 ]; then
+    git switch -q main
+    git branch -D "$branch" >/dev/null 2>&1 || true
+    finished=1
+    echo "index revision $rev is pushed with fewer signatures than the source asks for (see above); $version stays a draft. The signer whose signature completes them publishes it, with the same command: scripts/sign.sh release $version"
+    return
   fi
   wait_checks "$pr"
   gh pr merge "$pr" --merge --delete-branch --match-head-commit "$(git rev-parse HEAD)"

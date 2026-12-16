@@ -16,7 +16,7 @@ RedundaNet 3 as it runs today. The design is [RFC 0001](../rfcs/0001-redundanet-
 
 **Manifest.** `manifests/manifest.yaml` and `manifest.sig` in the GitHub repository: operators, hubs, members, storage devices and the network's parameters, signed offline by the operator key. Agents fetch the pair every five minutes, verify it against the operator keys pinned at join, apply a newer revision at once, and keep the last good copy for offline starts. Each signed revision is also kept under its number in `manifests/revisions/`: a device that missed a change of operators asks for the ones in between and takes each on its signatures, in order. Keys and rules: [configuration.md](configuration.md).
 
-**Release index.** `releases/index.yaml` and `index.sig`: every release, its channel, per-target assets with hashes and sizes, withdrawn flags and the release key's rotation chain, signed offline by the release key whose public half is embedded in every build. Agents install only what it names.
+**Release index.** `releases/index.yaml` and `index.sig`: every release, its channel, per-target assets with hashes and sizes, withdrawn flags and the release key's rotation chain, signed offline by the release key whose public half is embedded in every build. Agents install only what it names. `index.sig` can carry more than one signature, and a build counts them against the release keys and the number in its own source: one key and one today.
 
 ## A backup, end to end
 

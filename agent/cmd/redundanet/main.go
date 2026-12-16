@@ -28,7 +28,7 @@ var commands = []command{
 	{"launch", "run a program and start it again when it exits; what the macOS service runs the agent through", runLaunch},
 	{"node", "lay out a Linux storage node and pair it, as root: install, reset, uninstall, status", runNode},
 	{"update", "self-update from the signed release index: check, apply, status, channel", runUpdate},
-	{"release", "the maintainer's release key and index signature: keygen, sign", runRelease},
+	{"release", "the release keys and the index's signatures: keygen, add, sign, cosign, verify", runRelease},
 	{"object", "store, fetch or look up one object on the grid: put, get, has, check, repair, delete", runObject},
 	{"storage", "this node's own share store, beside the running agent: status, has, drop", runStorage},
 	{"backup", "backup sets of the running agent: add, remove, list, run, verify, limit, schedule, retention, exclude", runBackup},

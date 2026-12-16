@@ -18,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/release"
 )
 
@@ -83,7 +84,7 @@ func newUpdater(t *testing.T, r *fakeRepo, dir string, probation func(context.Co
 			t.Fatal(err)
 		}
 	}
-	u := New(Config{DataDir: dir, Version: "3.0.0", Embedded: r.key.Public(), IndexURL: "https://example.org/releases/index.yaml",
+	u := New(Config{DataDir: dir, Version: "3.0.0", Trust: release.Trust{Keys: []identity.Key{r.key.Public()}, Quorum: 1}, IndexURL: "https://example.org/releases/index.yaml",
 		Exe: exe, Probation: probation, Fetch: r.fetch, FetchAsset: r.fetchAsset, MinVersion: func() string { return "" }})
 	return u, exe
 }
@@ -133,7 +134,7 @@ func TestCheckApplyAndRollback(t *testing.T) {
 		t.Fatal("the previous version was not kept")
 	}
 	// State persisted: a new updater knows the revision and the install.
-	u2 := New(Config{DataDir: dir, Version: "3.0.1", Embedded: r.key.Public()})
+	u2 := New(Config{DataDir: dir, Version: "3.0.1", Trust: release.Trust{Keys: []identity.Key{r.key.Public()}, Quorum: 1}})
 	if u2.st.LastRevision != 1 || u2.st.Installed["3.0.1"] == "" {
 		t.Fatalf("state: %+v", u2.st)
 	}
@@ -506,5 +507,53 @@ func TestMinVersionAsksAgainOncePerManifestRevision(t *testing.T) {
 	revision = 0
 	if offered() {
 		t.Fatal("offered again with no manifest")
+	}
+}
+
+// A build that carries three release keys and asks two of them installs
+// nothing from an index one of them signed, however new the release in
+// it, and takes the same index once a second one has signed. A device is
+// not moved by an index it refuses: the revision it has seen stays.
+func TestTheUpdaterAsksTheQuorumOfItsBuild(t *testing.T) {
+	r := newFakeRepo(t, 9, "3.0.5")
+	second, _ := release.NewKey()
+	third, _ := release.NewKey()
+	stranger, _ := release.NewKey()
+	dir := t.TempDir()
+	u, _ := newUpdater(t, r, dir, nil)
+	u.cfg.Trust = release.Trust{Keys: []identity.Key{r.key.Public(), second.Public(), third.Public()}, Quorum: 2}
+	ctx := context.Background()
+
+	if rel, err := u.Check(ctx); err == nil || rel != nil || !strings.Contains(err.Error(), "carries 1 of the 2 release signatures this build asks for") {
+		t.Fatalf("an index one release key signed: %v, %v", rel, err)
+	}
+	if u.Status().LastRevision != 0 {
+		t.Fatal("a refused index moved the revision")
+	}
+	cosign := func(k *release.Key) {
+		t.Helper()
+		sig, err := release.ParseSignature(r.sig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if added, err := sig.Cosign(k, r.index, time.Now()); err != nil || !added {
+			t.Fatalf("cosign: %v %v", added, err)
+		}
+		r.sig, _ = sig.Encode()
+	}
+	// A stranger's signature beside it does not make two.
+	cosign(stranger)
+	if rel, err := u.Check(ctx); err == nil || rel != nil || !strings.Contains(err.Error(), "1 of the 2") {
+		t.Fatalf("an index a release key and a stranger signed: %v, %v", rel, err)
+	}
+	cosign(third)
+	rel, err := u.Check(ctx)
+	if err != nil || rel == nil || rel.Version != "3.0.5" || u.Status().LastRevision != 9 {
+		t.Fatalf("an index two release keys signed: %+v, %v", rel, err)
+	}
+	// A build from before, with the first key alone, takes that same file.
+	old, _ := newUpdater(t, r, t.TempDir(), nil)
+	if rel, err := old.Check(ctx); err != nil || rel == nil || rel.Version != "3.0.5" {
+		t.Fatalf("a build with the one key, of an index that carries more signatures: %+v, %v", rel, err)
 	}
 }
