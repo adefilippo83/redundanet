@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +93,17 @@ type Membership struct {
 	// from, when it was not the address this device was given; "" when
 	// it was, and before any.
 	source string
+
+	// asked is, for each address, the last time this device asked it for
+	// the revisions in between and was left short all the same: see
+	// between.
+	asked map[string]asking
+}
+
+// asking is one such time: from which revision, up to which, and when.
+type asking struct {
+	from, newest uint64
+	at           time.Time
 }
 
 // Status is the local page's view of membership.
@@ -501,7 +513,122 @@ func (m *Membership) fetch(ctx context.Context, base string) error {
 	if err != nil {
 		return err
 	}
-	return m.apply(data, sig, true)
+	err = m.apply(data, sig, true)
+	if !shortOfOperators(err) {
+		return err
+	}
+	// The list is the one that was signed, and too few of the operators
+	// this device knows signed it. That is what a forged list looks like,
+	// and also what the newest list looks like to a device that missed a
+	// change of operators: the revisions in between say which.
+	s, perr := manifest.ParseSignature(sig)
+	if perr != nil {
+		return err
+	}
+	took, note := m.between(ctx, base, s.Revision)
+	if took > 0 {
+		// Counted again, against the operators of the last one taken.
+		if err = m.apply(data, sig, true); !shortOfOperators(err) {
+			return err
+		}
+	}
+	if note == "" {
+		return err
+	}
+	return fmt.Errorf("%w (%s)", err, note)
+}
+
+// shortOfOperators says whether a list was refused for its signatures
+// alone: it is the file that was signed, and none or too few of the
+// operators this device knows signed it.
+func shortOfOperators(err error) bool {
+	var few *manifest.QuorumError
+	var none *manifest.UntrustedError
+	return errors.As(err, &few) || errors.As(err, &none)
+}
+
+// What bounds the asking for revisions by number: how many one fetch asks
+// for, how many numbers in a row an address may lack before it is taken
+// not to keep them, and how long before an address that left the device
+// short is asked the same again.
+const (
+	betweenMost    = 64
+	betweenMissing = 8
+	betweenAgain   = time.Hour
+)
+
+// between asks an address for the revisions after the one in force and
+// before the newest, by number, and applies each as if it had been
+// fetched when it was the newest: in order, on the signatures of the
+// operators in force at that moment, a higher revision only. It says how
+// many it took, and a note for the error when the device is still short.
+//
+// A device fetches only the newest list. One that was off, or that fetched
+// between two revisions, while the operators changed knows the earlier
+// operators, and the newest list may be signed by too few of those. Every
+// revision on the way was signed for a device that had the one before, so
+// the device that walks them arrives where it would have been. Nothing is
+// taken on other terms than a fetched list is: an address that makes
+// revisions up gets as far as one that makes the newest up, which is
+// nowhere.
+//
+// The numbers are asked under the address the list itself came from, as
+// manifests/revisions/NUMBER/manifest.yaml and manifest.sig. A device
+// that has no list yet does not ask: it has a descriptor and no revision
+// to count from.
+func (m *Membership) between(ctx context.Context, base string, newest uint64) (took int, note string) {
+	m.mu.Lock()
+	if m.manifest == nil || m.awaiting {
+		m.mu.Unlock()
+		return 0, ""
+	}
+	from := m.manifest.Revision
+	if newest <= from+1 {
+		m.mu.Unlock()
+		return 0, ""
+	}
+	if a, was := m.asked[base]; was && a.from == from && a.newest == newest && time.Since(a.at) < betweenAgain {
+		m.mu.Unlock()
+		return 0, fmt.Sprintf("the revisions between %d and %d were asked for %s ago and did not bring this device there", from, newest, time.Since(a.at).Round(time.Minute))
+	}
+	if m.asked == nil {
+		m.asked = map[string]asking{}
+	}
+	m.asked[base] = asking{from: from, newest: newest, at: time.Now()}
+	m.mu.Unlock()
+
+	m.log.Info("the newest member list is signed by too few of the operators this device knows: asking for the revisions in between", "have", from, "newest", newest, "at", base)
+	missing, asked := 0, 0
+	for n := from + 1; n < newest && asked < betweenMost && ctx.Err() == nil; n++ {
+		asked++
+		at := base + "/manifests/revisions/" + strconv.FormatUint(n, 10) + "/"
+		data, err := m.cfg.Fetch(ctx, at+fileManifest)
+		var sig []byte
+		if err == nil {
+			sig, err = m.cfg.Fetch(ctx, at+fileSignature)
+		}
+		if err != nil {
+			// Not kept there, or a number no revision has.
+			if missing++; missing >= betweenMissing {
+				break
+			}
+			continue
+		}
+		missing = 0
+		// The file under a number is that revision and no other.
+		if s, perr := manifest.ParseSignature(sig); perr != nil || s.Revision != n {
+			continue
+		}
+		if err := m.apply(data, sig, true); err != nil {
+			m.log.Info("a revision in between was not taken", "revision", n, "err", err)
+			continue
+		}
+		took++
+	}
+	if took == 0 {
+		return 0, fmt.Sprintf("the revisions between %d and %d were asked for by number, and none could be taken", from, newest)
+	}
+	return took, fmt.Sprintf("the revisions between %d and %d were asked for by number, and %d taken", from, newest, took)
 }
 
 // hubAddresses is where the hubs of the list in force serve it, in the

@@ -64,3 +64,25 @@ jobs:
               go run ./cmd/redundanet manifest verify --manifest "$m" --sig "$sig"
             fi
           done
+
+      # Each signed revision is kept under its number, beside the one that
+      # is served. A device that missed a change of operators asks for the
+      # revisions in between there and takes each on its signatures, as it
+      # would have taken it when it was the newest. So the two files under
+      # the number of the revision that is served are that revision's, and
+      # what is kept of an earlier revision does not change or go.
+      - name: The revision is kept under its number
+        run: |
+          rev="$(sed -n 's/^revision: //p' manifests/manifest.yaml)"
+          for f in manifest.yaml manifest.sig; do
+            if ! cmp -s "manifests/$f" "manifests/revisions/$rev/$f"; then
+              echo "manifests/revisions/$rev/$f is not the $f in manifests/: scripts/sign.sh manifest keeps the two together"
+              exit 1
+            fi
+          done
+          changed="$(git diff --name-status HEAD^ HEAD -- manifests/revisions | grep -v '^A' | grep -v "manifests/revisions/$rev/" || true)"
+          if [ -n "$changed" ]; then
+            echo "a revision that was kept has changed or gone:"
+            echo "$changed"
+            exit 1
+          fi
