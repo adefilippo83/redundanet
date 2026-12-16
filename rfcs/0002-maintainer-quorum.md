@@ -486,6 +486,44 @@ Not done: a device that joins with an older descriptor, above. And an
 agent before this change is as it was, so the advice to have operators
 from before a change sign for a while stands until every device has it.
 
+## The quorum on the release index, the code as built
+
+The first half of step 4: what a build does. Nothing is switched on. The
+source lists the one release key and a quorum of one, and with those every
+file and every check is what it was.
+
+- **The keys and the number** are `ReleaseKeys` and `ReleaseQuorum` in
+  `agent/internal/version`. A test pins them to the repository's own
+  index: a change to either that the index's signatures do not meet fails.
+- **`index.sig` has `cosignatures`.** The signed record did not change, and
+  a file with one signature is byte for byte what it was, which a test
+  holds against the file in the repository. A build from before reads the
+  first signature and passes the rest over.
+- **The count is in one place,** `Signature.VerifyTrust` in
+  `internal/release`. A signature by a key the build does not carry is not
+  counted; one by a key it carries that does not verify, or the same key
+  twice, refuses the whole file.
+- **Rotation records are one key's.** A build with one key follows them as
+  before. A build with several does not look at them: its keys change with
+  a release.
+- **The commands** are `release cosign` and `release verify`, the second
+  with status 3 for an index that is good and short. `release sign`
+  refuses to write over other keys' signatures of the same index.
+- **`scripts/sign.sh release`** is the same command for every signer: each
+  builds the tag again, the first signs, the others add theirs, and the
+  one that completes the number merges and publishes.
+- **The `validate` check** runs `release verify` with the source's keys,
+  so main takes an index only with the signatures the source asks for.
+
+Tried with real processes on a repository made for it, with a stand-in
+for GitHub: the flow of today with one key, a source that asks two of
+three, main moving between the two signers, and two signers at once.
+
+Not done, and what the second half is: the people and their keys, the
+release whose source lists them, and a device that installs from an index
+two people signed. Until then one person decides what devices run, and
+nothing we write says otherwise.
+
 ## What this changes in RFC 0001
 
 - F5, "one operator key at first, a threshold later": this is the later.

@@ -59,7 +59,7 @@ The agent serves its API and page on `127.0.0.1:4470` only, never on the LAN. A 
 
 ## Self-update
 
-The agent checks the signed release index hourly, installs only what the index names after verifying hash and size, runs the candidate in probation for up to two minutes, keeps the old binary as `redundanet.old` and rolls back on its own. The release key rotates only through records in the index signed by the key being retired, so an old binary still verifies a newer index. Binaries themselves are unsigned at 3.0.0 (Windows signing and macOS notarization are set up in the workflow, not yet active); the index is the verification on every platform.
+The agent checks the signed release index hourly, installs only what the index names after verifying hash and size, runs the candidate in probation for up to two minutes, keeps the old binary as `redundanet.old` and rolls back on its own. The release key rotates only through records in the index signed by the key being retired, so an old binary still verifies a newer index. The source can list several release keys and how many of them must sign: a build then installs only from an index that many of its own keys signed, and nothing in an index changes which keys a build counts. Today it lists one, and one decides what devices install. Binaries themselves are unsigned at 3.0.0 (Windows signing and macOS notarization are set up in the workflow, not yet active); the index is the verification on every platform.
 
 ## Reporting
 

@@ -10,12 +10,21 @@ package version
 // Version is "dev" in a plain build, which never updates itself.
 var Version = "dev"
 
-// ReleaseKey is the base32 public half of the key that signs the release
-// index: the one key a device trusts for what it installs. A test pins it
-// to the signer of releases/index.sig. It changes only through a rotation
-// record in the index, signed by the key being retired. A fork sets its
-// own, or empties it to build a binary that never updates itself.
-var ReleaseKey = "ullhlnovqlnxchcvfsdcdb6lrohxsucw5na6oevl7cedin227l4a"
+// ReleaseKeys are the base32 public halves of the keys that sign the
+// release index, and ReleaseQuorum is how many of them must have signed an
+// index for a build to install from it: what a device trusts for what it
+// installs. A test pins them to the signers of releases/index.sig.
+//
+// Today it is one key and a quorum of one. A build with one key follows
+// that key's rotation records in the index, each signed by the key it
+// retires. A build with several has no such records: its keys change with
+// a release whose source lists the new ones, signed by the quorum of the
+// old, one key at a time. A fork sets its own, or empties the list to
+// build a binary that never updates itself.
+var ReleaseKeys = []string{"ullhlnovqlnxchcvfsdcdb6lrohxsucw5na6oevl7cedin227l4a"}
+
+// ReleaseQuorum is from 1 to the number of ReleaseKeys.
+var ReleaseQuorum = 1
 
 // ReleaseIndexURL is where the signed release index is fetched from. A fork
 // that builds its own binary sets its own.

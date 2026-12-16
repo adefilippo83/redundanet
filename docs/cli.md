@@ -233,9 +233,19 @@ redundanet release keygen [--key release.key]
 Once, offline: makes the release key and prints the public half to embed in builds. CI never holds the key.
 
 ```
-redundanet release sign [--key release.key] [--index releases/index.yaml]
+redundanet release sign [--key release.key] [--index releases/index.yaml] [--counted]
 ```
-Signs the release index; writes `index.sig` beside it. Flow: [../releases/README.md](../releases/README.md).
+Signs the release index; writes `index.sig` beside it. It refuses to write over a signature file of this same index that other release keys signed. Flow: [../releases/README.md](../releases/README.md).
+
+```
+redundanet release cosign [--key release.key] [--index releases/index.yaml] [--sig FILE] [--counted]
+```
+Adds this release key's signature to an `index.sig` another release key started, where the source asks for more than one. It signs the same record, so the time stays the first signer's. It refuses unless the file is of this index, every signature in it verifies and its time is not more than five minutes ahead of the clock; a key that has signed already adds nothing. With `--counted`, `sign` and `cosign` refuse a key that is not a release key of the build that runs them, whose signature would not count.
+
+```
+redundanet release verify [--index releases/index.yaml] [--sig FILE] [--trust KEY,... [--quorum N]]
+```
+Checks the release index as a build checks it before it installs: against the release keys and the number written in this build's source, or against `--trust` and `--quorum`. It prints who signed, and ends with status 3 when the signatures are good and fewer than asked, 1 for anything else that fails.
 
 ## Node commands
 

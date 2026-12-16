@@ -15,7 +15,7 @@ The binary, package by package:
 | `internal/pairing` | Adding a device without moving the phrase: the new device shows a one-time code and listens, an existing device of the member, where the phrase is typed, certifies it and hands over the identity and the network descriptor; every exchange is sealed under a one-time key agreement and the code's secret, the new device signs the agreement with its device key, and the hubs relay the same sealed frames when the two are not on one network (`relay.go`) | Done, with tests |
 | `internal/manifest` | The v3 manifest: strict parser that sets aside the RedundaNet 2 keys an older revision carried, the validation rules of the RFC's Membership section, allocations, the operator key and `manifest.sig` with the count of its signatures against the quorum of the manifest in force, invite and confirmation signatures behind `vouched_by`, and the connection policy (`Allow`, `MayWrite`) from the manifest and the revocation list | Done, with tests |
 | `internal/membership` | The device's live view of the network: the network descriptor (the invite link's payload and the trust anchor), the fetch loop for `manifest.yaml` and `manifest.sig` from the repository, and from the hubs the manifest lists when the repository does not give it (`Refresh`), the revisions in between by number when the newest is signed by too few of the operators the device knows (`between`), verification against the pinned operators, the last good copy on disk for offline starts, operator rotation through a manifest the current keys signed, or, for a stolen key, through a descriptor whose keys differ from both the last descriptor's and the pinned ones (`anchor.go`: the list on disk stays in force, its revision the floor, the dropped keys never return through a manifest), the list on disk kept across restarts also after its signer left, expiry (known devices stay, new ones wait for a re-sign), persisted revocations, and one `Allow` the transport keeps for good | Done, with tests |
-| `internal/release` | The signed release index: versions, channels, withdrawn flags, per-target assets with hashes, and the release key's rotation chain; download with hash and size checks and extraction of the executable from tar.gz or zip | Done, with tests |
+| `internal/release` | The signed release index: versions, channels, withdrawn flags, per-target assets with hashes, the signatures of `index.sig` counted against the build's own release keys and quorum (`VerifyTrust`), and one key's rotation chain; download with hash and size checks and extraction of the executable from tar.gz or zip | Done, with tests |
 | `internal/update` | The two-stage self-update: fetch and verify the index, pick a release (channel, `min_version`, failed ones retried after a backoff or not at all), download, run the candidate on probation, rename it into place keeping the old binary, ask to be restarted | Done, with tests |
 | `internal/service` | The per-user service: a launchd agent on macOS, a systemd user unit with lingering on Linux (where the login manager refuses lingering, the service runs, the install says what is missing and the status says it stops at logout), a logon task with restart on failure on Windows | Done, definitions tested; installs tried by hand |
 | `internal/node` | A Linux storage node laid out from inside the binary, as `agent/deploy/node`'s installer does: the service user, the directories, the binary in place, the unit and its store drop-in, the socket buffers; what runs as root is explicit, injectable and tested on a scratch root | Done, with tests |
@@ -390,6 +390,8 @@ redundanet service status | uninstall
 redundanet update check | apply | status [--channel early]
 redundanet release keygen --key release.key                 # maintainer, once, offline
 redundanet release sign --key release.key --index releases/index.yaml
+redundanet release cosign --key release.key --index releases/index.yaml   # one more release key's signature
+redundanet release verify --index releases/index.yaml       # as a build checks it; status 3 for good and too few
 ```
 
 The agent serves its API and page on `127.0.0.1:4470` (`--api`), never on
@@ -409,7 +411,9 @@ Host is not loopback and any change whose Origin is not the page, and no
 GET changes anything. These are the guards the RFC's Browser safety
 section lists.
 
-Self-update needs a release version and the release key. The key is
+Self-update needs a release version and the release keys. The keys, and
+how many of them must have signed an index (`ReleaseKeys`,
+`ReleaseQuorum`: one and one today), are
 written in `internal/version`; the version is set by
 `scripts/build-agent.sh` when a release is built, and a plain build is
 `dev`, which never updates itself and says so. The running
@@ -448,7 +452,10 @@ each manifest revision, whatever its wait (`Updater.required`); the attempt
 is counted before it runs.
 The release key rotates only through records in the index signed by the
 key being retired, so a binary that embeds an old key still verifies a
-newer index; nothing in the manifest can name a release.
+newer index; nothing in the manifest can name a release. A build that
+carries several release keys counts the signatures of `index.sig` against
+those and has no rotation records: its keys change with a release
+(`releases/README.md`).
 
 What the membership rules do, in the words of the RFC: a manifest takes
 effect only with a valid operator signature and a revision above the last

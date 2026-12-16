@@ -8,6 +8,12 @@ or workflow input sets it. An agent installs only what
 this index names, after verifying the signature against its embedded key or
 a key the index's rotation chain hands over to.
 
+The source can list several release keys and a number, `ReleaseKeys` and
+`ReleaseQuorum` in `agent/internal/version`: a build then installs only
+from an index that carries valid signatures by that many different keys of
+its own list. Today the list is one key and the number is one, which is
+the rule above. See "More than one release key" below.
+
 To publish a release:
 
 1. Tag `agent/vX.Y.Z`, or `agent/vX.Y.Z-alpha.N`, `-beta.N`, `-rc.N` for a
@@ -64,3 +70,74 @@ the draft release.
 To withdraw a release, set `withdrawn: true` on it, raise the revision and
 sign again. The key rotates with a record under `rotations` signed by the
 key being retired.
+
+## More than one release key
+
+Nothing here is switched on: the source lists one key. This is what the
+code does once it lists more.
+
+**The rule.** A build installs from an index only when `index.sig` carries
+valid signatures by at least `ReleaseQuorum` different keys of the build's
+own `ReleaseKeys`. The keys and the number are the build's, never the
+index's: nothing an index says changes which keys the build that reads it
+counts, or how many. A signature by a key the build does not carry is not
+counted. One by a key it carries that does not verify, or the same key
+twice, makes it refuse the whole file.
+
+**The file.** `index.sig` keeps its first signature where it always was,
+and lists the others under `cosignatures`. Every signature is over the same
+record: the revision, the time of the first signature and the hash. A file
+with one signature is byte for byte what it was.
+
+**Signing.** Every signer runs the same command, each on their own machine:
+
+```
+scripts/sign.sh release X.Y.Z
+```
+
+Each run checks the release and builds it again from the tag, as above, so
+a signature says "I built this source and got these bytes". The first run
+signs and pushes the pull request; it says how many signatures are missing,
+does not merge, and the release stays a draft. Each further run finds the
+pull request's index equal to the one it built, adds its signature and
+pushes. The run that completes the number waits for the checks, merges and
+publishes. When main moved in between and the index built is no longer the
+pull request's, the run says so and starts the signatures again. The script
+refuses a key that is not one of the source's, whose signature would not
+count. By hand, the first signature is `release sign` and each further one
+
+```
+redundanet release cosign --key release.key --index releases/index.yaml
+```
+
+which refuses unless the file is of this index, every signature already in
+it verifies, and its time is not more than five minutes ahead of the clock.
+A key that has signed already adds nothing. `release sign` refuses to write
+over other keys' signatures of the same index.
+
+```
+redundanet release verify [--index releases/index.yaml] [--trust KEY,... [--quorum N]]
+```
+
+counts against the keys of the build that runs it, or the ones given, and
+ends with status 3 when the signatures are good and too few, 1 for
+anything else that fails:
+
+```
+release index revision 90: 1 of the 2 signatures this build asks for; signed: ullhlnov; not yet: abcdefgh, ijklmnop
+```
+
+The `validate` check runs it on every pull request, so main takes an index
+only with the signatures the source asks for.
+
+**A build from before** reads the first signature and nothing else, and
+trusts its one key. While that key's signature is the first, such a build
+goes on updating itself. An index without it is good for every build that
+carries the list, and an older one is then installed again with the
+installer.
+
+**The keys change with a release.** A build with several keys has no
+rotation records: a release whose source lists the new keys, in an index
+signed by the number of the old ones, hands over. One key at a time, so
+that a device that was off through the change still finds enough of the
+keys it knows. A build with one key follows its rotation records as before.

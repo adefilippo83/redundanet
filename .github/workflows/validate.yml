@@ -65,6 +65,16 @@ jobs:
             fi
           done
 
+      # The release index, as every build made from this source checks it:
+      # the signatures of as many of the release keys in
+      # agent/internal/version as that source asks for. So main takes an
+      # index only with those signatures, and a change to the keys or the
+      # number only with an index that meets it.
+      - name: The release index carries the signatures the source asks for
+        run: |
+          cd agent
+          go run ./cmd/redundanet release verify --index ../releases/index.yaml
+
       # Each signed revision is kept under its number, beside the one that
       # is served. A device that missed a change of operators asks for the
       # revisions in between there and takes each on its signatures, as it

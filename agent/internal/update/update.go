@@ -20,16 +20,17 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/release"
 	"github.com/adefilippo83/redundanet/agent/internal/semver"
 )
 
 // Config wires an updater.
 type Config struct {
-	DataDir  string
-	Version  string       // the running version
-	Embedded identity.Key // the release key; zero disables updates
+	DataDir string
+	Version string // the running version
+	// Trust is the release keys this build carries and how many of them
+	// must have signed an index; none disables updates.
+	Trust    release.Trust
 	IndexURL string
 	Channel  string // stable or early
 	// MinVersion returns the manifest's min_version, "" when unknown.
@@ -271,7 +272,7 @@ func (u *Updater) required(version, minVersion string) uint64 {
 }
 
 // Enabled reports whether a release key is embedded.
-func (u *Updater) Enabled() bool { return !u.cfg.Embedded.IsZero() && u.cfg.Version != "dev" }
+func (u *Updater) Enabled() bool { return !u.cfg.Trust.None() && u.cfg.Version != "dev" }
 
 // Status snapshots the updater.
 // Retry forgets that a version failed probation, so the next check may
@@ -350,7 +351,7 @@ func (u *Updater) check(ctx context.Context) (*release.Release, error) {
 	if err != nil {
 		return nil, err
 	}
-	idx, _, err := sig.Verify(data, u.cfg.Embedded, time.Now())
+	idx, _, err := sig.VerifyTrust(data, u.cfg.Trust, time.Now())
 	if err != nil {
 		return nil, err
 	}

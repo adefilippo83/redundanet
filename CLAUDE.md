@@ -15,7 +15,8 @@ onto other members' storage servers; the hub schedules repair without the
 owner. Membership is `manifests/manifest.yaml` plus `manifest.sig`, signed
 offline by the maintainer's operator key; agents fetch it every five minutes.
 Releases are listed in `releases/index.yaml` plus `index.sig`, signed offline
-by the release key embedded in every build; the agent self-updates from it
+by the release key embedded in every build (the source can list several
+and a quorum; today one); the agent self-updates from it
 with probation and rollback. The live network's descriptor (name, hub,
 operator keys, manifest URL) is built into the binary too
 (`agent/internal/version`): every `--network` flag defaults to it and a
@@ -67,9 +68,13 @@ that chain.
   index can admit a member.** Keep the operator key and the release key
   separate.
 - **What a binary trusts is in source, and a release build is one script.**
-  The release key, the index address and the network descriptor are in
-  `agent/internal/version`; never set them from a repository variable, a
-  secret or a workflow input. `scripts/build-agent.sh` is the whole build
+  The release keys with their quorum, the index address and the network
+  descriptor are in `agent/internal/version`; never set them from a
+  repository variable, a secret or a workflow input. A build installs only
+  from an index that the quorum of its own keys signed
+  (`Signature.VerifyTrust` in `internal/release`, the one place that
+  counts): nothing an index says changes the keys or the number, and a
+  file with one signature stays byte for byte what it was. `scripts/build-agent.sh` is the whole build
   and takes only the version, so the maintainer's rebuild matches CI byte
   for byte: nothing in it may depend on the machine, the path or the time.
 - **Agents apply only a signed manifest with a higher revision.** Every
