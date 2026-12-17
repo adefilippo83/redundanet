@@ -47,15 +47,26 @@ func (c *Client) do(ctx context.Context, method, path string, out any) error {
 	if err != nil {
 		return err
 	}
+	return answer(resp, method, path, out)
+}
+
+// answer reads what the agent answered. An answer is as long as what it
+// tells, a folder of many thousand files included, and it comes from the
+// agent this client has checked, so it is read to its end; only the text
+// of a refusal is bounded.
+func answer(resp *http.Response, method, path string, out any) error {
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s %s: %s", method, path, strings.TrimSpace(string(body)))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return fmt.Errorf("%s %s: %s", method, path, strings.TrimSpace(string(b)))
 	}
 	if out == nil {
 		return nil
 	}
-	return json.Unmarshal(body, out)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("%s %s: the answer could not be read: %w", method, path, err)
+	}
+	return nil
 }
 
 // doJSON sends a JSON body.
@@ -77,15 +88,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in, out any) e
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s %s: %s", method, path, strings.TrimSpace(string(b)))
-	}
-	if out == nil {
-		return nil
-	}
-	return json.Unmarshal(b, out)
+	return answer(resp, method, path, out)
 }
 
 // Backups is the jobs' status.

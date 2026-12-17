@@ -81,3 +81,51 @@ func TestPrune(t *testing.T) {
 		}
 	}
 }
+
+// A folder of any size reads back, and so do a file of as many chunks and
+// an index of as many snapshots, which hourly backups kept for years are.
+func TestLargeListingsReadBack(t *testing.T) {
+	for _, n := range []int{1 << 16, 1<<16 + 1, 1<<17 + 1} {
+		entries := make([]Entry, n)
+		chunks := make([]string, n)
+		for i := range entries {
+			entries[i] = Entry{Name: fmt.Appendf(nil, "f%07d", i), UTF8: true, Kind: KindFile, Size: 1, Inline: []byte("x")}
+			chunks[i] = "rn:r1:x"
+		}
+		b, err := NewDirectory(entries).Encode()
+		if err != nil {
+			t.Fatalf("%d items: %v", n, err)
+		}
+		d, err := DecodeDirectory(b)
+		if err != nil || len(d.Entries) != n || d.Find(fmt.Sprintf("f%07d", n-1)) == nil {
+			t.Fatalf("%d items: %v", n, err)
+		}
+		b, err = NewDirectory([]Entry{{Name: []byte("disk.img"), UTF8: true, Kind: KindFile, Chunks: chunks}}).Encode()
+		if err != nil {
+			t.Fatalf("%d chunks: %v", n, err)
+		}
+		if d, err = DecodeDirectory(b); err != nil || len(d.Entries[0].Chunks) != n {
+			t.Fatalf("%d chunks: %v", n, err)
+		}
+		b, err = (&Index{Version: IndexVersion, Device: "dev", Snapshots: make([]Snapshot, n)}).Encode()
+		if err != nil {
+			t.Fatalf("%d snapshots: %v", n, err)
+		}
+		if x, err := DecodeIndex(b); err != nil || len(x.Snapshots) != n {
+			t.Fatalf("%d snapshots: %v", n, err)
+		}
+	}
+}
+
+// What would not read back is not given out to be stored.
+func TestAListingThatWouldNotReadBackIsRefused(t *testing.T) {
+	d := NewDirectory([]Entry{{Name: []byte("a"), UTF8: true, Kind: KindFile}})
+	d.Version = EntryVersion + 1
+	if b, err := d.Encode(); err == nil || b != nil {
+		t.Errorf("a directory of a version nothing reads was encoded: %v", err)
+	}
+	x := &Index{Version: IndexVersion + 1, Device: "dev"}
+	if b, err := x.Encode(); err == nil || b != nil {
+		t.Errorf("an index of a version nothing reads was encoded: %v", err)
+	}
+}

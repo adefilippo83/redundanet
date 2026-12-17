@@ -72,13 +72,24 @@ func NewDirectory(entries []Entry) *Directory {
 	return &Directory{Version: EntryVersion, Entries: entries}
 }
 
-// Encode is the deterministic encoding.
-func (d *Directory) Encode() ([]byte, error) { return identity.Marshal(d) }
+// Encode is the deterministic encoding, read back before it is given out:
+// a directory that could not be decoded again would be stored, referenced
+// by a snapshot that says all is well, and found unreadable by the restore.
+func (d *Directory) Encode() ([]byte, error) {
+	b, err := identity.Marshal(d)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := DecodeDirectory(b); err != nil {
+		return nil, fmt.Errorf("snapshot: a listing of %d items would not read back: %w", len(d.Entries), err)
+	}
+	return b, nil
+}
 
 // DecodeDirectory parses a directory object.
 func DecodeDirectory(b []byte) (*Directory, error) {
 	var d Directory
-	if err := identity.Unmarshal(b, &d); err != nil {
+	if err := identity.UnmarshalListing(b, &d); err != nil {
 		return nil, fmt.Errorf("snapshot: directory: %w", err)
 	}
 	if d.Version != EntryVersion {
@@ -124,13 +135,23 @@ type Index struct {
 	Snapshots []Snapshot `cbor:"snapshots"`
 }
 
-// Encode is the deterministic encoding.
-func (x *Index) Encode() ([]byte, error) { return identity.Marshal(x) }
+// Encode is the deterministic encoding, read back before it is given out,
+// as a directory's is: every snapshot of the device hangs from the index.
+func (x *Index) Encode() ([]byte, error) {
+	b, err := identity.Marshal(x)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := DecodeIndex(b); err != nil {
+		return nil, fmt.Errorf("snapshot: an index of %d snapshots would not read back: %w", len(x.Snapshots), err)
+	}
+	return b, nil
+}
 
 // DecodeIndex parses an index object.
 func DecodeIndex(b []byte) (*Index, error) {
 	var x Index
-	if err := identity.Unmarshal(b, &x); err != nil {
+	if err := identity.UnmarshalListing(b, &x); err != nil {
 		return nil, fmt.Errorf("snapshot: index: %w", err)
 	}
 	if x.Version != IndexVersion {
