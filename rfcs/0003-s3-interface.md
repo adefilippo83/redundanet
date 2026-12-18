@@ -340,9 +340,10 @@ then no device of the member reads any root: backups stop for all of them.
 
 So the storage server answers a member's roots in pages, the way it already
 answers the list of a member's shares: the request says after which device
-to go on, and the answer says whether more follows. A server that does not
-know the paged request is asked the old way. This is part of step 2, and it
-is not built.
+to go on, and the answer says whether more follows. A server of a release
+before the pages does not see the two new fields of the request and answers
+the old way, with every root in one message, which is then the one page.
+Built in step 2, as its record below says.
 
 ### The requests
 
@@ -447,7 +448,8 @@ The second build is the design above, less what "Changed since" lists.
 **Changed since the second build, and so not tried:** entry version 2 in
 place of an optional field; a bucket folded when it is made; a tail that is
 never longer than its hard limit; a taking over that is folded; a setting
-back that keeps what it replaced; the roots in pages; the commands.
+back that keeps what it replaced; the roots in pages; the commands. Entry
+version 2 and the roots in pages have been built and tried since, in step 2.
 
 **Not tried at all:** a storage server off during writes; a current rclone;
 clients on Windows and macOS; a bucket of 100,000 keys or more; memory
@@ -590,6 +592,103 @@ Tried:
 
 Not done: the release, and the part of the exit that is on the live
 network.
+
+## Step 2 as built
+
+Built on 18 December 2026. Not released, and not to be before the release
+of step 1 is on every device.
+
+- **Entry version 2.** A listing has version 1 or version 2. Version 2 is
+  version 1 plus one field on the entry of a file, `object`: the ETag, the
+  time it was stored, the content type, the standard headers by their
+  names, and the member's own headers. A header that S3 gains later goes
+  in by its name, so the record keeps its fields. Refused, when a listing
+  is written and when it is read: version 1 with the field, version 2 with
+  the field on a folder or a link, and any other version, with the words
+  that a newer agent wrote the listing. A backup's listing encodes as it
+  did, byte for byte, and a known answer pins both versions.
+- **Nothing writes version 2 yet.** A conversion that stores a listing
+  again keeps its version.
+- **Sets named `s3:`.** Retention keeps every snapshot of such a set.
+  `backup add` refuses a new set with such a name; one that exists is still
+  backed up, and the log says at each start that its snapshots are no
+  longer thinned. The set `s3:.uploads` is left out of `restore list` and
+  of the page. The snapshot a backup run compares with, and the one a
+  restore test samples, is a backup's.
+- **The tail's form**, in `internal/tail`. A note is the prefix `s3t1:`
+  and, in base64, the deflated deterministic CBOR of a list of records. A
+  record has the operation, the bucket, the key, the time, the id of an
+  upload, the number of a part, flags, and one entry of a listing.
+  Whatever a change names is in that entry: the capability and the chunks
+  of a file are objects, the capability of a folder is a listing to walk.
+  So a change of one object, a copy of a folder and a change too large for
+  the tail (stored as a listing of one entry, which the record names as a
+  folder) have one form, and a new kind of change is a new word and not a
+  new form. The operation's word and the flags are the interface's: this
+  step carries them and does not read them.
+- **A note is read strictly.** An unknown field, bytes after the list,
+  another prefix, `s3t2:` too, are errors, never an empty tail. An empty
+  note names nothing. A known answer pins the encoding.
+- **The cleanup** reads the note of every root, for every device of the
+  member: it counts the objects and walks the listings. A note it does not
+  read stops the run before anything is listed or deleted, and the error
+  names the device. An object reached first as the bytes of a file is
+  still walked when a listing names it as a folder.
+- **The roots in pages.** The request for a member's roots has two new
+  fields: that the asker reads pages, and the device to go on after. A
+  server answers pages of at most 512 KiB of roots, never fewer than one
+  root, in the order of the devices' keys, and says whether more follow.
+  An asker that does not set the first field is answered as before. A
+  server of a release before does not see the fields, because a message of
+  the protocol is read without refusing what it does not know, and answers
+  with every root at once: there is no second request and nothing to fall
+  back from. A client gives all the roots of a server or an error, and
+  pages that do not move on are an error.
+- **Not in this step:** anything that writes a note, and the restore
+  test's pass through the buckets, which compares with an ETag that only
+  the interface writes. A conversion converts what the snapshots name:
+  what only a note names waits for the fold and the conversion run after
+  it.
+
+Tried:
+
+- The gate, with the race detector: 41 packages, none failed. Five tests
+  are skipped, the five that were before, each behind a variable of the
+  environment.
+- In tests: both versions of a listing against their known answers; a
+  device with thirty states of a bucket and the uploads' set, through a
+  backup run with a retention of one day, a restore of the bucket as a
+  folder, a restore test and a cleanup; a conversion from 2-of-4 to 2-of-3
+  of a bucket, its listings still version 2 and its restore the same; a
+  cleanup that counts what its own and another device's notes name, takes
+  a delete token away from such an object, and deletes it once no note
+  names it; a cleanup that deletes nothing beside each of six notes it
+  does not read.
+- Forty devices of one member, each root with a note of 32 KiB, 1.3 MiB on
+  every server: read whole, in three requests to a server, in a test that
+  runs the real engine, hub and transport in one process. An asker of the
+  release before is answered in one message when the roots fit one, and
+  fails as it did when they do not. A server that answers as the release
+  before does is asked once.
+- On a test network, with a build of this branch and a hook made for the
+  trial that wrote what the interface will write: a bucket's snapshot of
+  three listings of version 2 and one object, and a note of 295 bytes that
+  names one more object. The cleanup's reachable set went from 635 to 640
+  objects, and its log counted the one object that only the note names.
+  `restore list`, `browse` and `start` read the bucket, and the file
+  written out had the SHA-256 of what was stored. A backup run left the
+  snapshot and the note as they were.
+- There the four storage servers ran the release before, 3.0.64, and were
+  asked with the new request: four of four answered.
+- There, the released 3.0.64 on the same device, beside that bucket: it
+  listed the snapshot, could not browse it ("directory entry version 2 is
+  not 1"), and its cleanup, as a dry run and as a real one, stopped with
+  "nothing deleted".
+
+Not tried on the test network: the forty devices. Forty such roots there
+would stop the released agent of that member from reading its roots at
+all, which is what this step is for and why it is released before the
+interface.
 
 ## What this changes in RFC 0001
 

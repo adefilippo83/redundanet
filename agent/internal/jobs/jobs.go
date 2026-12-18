@@ -335,6 +335,14 @@ func New(cfg Config) (*Runner, error) {
 		cfg.Head = head.New(head.Config{Engine: cfg.Engine, Member: cfg.Member, Device: cfg.Device, Now: cfg.Now, Log: cfg.Log})
 	}
 	r := &Runner{cfg: cfg, log: cfg.Log.With("component", "jobs"), file: f, runs: loadRuns(cfg.DataDir), kick: make(chan string, 8), reconf: make(chan struct{}, 1)}
+	for _, s := range f.Sets {
+		if snapshot.IsBucketSet(s.Name) {
+			// Made before such names were set aside. It is backed up as it
+			// was, and its snapshots are no longer thinned: remove the set
+			// and add it under another name.
+			r.log.Warn("a backup set has a name that is for buckets; its snapshots are all kept, and a set under another name is thinned as before", "set", s.Name)
+		}
+	}
 	// The last restore test survives a restart: the census says when it
 	// was, and the page what it found.
 	if vs, err := cfg.DB.Verifications(1); err == nil && len(vs) == 1 {
@@ -540,6 +548,17 @@ func (r *Runner) Status() Status {
 func (r *Runner) AddSet(s backup.Set) error {
 	if s.Name == "" || len(s.Folders) == 0 {
 		return errors.New("jobs: a set needs a name and at least one folder")
+	}
+	// A set so named is a bucket's: its snapshots are no backup's, and a
+	// backup's retention leaves them alone. One that was there before the
+	// names were set aside may be changed, not made.
+	if snapshot.IsBucketSet(s.Name) {
+		r.mu.Lock()
+		had := r.file.Find(s.Name) != nil
+		r.mu.Unlock()
+		if !had {
+			return fmt.Errorf("jobs: a set's name cannot begin with %q: such names are for buckets", snapshot.BucketSetPrefix)
+		}
 	}
 	for i, f := range s.Folders {
 		abs, err := filepath.Abs(f)
@@ -1224,8 +1243,13 @@ func (r *Runner) verify(ctx context.Context) {
 		}
 		if errors.Is(err, restore.ErrNothingToWalk) {
 			// The device's records name no file: a sample of the newest
-			// snapshot, as before the test walked.
-			snap := d.Index.Latest()
+			// snapshot a backup run made, as before the test walked. A
+			// device that has only buckets has none, and nothing to test
+			// this way.
+			snap := d.Index.LatestBackup()
+			if snap == nil {
+				continue
+			}
 			v, err = restore.Verify(ctx, r.cfg.Engine, snap, verifyFiles, r.cfg.Now())
 			told.Files, told.Bytes = snap.Files, snap.Bytes
 			r.mu.Lock()
@@ -1400,9 +1424,9 @@ func (r *Runner) doRestore(ctx context.Context, device identity.Key, snapID stri
 	return restore.Restore(ctx, r.cfg.Engine, snap, elems, target, restore.Options{Overwrite: overwrite, Log: r.log})
 }
 
-// snapshot finds a device's snapshot by id.
+// snapshot finds a device's snapshot by id, among all the index names.
 func (r *Runner) snapshot(ctx context.Context, device identity.Key, snapID string) (*snapshot.Snapshot, error) {
-	l, err := r.List(ctx)
+	l, err := restore.List(ctx, r.cfg.Engine, r.cfg.Member)
 	if err != nil {
 		return nil, err
 	}
@@ -1441,9 +1465,28 @@ func (r *Runner) LastVerify() *restore.Verification {
 	return r.lastVerify
 }
 
-// List is what the member can restore from.
+// List is what the member can restore from, as a person is shown it: a
+// bucket is a set like any other, and a set the interface keeps for
+// itself (the uploads in parts that are still open) is left out.
 func (r *Runner) List(ctx context.Context) (*restore.Listing, error) {
-	return restore.List(ctx, r.cfg.Engine, r.cfg.Member)
+	l, err := restore.List(ctx, r.cfg.Engine, r.cfg.Member)
+	if err != nil {
+		return nil, err
+	}
+	for i := range l.Devices {
+		x := l.Devices[i].Index
+		if x == nil {
+			continue
+		}
+		shown := x.Snapshots[:0:0]
+		for _, s := range x.Snapshots {
+			if !snapshot.IsHiddenSet(s.Set) {
+				shown = append(shown, s)
+			}
+		}
+		x.Snapshots = shown
+	}
+	return l, nil
 }
 
 // Browse walks a snapshot of a device down a path string.

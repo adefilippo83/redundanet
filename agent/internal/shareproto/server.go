@@ -507,19 +507,47 @@ func (s *Server) getRoots(peer identity.Peer, st wire.Stream, req *Request) erro
 	if req.Member != peer.Member {
 		return refuse(st, StatusRefused, "roots are listed to the member's own devices")
 	}
-	recs, err := s.st.Roots(req.Member)
-	if err != nil {
-		return refuse(st, StatusFailed, err.Error())
-	}
-	resp := Response{Status: StatusOK}
-	for _, r := range recs {
-		e, err := DecodeRoot(r.Envelope)
+	if !req.Paged {
+		// An asker of a version before the pages: every root in one
+		// message, which fails as it always did when they do not fit.
+		recs, err := s.st.Roots(req.Member)
 		if err != nil {
-			continue
+			return refuse(st, StatusFailed, err.Error())
 		}
-		resp.Roots = append(resp.Roots, e)
+		resp := Response{Status: StatusOK}
+		for _, r := range recs {
+			e, err := DecodeRoot(r.Envelope)
+			if err != nil {
+				continue
+			}
+			resp.Roots = append(resp.Roots, e)
+		}
+		return writeMsg(st, resp)
 	}
-	return writeMsg(st, resp)
+	// A page: the devices after the one the asker names, in the order of
+	// their keys. One that holds no root the asker could read is not
+	// answered while more follow: the asker goes on from the last device
+	// of a page, and a page without one would leave it where it was.
+	resp := Response{Status: StatusOK}
+	after := req.AfterDevice
+	for {
+		recs, more, err := s.st.RootsPage(req.Member, after, RootsPageBytes)
+		if err != nil {
+			return refuse(st, StatusFailed, err.Error())
+		}
+		for _, r := range recs {
+			e, err := DecodeRoot(r.Envelope)
+			if err != nil {
+				continue
+			}
+			resp.Roots = append(resp.Roots, e)
+		}
+		resp.More = more
+		if len(resp.Roots) > 0 || !more {
+			return writeMsg(st, resp)
+		}
+		after = recs[len(recs)-1].Device
+	}
 }
 
 // RefuseAll is the stream handler of a device that stores nothing: every

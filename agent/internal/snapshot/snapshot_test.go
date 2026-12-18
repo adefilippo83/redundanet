@@ -120,7 +120,7 @@ func TestLargeListingsReadBack(t *testing.T) {
 // What would not read back is not given out to be stored.
 func TestAListingThatWouldNotReadBackIsRefused(t *testing.T) {
 	d := NewDirectory([]Entry{{Name: []byte("a"), UTF8: true, Kind: KindFile}})
-	d.Version = EntryVersion + 1
+	d.Version = BucketEntryVersion + 1
 	if b, err := d.Encode(); err == nil || b != nil {
 		t.Errorf("a directory of a version nothing reads was encoded: %v", err)
 	}

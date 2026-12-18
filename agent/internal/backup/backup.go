@@ -165,7 +165,9 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("backup: %w", err)
 	}
-	if last := index.Latest(); last != nil {
+	// The newest snapshot a backup run made: a bucket's snapshots are in
+	// the index too, and name no file of a backup.
+	if last := index.LatestBackup(); last != nil {
 		r.lastSnapshot = last.Started
 	}
 	// The rolling re-hash: about 1% of the known paths, oldest first.

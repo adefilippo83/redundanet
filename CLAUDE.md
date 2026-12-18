@@ -117,6 +117,12 @@ that chain.
   nothing over a root of this device that does not open, and every root it
   writes carries the note of the root before it. `TestOnlyTheHeadWritesARoot`
   fails when another package calls `PutRoot`.
+- **What a root's note names is referenced.** A cleanup counts it for
+  every device of the member, as it counts what the snapshots name, and a
+  note or a listing it cannot read stops it: nothing is deleted.
+  `internal/tail` is the one place a note is read. A tail has one form and
+  a listing has entry version 1 or 2, all decoded strictly: a new field in
+  either is a new version, never an optional one.
 - **Deletion is two-phase** (7-day immunity on the server's clock, 30-day
   window, record kept after the purge so repair never fills a deleted
   object in). Do not shortcut it.

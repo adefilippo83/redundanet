@@ -3,12 +3,19 @@
 // the index object listing a device's snapshots. Both are immutable
 // objects encoded as deterministic CBOR with a versioned entry format
 // (RFC 0001, "Roots and snapshots", "File kinds").
+//
+// A listing has one of two entry versions. Version 1 is a backup's.
+// Version 2 is a bucket's (RFC 0003): version 1 plus, on a file, what an
+// object of a bucket carries besides its bytes. This package reads both
+// and keeps a listing's version when it encodes it again; nothing in the
+// agent makes a listing of version 2 yet.
 package snapshot
 
 import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -18,12 +25,34 @@ import (
 // Format versions.
 const (
 	EntryVersion = 1
-	IndexVersion = 1
+	// BucketEntryVersion is the entry version of a bucket's listings:
+	// version 1 plus Entry.Object. A listing of a backup stays version 1,
+	// byte for byte, and a version before this one stops at a listing of
+	// version 2 and says which version it found.
+	BucketEntryVersion = 2
+	IndexVersion       = 1
 	// InlineMax is the largest file kept inline in its directory entry.
 	InlineMax = 256
 	// ChunkSize splits files above it into fixed chunks, each its own object.
 	ChunkSize = 64 << 20
 )
+
+// BucketSetPrefix starts the set name of a bucket: the bucket "laptop" is
+// the set "s3:laptop". HiddenSetPrefix starts the name of a set that is a
+// bucket's by its prefix and no bucket of a person: what the interface
+// keeps for itself, such as the uploads in parts that are still open. A
+// bucket's own name cannot begin with a dot.
+const (
+	BucketSetPrefix = "s3:"
+	HiddenSetPrefix = BucketSetPrefix + "."
+)
+
+// IsBucketSet says whether a set is a bucket's. Its snapshots are kept
+// and dropped by the bucket's history, not by the backup's retention.
+func IsBucketSet(set string) bool { return strings.HasPrefix(set, BucketSetPrefix) }
+
+// IsHiddenSet says whether a set is one no list of snapshots shows.
+func IsHiddenSet(set string) bool { return strings.HasPrefix(set, HiddenSetPrefix) }
 
 // Kinds of entry.
 const (
@@ -48,6 +77,22 @@ type Entry struct {
 	Reason  string   `cbor:"reason,omitempty"`  // skipped: why
 	Entries int64    `cbor:"entries,omitempty"` // dir: files below, for the page
 	Bytes   int64    `cbor:"bytes,omitempty"`   // dir: bytes below
+	// Object is set on a file that is an object of a bucket, in a listing
+	// of BucketEntryVersion only. A file of a backup has none, and a
+	// listing of version 1 encodes as it did before the field was.
+	Object *ObjectMeta `cbor:"object,omitempty"`
+}
+
+// ObjectMeta is what an object of a bucket carries besides its bytes:
+// what an S3 client is answered with when it asks for the object or its
+// headers. Whatever else an object comes to carry goes into Headers under
+// a name of its own, so the record keeps its fields.
+type ObjectMeta struct {
+	ETag     string            `cbor:"etag"`
+	Modified int64             `cbor:"at"`             // when it was stored, unix nanoseconds
+	Type     string            `cbor:"type,omitempty"` // Content-Type
+	Headers  map[string]string `cbor:"hdr,omitempty"`  // the standard headers a client may set, names in lower case
+	User     map[string]string `cbor:"user,omitempty"` // x-amz-meta-*, names in lower case without the prefix
 }
 
 // NameString is the name for display: the bytes when valid UTF-8, an
@@ -72,10 +117,46 @@ func NewDirectory(entries []Entry) *Directory {
 	return &Directory{Version: EntryVersion, Entries: entries}
 }
 
+// NewBucketDirectory is a listing of a bucket: the entries sorted by
+// name, under BucketEntryVersion.
+func NewBucketDirectory(entries []Entry) *Directory {
+	d := NewDirectory(entries)
+	d.Version = BucketEntryVersion
+	return d
+}
+
+// check says whether a listing is one of the two versions this package
+// knows and carries only what its version has. It is asked before a
+// listing is encoded and after one is decoded, so a listing of version 1
+// with an object's record in it is neither stored nor read: a version
+// before the field would stop at it without saying why.
+func (d *Directory) check() error {
+	switch d.Version {
+	case EntryVersion:
+		for i := range d.Entries {
+			if d.Entries[i].Object != nil {
+				return fmt.Errorf("snapshot: directory entry version %d has no object record, and %s carries one", EntryVersion, d.Entries[i].NameString())
+			}
+		}
+	case BucketEntryVersion:
+		for i := range d.Entries {
+			if e := &d.Entries[i]; e.Object != nil && e.Kind != KindFile {
+				return fmt.Errorf("snapshot: an object record is a file's, and %s is a %s", e.NameString(), e.Kind)
+			}
+		}
+	default:
+		return fmt.Errorf("snapshot: directory entry version %d is not %d or %d: an agent newer than this one wrote the listing", d.Version, EntryVersion, BucketEntryVersion)
+	}
+	return nil
+}
+
 // Encode is the deterministic encoding, read back before it is given out:
 // a directory that could not be decoded again would be stored, referenced
 // by a snapshot that says all is well, and found unreadable by the restore.
 func (d *Directory) Encode() ([]byte, error) {
+	if err := d.check(); err != nil {
+		return nil, err
+	}
 	b, err := identity.Marshal(d)
 	if err != nil {
 		return nil, err
@@ -92,8 +173,8 @@ func DecodeDirectory(b []byte) (*Directory, error) {
 	if err := identity.UnmarshalListing(b, &d); err != nil {
 		return nil, fmt.Errorf("snapshot: directory: %w", err)
 	}
-	if d.Version != EntryVersion {
-		return nil, fmt.Errorf("snapshot: directory entry version %d is not %d", d.Version, EntryVersion)
+	if err := d.check(); err != nil {
+		return nil, err
 	}
 	return &d, nil
 }
@@ -168,6 +249,17 @@ func (x *Index) Latest() *Snapshot {
 	return &x.Snapshots[len(x.Snapshots)-1]
 }
 
+// LatestBackup is the newest snapshot a backup run made, nil when none: a
+// bucket's snapshots are in the index too, and are made far more often.
+func (x *Index) LatestBackup() *Snapshot {
+	for i := len(x.Snapshots) - 1; i >= 0; i-- {
+		if !IsBucketSet(x.Snapshots[i].Set) {
+			return &x.Snapshots[i]
+		}
+	}
+	return nil
+}
+
 // Find returns a snapshot by id.
 func (x *Index) Find(id string) *Snapshot {
 	for i := range x.Snapshots {
@@ -193,7 +285,8 @@ var DefaultRetention = Retention{Days: 7, Daily: 30, Weekly: 12, Monthly: 12}
 
 // Prune applies the policy at time now and returns the snapshots to keep,
 // in order. A partial snapshot is kept like any other until a complete
-// one of the same set and day exists.
+// one of the same set and day exists. A bucket's snapshots are all kept:
+// they are the bucket's states, kept and dropped by its history.
 func Prune(snaps []Snapshot, r Retention, now time.Time) []Snapshot {
 	keep := map[string]bool{}
 	byDay := map[string]*Snapshot{}
@@ -213,6 +306,8 @@ func Prune(snaps []Snapshot, r Retention, now time.Time) []Snapshot {
 		s := &snaps[i]
 		age := now.Sub(s.Started)
 		switch {
+		case IsBucketSet(s.Set):
+			keep[s.ID] = true
 		case age <= time.Duration(r.Days)*24*time.Hour:
 			keep[s.ID] = true
 		}
