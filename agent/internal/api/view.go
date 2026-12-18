@@ -21,7 +21,7 @@ type view struct {
 	Name string // the template and the dictionary prefix
 }
 
-var views = []view{{"/", "overview"}, {"/backups", "backups"}, {"/restore", "restore"}, {"/network", "network"}, {"/settings", "settings"}, {"/advanced", "advanced"}}
+var views = []view{{"/", "overview"}, {"/backups", "backups"}, {"/restore", "restore"}, {"/network", "network"}, {"/s3", "s3"}, {"/settings", "settings"}, {"/advanced", "advanced"}}
 
 func viewAt(path string) (view, bool) {
 	for _, v := range views {
@@ -109,6 +109,7 @@ type pageData struct {
 	Paired   []deviceView // the devices this one paired, with how each is reached now
 	Gone     string       // what the page says once it lost its session
 	Remote   *remoteData  // the remote view only: another device of the member
+	S3       *s3Data      // the S3 view only
 }
 
 // deviceView is a paired device and its connection at the moment.
@@ -139,7 +140,7 @@ func goneText(l tr, dataDir string) string {
 func buildPage(snap Snapshot, v view, l tr) pageData {
 	d := pageData{Snapshot: snap, tr: l, View: v.Name, Back: v.Path, Lang: string(l), Langs: Languages, Gone: l.T("session.gone")}
 	for _, x := range views {
-		if ((x.Name == "backups" || x.Name == "restore") && snap.Jobs == nil) || (x.Name == "settings" && snap.Jobs == nil && snap.Update == nil) {
+		if ((x.Name == "backups" || x.Name == "restore") && snap.Jobs == nil) || (x.Name == "settings" && snap.Jobs == nil && snap.Update == nil) || (x.Name == "s3" && !snap.buckets) {
 			continue
 		}
 		d.Nav = append(d.Nav, navItem{Path: x.Path, Label: l.T("nav." + x.Name), Current: x.Name == v.Name})

@@ -6,7 +6,7 @@ RedundaNet 3 is the current product. One page per topic; every page stands on it
 - [join.md](join.md): become a member: identity, the join form, what happens next, more devices.
 - [migration.md](migration.md): for former RedundaNet 2 members: the agent on each node, the join request, native backup sets, the restore test, `migrate-node`, what the end of RedundaNet 2 means.
 - [backups.md](backups.md): backup sets, schedule, excludes, skipped files, restores, restore tests, cleanup and the 30-day window.
-- [s3.md](s3.md): the S3 interface, for tools such as restic and rclone: turning it on, what a bucket is, history, a copy, setting back, its limits.
+- [s3.md](s3.md): the S3 interface, for tools such as restic and rclone: turning it on by command or from the page, what a bucket is, history, a copy, setting back, its limits.
 - [configuration.md](configuration.md): the v3 manifest keys, `agent.env`, `backup.yaml`, data directories, channels, the local API.
 - [operators.md](operators.md): editing and signing the manifest, revocations, encoding transitions, grace and minimum version, the hub runbooks.
 - [security.md](security.md): the threat model in short: keys and phrase, what the hub sees, device revocation, the local page, phrase loss, a lost device.

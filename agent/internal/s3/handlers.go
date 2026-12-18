@@ -253,6 +253,9 @@ func (g *Gateway) timed(w *answer, fn func() *apiError) *apiError {
 
 var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 
+// IsBucketName says whether name can be a bucket's.
+func IsBucketName(name string) bool { return bucketName.MatchString(name) }
+
 func (g *Gateway) createBucket(w *answer, r *http.Request, name string) *apiError {
 	if !bucketName.MatchString(name) {
 		return &apiError{http.StatusBadRequest, "InvalidBucketName", "a bucket's name is 3 to 63 lower-case letters, digits, dots and hyphens"}

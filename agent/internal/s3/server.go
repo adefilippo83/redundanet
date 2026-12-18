@@ -81,16 +81,23 @@ func (set Settings) save(dir string) error {
 	return os.Rename(tmp, SettingsFile(dir))
 }
 
+// newKeys makes a key pair. The secret key is letters, digits, hyphens and
+// underscores and never begins with a hyphen: a tool that takes it as an
+// argument of its own would read one that does as a flag.
 func newKeys() (Keys, error) {
 	var a [10]byte
-	var s [30]byte
 	if _, err := rand.Read(a[:]); err != nil {
 		return Keys{}, err
 	}
-	if _, err := rand.Read(s[:]); err != nil {
-		return Keys{}, err
+	for {
+		var s [30]byte
+		if _, err := rand.Read(s[:]); err != nil {
+			return Keys{}, err
+		}
+		if secret := base64.RawURLEncoding.EncodeToString(s[:]); secret[0] != '-' {
+			return Keys{Access: "RN" + strings.ToUpper(hex.EncodeToString(a[:])), Secret: secret}, nil
+		}
 	}
-	return Keys{Access: "RN" + strings.ToUpper(hex.EncodeToString(a[:])), Secret: base64.RawURLEncoding.EncodeToString(s[:])}, nil
 }
 
 // ServiceConfig wires the interface into an agent.

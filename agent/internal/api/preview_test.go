@@ -21,6 +21,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/logbuf"
 	"github.com/adefilippo83/redundanet/agent/internal/membership"
 	"github.com/adefilippo83/redundanet/agent/internal/repair"
+	"github.com/adefilippo83/redundanet/agent/internal/s3"
 	"github.com/adefilippo83/redundanet/agent/internal/service"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 	"github.com/adefilippo83/redundanet/agent/internal/transport"
@@ -110,7 +111,12 @@ func TestPreview(t *testing.T) {
 		s.Device, s.Jobs.Restore = device.String(), runner.Status().Restore
 		return s
 	}
-	cfg := Config{Addr: addr, DataDir: dataDir, Jobs: runner, Logs: buf, Log: lg, Version: "3.0.12", Snapshot: snap,
+	// The S3 view: an interface that notes what it is asked and holds
+	// nothing. Its one bucket with a history is restic.
+	tools := &buckets{on: state != "empty", cleanup: state == "attention", keys: s3.Keys{Access: "RN4F2A9C0D1E7B3A5C6D8E", Secret: "-Qm3vX9tL0pKz7wB2nR5sY8uC1dF4gH6jA0eI3oT"},
+		list: []s3.BucketStatus{{Name: "restic", Keys: 3204, Bytes: 18_400_000_000, Changed: now.Add(-40 * time.Minute), HistoryDays: 7}, {Name: "rclone-photos", Keys: 1608, Bytes: 193_600_000_000, Changed: now.Add(-26 * time.Hour), HistoryDays: 30}},
+		more: []s3.State{{ID: "2026-12-18T13:00:00.000Z", At: now.Add(-3 * time.Hour), Keys: 3180, Bytes: 18_100_000_000, Kind: "replaced"}, {ID: "2026-12-18T14:00:00.000Z", At: now.Add(-2 * time.Hour), Keys: 3204, Bytes: 18_400_000_000}}}
+	cfg := Config{Addr: addr, DataDir: dataDir, Jobs: runner, Logs: buf, Log: lg, Version: "3.0.12", Snapshot: snap, S3: tools,
 		Actions: Actions{CheckUpdate: func(context.Context) (string, error) { return "", nil }, ApplyUpdate: func(context.Context) error { return errors.New("this is the preview") },
 			RetryUpdate: func(context.Context, string) error { return nil }, SetChannel: func(string) error { return nil },
 			PairDevice: func(context.Context, string, string, bool) (Device, error) {
