@@ -72,7 +72,12 @@ var (
 	encMode    cbor.EncMode
 	decMode    cbor.DecMode
 	decLenient cbor.DecMode
+	decListing cbor.DecMode
 )
+
+// MaxListed is the most elements one array of a listing may have: the
+// items directly in one folder, the chunks of one file.
+const MaxListed = 1 << 24
 
 func init() {
 	var err error
@@ -88,6 +93,12 @@ func init() {
 		MaxMapPairs:       1 << 16,
 	}
 	decMode, err = opts.DecMode()
+	if err != nil {
+		panic(err)
+	}
+	listing := opts
+	listing.MaxArrayElements = MaxListed
+	decListing, err = listing.DecMode()
 	if err != nil {
 		panic(err)
 	}
@@ -112,6 +123,14 @@ func Unmarshal(b []byte, v any) error { return decMode.Unmarshal(b, v) }
 // so a device and a hub, or two devices, may run different versions: a
 // newer sender's fields do not break an older receiver.
 func UnmarshalLenient(b []byte, v any) error { return decLenient.Unmarshal(b, v) }
+
+// UnmarshalListing decodes a member's own listing, a snapshot's directory
+// or index: as strict as Unmarshal, with room for MaxListed elements in an
+// array. A listing is checked against its capability and opened with the
+// member's key before it is decoded, so how long it is was the member's
+// doing. Signed records and messages come from others and keep the lower
+// bound.
+func UnmarshalListing(b []byte, v any) error { return decListing.Unmarshal(b, v) }
 
 // Signatures are over a domain-separated message, so a signature made for
 // one kind of record can never verify as another kind.
