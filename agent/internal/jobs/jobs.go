@@ -21,6 +21,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/backup"
 	"github.com/adefilippo83/redundanet/agent/internal/cleanup"
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/head"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
@@ -275,6 +276,10 @@ type Config struct {
 	SpoolDir string
 	Log      *slog.Logger
 	Now      func() time.Time
+	// Head writes this device's root: the one head of the process, which
+	// the backup runs and the conversion publish through, so neither
+	// drops what the other published. The runner makes one when nil.
+	Head *head.Head
 }
 
 // Runner schedules and runs the jobs.
@@ -325,6 +330,9 @@ func New(cfg Config) (*Runner, error) {
 	f, err := Load(cfg.DataDir)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Head == nil {
+		cfg.Head = head.New(head.Config{Engine: cfg.Engine, Member: cfg.Member, Device: cfg.Device, Now: cfg.Now, Log: cfg.Log})
 	}
 	r := &Runner{cfg: cfg, log: cfg.Log.With("component", "jobs"), file: f, runs: loadRuns(cfg.DataDir), kick: make(chan string, 8), reconf: make(chan struct{}, 1)}
 	// The last restore test survives a restart: the census says when it
@@ -734,7 +742,7 @@ func (r *Runner) RunRebalance(ctx context.Context) (*rebalance.Status, error) {
 	r.rebalance = &rebalance.Status{Running: true}
 	r.mu.Unlock()
 	st, err := rebalance.Run(ctx, rebalance.Config{Grid: g, DB: r.cfg.DB, Member: r.cfg.Member, Device: r.cfg.Device, Manifest: r.cfg.Manifest, SpoolDir: r.cfg.SpoolDir,
-		Now: r.cfg.Now, Log: r.log, Progress: func(s rebalance.Status) {
+		Head: r.cfg.Head, Now: r.cfg.Now, Log: r.log, Progress: func(s rebalance.Status) {
 			r.mu.Lock()
 			cp := s
 			r.rebalance = &cp
@@ -1052,7 +1060,7 @@ func (r *Runner) runSet(ctx context.Context, s backup.Set, retention snapshot.Re
 		return rs, ran
 	}
 	res, err := backup.Run(ctx, backup.Config{Engine: r.cfg.Engine, DB: r.cfg.DB, Member: r.cfg.Member, Device: r.cfg.Device, Set: s, Retention: retention,
-		Log: r.log, Now: r.cfg.Now, Progress: func(p backup.Progress) {
+		Head: r.cfg.Head, Log: r.log, Now: r.cfg.Now, Progress: func(p backup.Progress) {
 			r.mu.Lock()
 			cp := p
 			rs.Progress = &cp

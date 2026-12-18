@@ -22,6 +22,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/collector"
 	"github.com/adefilippo83/redundanet/agent/internal/diskfree"
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/head"
 	"github.com/adefilippo83/redundanet/agent/internal/hub"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/jobs"
@@ -830,7 +831,10 @@ func runAgent(args []string) error {
 		if rc.member != nil {
 			revocations = rc.member.Revocations
 		}
-		runner, err = jobs.New(jobs.Config{DataDir: rc.dataDir, Engine: eng, DB: ldb, Member: rc.state.Member, Device: rc.device, Revocations: revocations,
+		// The one writer of this device's root: whatever in this process
+		// changes the device's index publishes through it.
+		hd := head.New(head.Config{Engine: eng, Member: rc.state.Member, Device: rc.device, Log: rc.log})
+		runner, err = jobs.New(jobs.Config{DataDir: rc.dataDir, Engine: eng, DB: ldb, Member: rc.state.Member, Device: rc.device, Revocations: revocations, Head: hd,
 			OnLimits: func(up, down int) { upCap.SetKBps(up); downCap.SetKBps(down) },
 			Manifest: rc.current, OnVerification: onVerification, OnBackup: onBackup, SpoolDir: spoolDir, Log: rc.log,
 			Room: func(dir string) (int64, error) {

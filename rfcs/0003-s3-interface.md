@@ -173,9 +173,12 @@ trial, with changes waiting.
 ### One writer of the root
 
 A new package, `internal/head`, is the only code on a device that writes
-the device's root. It reads the root once, under the rule a backup run
-reads it by (enough servers answered, and none returned an older root than
-this device confirmed), and from then on holds the index and the note.
+the device's root. It reads the root under the rule a backup run reads it
+by (enough servers answered, and none returned an older root than this
+device confirmed). Without the interface it reads the root again for every
+change, as step 1 built it. With the interface on it reads the root once
+and from then on holds the index and the note, since the interface changes
+the root too often to read it each time.
 
 - A backup run hands it a function that adds the run's snapshot to the
   index as it is now.
@@ -538,6 +541,54 @@ Each ends with something that runs.
    check --read-data` and no failure.
 6. **Later, each its own decision:** Kopia, after a trial of its own, and
    other tools after theirs; access from the LAN; listings in pages.
+
+## Step 1 as built
+
+On the branch `agent/one-root-writer`, 18 December 2026. Not released.
+
+- **`internal/head`** has two calls. `Read` gives the device's index as the
+  storage servers hold it. `Publish` takes a change as a function: under
+  one lock it reads the root, applies the function to the index the root
+  names, stores the index and writes the root, with the note of the root
+  before. A change that changes nothing writes nothing.
+- **It reads the root for every change.** Version 2 of this document had it
+  read once and hold the index. That is for the interface, in step 3. For a
+  backup run and a conversion one more reading costs a second, and this
+  release then differs from the one before by as little as can be.
+- **A backup run and a conversion** read through it and publish through it,
+  and their own code for the root is gone. The agent makes one head where
+  it starts its jobs. A test reads the module's sources and fails when a
+  package other than the head, the engine and the share protocol calls
+  `PutRoot`.
+- **A fault of the released agent is closed.** A backup run and a
+  conversion may overlap, and each published the list of snapshots it had
+  read when it began. The new test of that overlap, run against the code
+  of 3.0.63, fails: the snapshot a backup run published during a
+  conversion is gone from the index after the conversion's next root.
+- **Nothing is published over a root that does not open**, by a backup run
+  or a conversion. The run stops before it stores anything and says so.
+
+Tried:
+
+- The gate, with the race detector: 40 packages, none failed.
+- In tests with the engine's fake: 24 changes made at the same moment are
+  all kept; the note is carried, by a head made later too; nothing is
+  written on an unsure reading, over a root that does not open, or by a
+  change that fails.
+- In a test on the real engine, in one process: a backup run published in
+  the middle of a conversion from 2-of-4 to 2-of-3 is kept, both converted
+  snapshots are under the new encoding, the note is in the last root, the
+  next conversion converts what the third snapshot still held under the
+  old encoding, and a restore reads it.
+- On a test network, with a build of this branch: a trial build left a
+  note of 417 bytes in the root, naming a bucket and an object that no
+  snapshot named. After a backup run, a conversion run that walked 61
+  snapshots and had nothing left to rewrite, a restart and a second backup
+  run, the trial build read the same note, and the object back, byte for
+  byte.
+
+Not done: the release, and the part of the exit that is on the live
+network.
 
 ## What this changes in RFC 0001
 

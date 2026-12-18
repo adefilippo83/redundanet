@@ -110,6 +110,13 @@ that chain.
 - **The status page and the diagnostics bundle carry no address, path or
   storage index.** Keep the allowlists in `internal/collector` and
   `internal/diag`.
+- **Only `internal/head` writes a device's root.** A backup run, a
+  conversion and whatever else changes the device's index hand it a change,
+  which it makes to the index as the storage servers hold it at that
+  moment. It reads the root by the rule in `Roots.Trusted`, publishes
+  nothing over a root of this device that does not open, and every root it
+  writes carries the note of the root before it. `TestOnlyTheHeadWritesARoot`
+  fails when another package calls `PutRoot`.
 - **Deletion is two-phase** (7-day immunity on the server's clock, 30-day
   window, record kept after the purge so repair never fills a deleted
   object in). Do not shortcut it.
