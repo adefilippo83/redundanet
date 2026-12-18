@@ -1,6 +1,7 @@
 package localdb
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,39 +137,88 @@ func TestVerificationsAreKeptNewestFirst(t *testing.T) {
 	}
 }
 
-// The files the servers have not answered for come oldest first, a part
-// of the known paths per call, and a file without an object is never one.
-func TestOldestConfirmed(t *testing.T) {
+// The files of a set the servers have not answered for come oldest first,
+// a part of the set's files per call. A file without an object is never
+// one, and neither is a row of a file that is gone, of another set, or of
+// a folder whose name only begins as the set's does.
+func TestConfirmDue(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	d, err := Open(t.TempDir(), func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	for i, r := range []ScanRow{
-		{Path: "/never", Key: "k", Size: 10, Cap: "c"},
-		{Path: "/old", Key: "k", Size: 10, Cap: "c", LastConfirmed: now.Add(-20 * 24 * time.Hour)},
-		{Path: "/new", Key: "k", Size: 10, Chunks: []string{"a", "b"}, LastConfirmed: now.Add(-time.Hour)},
-		{Path: "/inline", Key: "k", Size: 10},
-	} {
-		r.LastSeen, r.LastHashed = now, now
+	root := filepath.Join(t.TempDir(), "home")
+	docs, more := filepath.Join(root, "docs"), filepath.Join(root, "more")
+	in := func(dir string, names ...string) string { return filepath.Join(append([]string{dir}, names...)...) }
+	lastRun := now.Add(-24 * time.Hour)
+	long := now.Add(-20 * 24 * time.Hour)
+	rows := []ScanRow{
+		// The set's files, seen in its last run.
+		{Path: in(docs, "never"), Cap: "c", LastSeen: lastRun},
+		{Path: in(docs, "sub", "old"), Cap: "c", LastSeen: lastRun, LastConfirmed: long},
+		{Path: in(docs, "new"), Chunks: []string{"a", "b"}, LastSeen: lastRun, LastConfirmed: now.Add(-time.Hour)},
+		{Path: in(docs, "inline"), LastSeen: lastRun},
+		// A second folder of the same set.
+		{Path: in(more, "older"), Cap: "c", LastSeen: lastRun, LastConfirmed: long.Add(-time.Hour)},
+		// Another set's file, and a folder whose name begins as the set's.
+		{Path: in(root, "music", "song"), Cap: "c", LastSeen: lastRun},
+		{Path: in(root, "docs2", "other"), Cap: "c", LastSeen: lastRun},
+		{Path: in(root, "docs.txt"), Cap: "c", LastSeen: lastRun},
+	}
+	// Files of the set that are gone: more of them than the set has left,
+	// none ever confirmed, so each is older than any file that is there.
+	for i := 0; i < 40; i++ {
+		rows = append(rows, ScanRow{Path: in(docs, "gone", fmt.Sprintf("f%02d", i)), Cap: "c", LastSeen: long})
+	}
+	for i, r := range rows {
+		r.Key, r.Size, r.LastHashed = "k", 1000, now
 		if err := d.RememberScan(r); err != nil {
 			t.Fatal(i, err)
 		}
 	}
 	before := now.Add(-13 * 24 * time.Hour)
-	got, err := d.OldestConfirmed(before, 4, 100)
-	if err != nil || len(got) != 1 || !got["/never"] {
+	set := []string{docs, more}
+	// Four files of the set with an object were seen in its last run:
+	// one part in four is one file, the one confirmed longest ago.
+	got, err := d.ConfirmDue(set, lastRun, before, 4, 100)
+	if err != nil || len(got) != 1 || !got[in(docs, "never")] {
 		t.Fatalf("one part in four: %v %v", got, err)
 	}
-	got, err = d.OldestConfirmed(before, 1, 100)
-	if err != nil || len(got) != 2 || !got["/never"] || !got["/old"] {
+	// One part in two is two, oldest first.
+	got, err = d.ConfirmDue(set, lastRun, before, 2, 100)
+	if err != nil || len(got) != 2 || !got[in(docs, "never")] || !got[in(more, "older")] {
+		t.Fatalf("one part in two: %v %v", got, err)
+	}
+	// All that are due: the three not answered for in thirteen days, and
+	// not the one confirmed an hour ago.
+	got, err = d.ConfirmDue(set, lastRun, before, 1, 100)
+	if err != nil || len(got) != 3 || !got[in(docs, "never")] || !got[in(docs, "sub", "old")] || !got[in(more, "older")] {
 		t.Fatalf("all that are due: %v %v", got, err)
 	}
-	if row, _ := d.LookupScan("/old"); row == nil || !row.LastConfirmed.Equal(now.Add(-20*24*time.Hour)) {
+	// Never more than the limit.
+	if got, err = d.ConfirmDue(set, lastRun, before, 1, 2); err != nil || len(got) != 2 {
+		t.Fatalf("the limit: %v %v", got, err)
+	}
+	// One folder of the set alone, and a folder with nothing under it.
+	if got, err = d.ConfirmDue([]string{more}, lastRun, before, 1, 100); err != nil || len(got) != 1 || !got[in(more, "older")] {
+		t.Fatalf("one folder: %v %v", got, err)
+	}
+	if got, err = d.ConfirmDue([]string{filepath.Join(root, "empty")}, lastRun, before, 1, 100); err != nil || len(got) != 0 {
+		t.Fatalf("a folder with nothing under it: %v %v", got, err)
+	}
+	if got, err = d.ConfirmDue(nil, lastRun, before, 1, 100); err != nil || len(got) != 0 {
+		t.Fatalf("no folders: %v %v", got, err)
+	}
+	// Seen since long ago, the gone files count as the set's again: that
+	// is the caller's to say, and the choice is still oldest first.
+	if got, err = d.ConfirmDue(set, long, before, 1, 100); err != nil || len(got) != 43 {
+		t.Fatalf("seen since long ago: %d %v", len(got), err)
+	}
+	if row, _ := d.LookupScan(in(docs, "sub", "old")); row == nil || !row.LastConfirmed.Equal(long) {
 		t.Fatalf("the confirmation did not come back: %+v", row)
 	}
-	if row, _ := d.LookupScan("/never"); row == nil || !row.LastConfirmed.IsZero() {
+	if row, _ := d.LookupScan(in(docs, "never")); row == nil || !row.LastConfirmed.IsZero() {
 		t.Fatalf("a row never confirmed: %+v", row)
 	}
 }

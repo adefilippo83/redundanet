@@ -284,6 +284,26 @@ func (e *Endpoint) Connect(peer identity.Key) *Session {
 // some time and gained none in the short wait a request gives it.
 var ErrNoPath = errors.New("transport: the peer has not been reachable for some time")
 
+// NoPath reports whether a request to the peer would end in ErrNoPath: it
+// has no connection now and has had none for noPathAfter. A caller that
+// asks every server the same question, and can do without one, leaves
+// such a peer out in place of giving it noPathWait at each question. A
+// peer this endpoint keeps no session with is not known to be out of
+// reach, and neither is this device.
+func (e *Endpoint) NoPath(peer identity.Key) bool {
+	if peer == e.cfg.Device {
+		return false
+	}
+	s := e.session(peer, false)
+	if s == nil {
+		return false
+	}
+	if conn, _ := s.best(); conn != nil {
+		return false
+	}
+	return s.noPath()
+}
+
 // OpenStream opens a stream to peer on the best live path, waiting for a
 // connection first: up to the context's deadline for a peer that was
 // connected until a moment ago or was only just asked for, and a short

@@ -513,6 +513,12 @@ func TestAPeerLongOutOfReachFailsFast(t *testing.T) {
 	peer := absent.ID()
 	n.permit(peer)
 
+	// Never asked for: not known to be out of reach, and neither is the
+	// endpoint's own device.
+	if a.NoPath(peer) || a.NoPath(a.cfg.Device) {
+		t.Fatal("a peer the endpoint has no session with is taken for unreachable")
+	}
+
 	// Just asked for: the wait is the caller's deadline.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	_, _, err := a.OpenStream(ctx, peer)
@@ -520,12 +526,19 @@ func TestAPeerLongOutOfReachFailsFast(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrNoPath) {
 		t.Fatalf("a peer just asked for: %v", err)
 	}
+	if a.NoPath(peer) {
+		t.Fatal("a peer just asked for is taken for unreachable")
+	}
 
 	// Out of reach for long: a short wait, then ErrNoPath.
 	s := a.Connect(peer).session
 	s.mu.Lock()
 	s.down = time.Now().Add(-2 * noPathAfter)
 	s.mu.Unlock()
+	// A caller that asks every server can know it without waiting.
+	if !a.NoPath(peer) {
+		t.Fatal("a peer long out of reach is not said to be")
+	}
 	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
 	start := time.Now()
 	_, _, err = a.OpenStream(ctx, peer)
@@ -540,7 +553,7 @@ func TestAPeerLongOutOfReachFailsFast(t *testing.T) {
 	// It comes back: connected, and no longer taken for unreachable.
 	n.endpoint(seed(3), false, func(c *Config) { c.Identity, c.Device = absentID, peer })
 	eventually(t, 30*time.Second, "the returned peer to connect", func() bool { return a.Connect(peer).Best() != "" })
-	if s.noPath() {
+	if s.noPath() || a.NoPath(peer) {
 		t.Fatal("a connected peer is still taken for unreachable")
 	}
 	roundTrip(t, a, peer, "back")

@@ -823,7 +823,11 @@ func runAgent(args []string) error {
 	var worker *repair.Worker
 	if !*probation {
 		eng, err := engine.New(engine.Config{Network: rc.state.Network, Member: rc.state.Member, Secret: rc.state.MemberSecret, Device: devKey, Cert: &rc.state.Certificate,
-			Manifest: rc.current, Client: client, DB: ldb, SpoolDir: spoolDir, Store: st, Log: rc.log})
+			Manifest: rc.current, Client: client, DB: ldb, SpoolDir: spoolDir, Store: st, Log: rc.log,
+			NoPath: func(peer identity.Key) bool {
+				e := current()
+				return e != nil && e.NoPath(peer)
+			}})
 		if err != nil {
 			return err
 		}

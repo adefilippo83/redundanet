@@ -152,8 +152,13 @@ type Config struct {
 	SpoolDir string
 	Store    *store.Store  // this node's own store, for Census; optional
 	Timeout  time.Duration // per server operation; default 30 s
-	Log      *slog.Logger
-	Now      func() time.Time
+	// NoPath says a server has been out of reach for some time, as the
+	// transport knows it. Such a server is not asked what it holds and is
+	// not offered a share: each would wait for it and get nothing. It is
+	// asked again as soon as it has a connection. Optional.
+	NoPath func(identity.Key) bool
+	Log    *slog.Logger
+	Now    func() time.Time
 }
 
 // Native is the engine over the storage protocol.
