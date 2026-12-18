@@ -133,7 +133,7 @@ func (s *Server) remotePage(w http.ResponseWriter, r *http.Request) {
 	}
 	key := k.String()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	f, _ := s.takeFlash(r.Header.Get(liveHeader) != "")
+	f, _, _ := s.takeFlash(r.Header.Get(liveHeader) != "")
 	local := s.snapshot()
 	back, _ := remoteBack(remotePath + "?d=" + key)
 	data := buildPage(local, view{Path: back, Name: "remote"}, l)

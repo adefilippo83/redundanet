@@ -402,8 +402,9 @@ So the work ships as three releases, each on every device before the next.
    name; conversion and restore of bucket sets; the paged roots. No
    interface. On a network without buckets nothing differs: a root without
    a note encodes as it does today.
-3. **The interface**, off until `redundanet s3 on`: on the early channel
-   first, on the stable one four weeks later.
+3. **The interface**, off until `redundanet s3 on`: planned for the early
+   channel first and the stable one four weeks later, and released on the
+   stable channel at once ("Step 3 as built").
 
 The updater keeps one earlier binary, so a device on the third release
 rolls back to the second at worst, and both of the earlier ones carry the
@@ -531,7 +532,8 @@ Each ends with something that runs.
    `docs/s3.md` and the changes to the CLI, backups, configuration and
    security pages, and three more hard rules: loopback only; "OK" only
    when the network holds the change; no bucket name or key on the status
-   page or in the bundle. Released on the early channel. Exit, with
+   page or in the bundle. Planned for the early channel; released on the
+   stable one, in 3.0.67. Exit, with
    released binaries on a test network: the restic and rclone cycles above
    with current versions, from Linux, macOS and Windows; everything under
    "not tried" tried; the agent killed in the middle of each kind of
@@ -540,9 +542,10 @@ Each ends with something that runs.
    each holds, the key pair, history, a copy, setting back, and the word
    when a cleanup waits for `--force`. Exit: a member sets up restic from
    the page alone.
-5. **The stable channel.** After the maintainer's own devices have run
-   restic against the early release for four weeks with a weekly `restic
-   check --read-data` and no failure.
+5. **The stable channel.** Planned for after the maintainer's own devices
+   had run restic against the early release for four weeks with a weekly
+   `restic check --read-data` and no failure. It was not waited for: the
+   maintainer released step 3 on the stable channel on 18 December 2026.
 6. **Later, each its own decision:** Kopia, after a trial of its own, and
    other tools after theirs; access from the LAN; listings in pages.
 
@@ -691,7 +694,10 @@ interface.
 
 ## Step 3 as built
 
-Built on 18 December 2026, on 3.0.66. Not merged and not released.
+Built on 18 December 2026, on 3.0.66, and released the same day in 3.0.67,
+on the stable channel at the maintainer's decision and not on the early one
+first, as steps 3 and 5 had planned. The exit below is still to be tried
+with the released binaries.
 
 - **`internal/s3`** is the interface: the requests and their signatures,
   the tail and its fold, uploads in parts, history, a copy, a setting back
@@ -796,6 +802,81 @@ during writes; a bucket of 100,000 keys or more, and memory at that size;
 a second real device, and a taking over on the test network; the agent
 killed in the middle of a fold, a copy, a setting back and the deletion
 of a bucket.
+
+## Step 4 as built
+
+Built on 18 and 19 December 2026, on 3.0.67.
+
+- **A view of the page**, `S3` in its menu on a device that has the
+  interface (`s3view.go` in `internal/api`, the template beside the other
+  views, the texts in the ten dictionaries). It adds no route: reading is
+  a GET of the view, which asks the interface for its status and, for one
+  bucket, its history, and every change is one of the page's forms with
+  the session's token, as for a backup set. The view of one bucket is the
+  same view with `?bucket=NAME`; a form on it returns to it, and to
+  nothing whose name is not a bucket's.
+- **What it shows**: the interface on or off with its address, and why it
+  is on and no port is open when that is so; the buckets with their
+  objects, bytes, last change and history days, and the number of changes
+  that wait for a fold, worded as changes not yet in the history; one
+  bucket with its history days, its states newest first, a copy and a
+  set-back; and the word when a cleanup waits for `--force`, with the
+  command, which on a storage node is the node's.
+- **The key pair is in no page that is merely read.** A form asks for it
+  (`Show the key pair`, `New key pair`, or the form that turns the
+  interface on, as the command prints the pair when it does), and the one
+  page read after that form shows it, with the lines that set up restic
+  and rclone filled in. A second read shows none of it. The page's own
+  refresh neither shows it nor uses the asking up, and the pair is read
+  from the settings when the page is drawn: no copy of it waits in the
+  server between the form and the page.
+- **The lines for the tools** are in the shell of the system the agent
+  runs on (PowerShell on Windows), and rclone's is written `key=value`.
+
+Decided here, beyond the plan:
+
+- **A secret key does not begin with a hyphen.** A key pair's secret is 30
+  random bytes in the URL alphabet of base64, and one in 64 of those
+  3.0.67 made begins with a hyphen. rclone 1.60.1, given such a key as a
+  word of its own (`secret_access_key VALUE`, as the docs wrote the line),
+  stops with `unknown shorthand flag`. A new key is drawn again until it
+  begins otherwise, the page and the docs write rclone's line with `=`,
+  and `key --new` replaces a key of the old kind.
+- **Taking over a bucket of another device stays a command.** It is not in
+  the plan's list for the page, and it wants a device's key typed in.
+- **A deleted bucket is not in the list.** Its view is still at its
+  address while it has states, says that the bucket was deleted, and a
+  set-back from it brings the bucket back.
+- **The page says "changes not yet in the history"**, and does not show
+  the tail's bytes or the uploads in parts that are open: `s3 status`
+  does.
+
+Tried on a test network, with the branch's build in place of the released
+agent of a Linux client and curl with a cookie jar as the browser: the
+view off, the refusal of an address that is not loopback, of a form
+without the token, from another origin and without a session; turned on
+from the page; restic 0.18.1 `init`, a backup, `check --read-data` and a
+restore that was identical, with nothing but the two lines the page gave;
+rclone 1.60.1 with the page's line; from a bucket's view, more history
+days, a copy of the bucket as it is, a set-back that took a backup away
+(restic saw two snapshots where there were three, and `check --read-data`
+passed), a set-back to what that one had replaced (three again, restore
+identical), and a deleted bucket set back; a new key pair, after which
+restic with the old one was not let in; turned off from the page; and the agent's log, which
+named no bucket and no key. The view itself was looked at in a browser
+with made-up data, at desktop width and narrowed to a phone's.
+
+Not tried: the view in a browser on a device with real buckets; Windows,
+where the PowerShell line is checked as text only; the page of a storage
+node over an SSH tunnel; a cleanup that really waits (the word is shown
+from a made-up status in the tests); the nine translations were not read
+by speakers of those languages.
+
+One thing the trial showed about history, which the page does not change:
+states of the same hour are thinned to the last, so within the hour a
+backup was made in, the state from before it is there to go back to only
+until the next fold. A copy made from the page keeps a state for as long
+as the copy is kept.
 
 ## What this changes in RFC 0001
 

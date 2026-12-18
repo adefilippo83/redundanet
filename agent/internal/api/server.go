@@ -74,6 +74,9 @@ type Snapshot struct {
 	StorageNote string    `json:"storage_note,omitempty"`
 	JoinDevice  string    `json:"-"`
 	Generated   time.Time `json:"generated"`
+	// buckets says the device has the S3 interface, on or off, so the page
+	// has its view. The server sets it for its own page: it goes nowhere.
+	buckets bool
 }
 
 // Device is a device this one paired for its member.
@@ -194,6 +197,7 @@ type Server struct {
 	mu        sync.Mutex
 	lastFlash *flash   // the outcome of the last action, shown once on the page
 	lastWords []string // a new member's phrase, shown once on the page after Begin
+	lastKeys  bool     // the S3 view shows the key pair, once, after the form that asks for it
 
 	remote remoteCache // other devices' views, kept for a few seconds
 }
@@ -233,7 +237,9 @@ func (s *Server) rt() *Runtime { return s.runtime.Load() }
 // to say: version, uptime and where the wizard stands.
 func (s *Server) snapshot() Snapshot {
 	if rt := s.rt(); rt != nil {
-		return rt.Snapshot()
+		snap := rt.Snapshot()
+		snap.buckets = rt.S3 != nil
+		return snap
 	}
 	snap := Snapshot{Version: s.cfg.Version, Uptime: time.Since(s.started).Round(time.Second).String(), DataDir: s.cfg.DataDir, Generated: time.Now()}
 	if s.cfg.Setup != nil && s.cfg.Setup.Status != nil {
@@ -904,15 +910,25 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
-// takeFlash is the message of the last action, once.
-func (s *Server) takeFlash(keep bool) (*flash, []string) {
+// takeFlash is the message of the last action, once, with what else the
+// page shows once: a new member's phrase, and whether the S3 view shows the
+// key pair.
+func (s *Server) takeFlash(keep bool) (*flash, []string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, words := s.lastFlash, s.lastWords
+	f, words, keys := s.lastFlash, s.lastWords, s.lastKeys
 	if !keep {
-		s.lastFlash, s.lastWords = nil, nil
+		s.lastFlash, s.lastWords, s.lastKeys = nil, nil, false
 	}
-	return f, words
+	return f, words, keys
+}
+
+// showKeys has the next read of the page show the S3 key pair, and no read
+// after it.
+func (s *Server) showKeys() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastKeys = true
 }
 
 func (s *Server) setFlash(text string, bad bool) {
@@ -938,9 +954,17 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>RedundaNet</title><link rel=\"stylesheet\" href=\"/static/app.css\"><main class=\"narrow\"><section class=\"card\"><h1>RedundaNet</h1><p>%s</p><p class=\"code\">redundanet open</p></section></main>", template.HTMLEscapeString(l.T("session.open")))
 		return
 	}
+	if v.Name == "s3" && s.rt() != nil && s.s3() == nil {
+		// A device without the interface has no such view, and no entry
+		// for it in the menu.
+		http.NotFound(w, r)
+		return
+	}
 	// The page's own refresh reads a view without using up what is shown
-	// once: the message of the last action, a new member's phrase.
-	f, words := s.takeFlash(r.Header.Get(liveHeader) != "")
+	// once: the message of the last action, a new member's phrase, the S3
+	// key pair.
+	live := r.Header.Get(liveHeader) != ""
+	f, words, keys := s.takeFlash(live)
 	if s.rt() == nil {
 		s.setupPage(w, sess, l, f, words)
 		return
@@ -948,6 +972,12 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	data := buildPage(s.snapshot(), v, l)
 	data.Gone = goneText(l, s.cfg.DataDir)
 	data.CSRF, data.Flash = sess.csrf, f
+	if v.Name == "s3" {
+		data.S3 = s.s3View(r, keys && !live, live)
+		if data.S3.Bucket != "" {
+			data.Back = s3Path + "?bucket=" + data.S3.Bucket
+		}
+	}
 	// The restore view reads the network; its own refresh, which only
 	// follows a running restore, does not.
 	if v.Name == "restore" {
@@ -1093,6 +1123,8 @@ func (s *Server) pageAction(w http.ResponseWriter, r *http.Request) {
 		back = v.Path
 	} else if b, ok := remoteBack(r.FormValue("back")); ok {
 		back = b
+	} else if b, ok := s3Back(r.FormValue("back")); ok {
+		back = b
 	}
 	l := tr(langOf(r))
 	name := r.PathValue("name")
@@ -1120,6 +1152,8 @@ func (s *Server) runPageAction(r *http.Request, name string, l tr) (msg string, 
 	switch name {
 	case "remote-act":
 		return s.remoteAct(r, l)
+	case "s3-on", "s3-off", "s3-key", "s3-key-new", "s3-history", "s3-copy", "s3-set-back":
+		return s.s3Act(r, name, l)
 	case "device-pair":
 		if s.actions().PairDevice == nil {
 			return l.T("msg.pair.off"), true

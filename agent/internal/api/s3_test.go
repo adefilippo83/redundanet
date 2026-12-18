@@ -15,10 +15,13 @@ import (
 
 // buckets is an interface that notes what it was asked.
 type buckets struct {
-	asked []string
-	on    bool
-	keys  s3.Keys
-	fail  error
+	asked   []string
+	on      bool
+	keys    s3.Keys
+	fail    error
+	cleanup bool              // the device's last cleanup waits for --force
+	more    []s3.State        // states of the bucket besides its one
+	list    []s3.BucketStatus // the buckets, when they are not the one
 }
 
 func (b *buckets) On(addr string) (string, s3.Keys, error) {
@@ -51,7 +54,11 @@ func (b *buckets) Keys(renew bool) (s3.Keys, error) {
 
 func (b *buckets) Status(context.Context) *s3.Status {
 	b.asked = append(b.asked, "status")
-	return &s3.Status{On: b.on, Listening: b.on, Addr: s3.DefaultAddr, Buckets: []s3.BucketStatus{{Name: "restic", Keys: 3, Bytes: 4096, HistoryDays: 7}}, Waiting: 2}
+	list := []s3.BucketStatus{{Name: "restic", Keys: 3, Bytes: 4096, HistoryDays: 7}}
+	if b.list != nil {
+		list = b.list
+	}
+	return &s3.Status{On: b.on, Listening: b.on, Addr: s3.DefaultAddr, Buckets: list, Waiting: 2, CleanupWaits: b.cleanup}
 }
 
 func (b *buckets) History(_ context.Context, bucket string, days int) (*s3.History, error) {
@@ -62,7 +69,7 @@ func (b *buckets) History(_ context.Context, bucket string, days int) (*s3.Histo
 	if bucket != "restic" {
 		return nil, errors.New("the device has no bucket of that name")
 	}
-	return &s3.History{Bucket: bucket, Days: 7 + days, States: []s3.State{{ID: "2026-12-18T12:00:00.000Z", At: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC), Keys: 3}}}, nil
+	return &s3.History{Bucket: bucket, Days: 7 + days, States: append([]s3.State{{ID: "2026-12-18T12:00:00.000Z", At: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC), Keys: 3}}, b.more...)}, nil
 }
 
 func (b *buckets) Copy(_ context.Context, bucket, name, at string, device identity.Key) error {

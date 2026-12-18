@@ -23,7 +23,8 @@ operator keys, manifest URL) is built into the binary too
 device that never joined by hand is seeded from it, so `--network` and
 `network join <descriptor>` appear in docs only for another network.
 The agent also answers the S3 protocol on a loopback port, off until
-`redundanet s3 on`, for tools such as restic and rclone (`internal/s3`,
+`redundanet s3 on` or the page's S3 view turns it on, for tools such as
+restic and rclone (`internal/s3`,
 `rfcs/0003-s3-interface.md`, `docs/s3.md`): a bucket is a backup set named
 `s3:NAME`.
 `docs/install.sh` and `docs/install.ps1`, served at redundanet.com/install.sh
@@ -107,7 +108,10 @@ that chain.
   container at a time. Keep `agent/internal/migrate` that way.
 - **The local API is loopback only** with the browser guards the RFC lists
   (one-time login link, session cookie, CSRF token, Host and Origin checks,
-  no GET that changes state). Never bind it to the LAN. The page lives
+  no GET that changes state). Never bind it to the LAN. The S3 key pair is
+  in no page that is merely read: the one page read after the form that
+  asks for it shows it, and the page's own refresh never does
+  (`TestS3FromThePage`). The page lives
   under the session's own address (`/s/<key>/`) and its links are relative,
   so a new link or form action never starts with `/`; the CLI signs its
   requests and never sends the token.
@@ -130,7 +134,7 @@ that chain.
   `internal/tail` is the one place a note is read. A tail has one form and
   a listing has entry version 1 or 2, all decoded strictly: a new field in
   either is a new version, never an optional one.
-- **The S3 interface listens on loopback only.** `Service.start` in
+- **The S3 interface listens on loopback only.** `Service.listen` in
   `internal/s3` is the one place its listener is made, and it refuses an
   address that is not a loopback IP, at `s3 on` and at every start of the
   agent. Every request is signed with the device's key pair (Signature
