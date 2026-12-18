@@ -738,13 +738,19 @@ func (r *run) due(p string) []string {
 
 // check asks the servers about an object, or takes the answer that was
 // asked for ahead of the walk, waiting for it when the question is still
-// with the servers.
+// with the servers. An object the asking ahead has not come to is the
+// walk's, and is marked as taken here so that the asking ahead passes it:
+// left unmarked it was asked about a second time, for an answer nobody
+// took, whenever the walk came to a file first.
 func (r *run) check(ctx context.Context, capStr string, rc object.ReadCap) (*engine.Health, error) {
+	if r.answers == nil {
+		return r.cfg.Engine.Check(ctx, rc) // nothing is asked ahead in this run
+	}
 	r.askMu.Lock()
 	a := r.answers[capStr]
 	if a == nil {
-		r.askMu.Unlock()
-		return r.cfg.Engine.Check(ctx, rc)
+		a = &answer{done: make(chan struct{})}
+		r.answers[capStr] = a
 	}
 	mine := !a.taken
 	a.taken = true
