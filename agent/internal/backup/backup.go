@@ -24,6 +24,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/head"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
@@ -61,6 +62,9 @@ type Config struct {
 	Log       *slog.Logger
 	Now       func() time.Time
 	Progress  func(Progress)
+	// Head writes this device's root. The agent has one for everything
+	// that changes the device's index; a run given none makes its own.
+	Head *head.Head
 }
 
 // Progress is what the page shows during a run.
@@ -149,10 +153,17 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	r.id = r.start.UTC().Format(time.RFC3339)
 	r.excludes = append(append([]string{}, DefaultExcludes...), cfg.Set.Excludes...)
 
-	// The current index, from this device's root; empty on the first run.
-	index, err := r.currentIndex(ctx)
+	if cfg.Head == nil {
+		cfg.Head = head.New(head.Config{Engine: cfg.Engine, Member: cfg.Member, Device: cfg.Device, Now: cfg.Now, Log: cfg.Log})
+	}
+	// The index as it is now, from this device's root; empty on the first
+	// run. It is only looked at here: the run's snapshot is added at the
+	// end to the index as it is then. A reading that cannot be built on
+	// stops the run before it stores anything, and the next one tries
+	// again.
+	index, _, err := cfg.Head.Read(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("backup: %w", err)
 	}
 	if last := index.Latest(); last != nil {
 		r.lastSnapshot = last.Started
@@ -215,13 +226,17 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	}
 	snap := snapshot.Snapshot{ID: r.id, Started: r.start, Finished: cfg.Now(), Set: cfg.Set.Name, Folders: cfg.Set.Folders, Top: topCap,
 		Files: r.prog.Files, Bytes: r.prog.Bytes, Uploaded: r.prog.Uploaded, Skipped: r.prog.Skipped, Partial: partial || ctx.Err() != nil}
-	index.Snapshots = append(index.Snapshots, snap)
-	index.Snapshots = snapshot.Prune(index.Snapshots, cfg.Retention, cfg.Now())
-	indexCap, err := r.putIndex(context.WithoutCancel(ctx), index)
-	if err != nil {
-		return nil, err
+	// The snapshot goes into the index as it is now, which is not always
+	// the one read when the run began: a conversion may have published
+	// since.
+	version, err := cfg.Head.Publish(context.WithoutCancel(ctx), func(x *snapshot.Index) error {
+		x.Snapshots = append(x.Snapshots, snap)
+		x.Snapshots = snapshot.Prune(x.Snapshots, cfg.Retention, cfg.Now())
+		return nil
+	})
+	if err != nil && version == 0 {
+		return nil, fmt.Errorf("backup: %w", err)
 	}
-	version, err := cfg.Engine.PutRoot(context.WithoutCancel(ctx), engine.Root{WrittenAt: cfg.Now(), IndexCap: indexCap})
 	if err != nil {
 		return &Result{Snapshot: snap, RootVersion: version, Reasons: r.reasons}, fmt.Errorf("backup: root version %d: %w", version, err)
 	}
@@ -312,38 +327,6 @@ func (m *metered) Read(p []byte) (int, error) {
 func (r *run) skip(reason string) {
 	r.prog.Skipped++
 	r.reasons[reason]++
-}
-
-// currentIndex reads this device's index object through its root.
-func (r *run) currentIndex(ctx context.Context) (*snapshot.Index, error) {
-	roots, err := r.cfg.Engine.GetRoots(ctx, r.cfg.Member)
-	if err != nil {
-		return nil, err
-	}
-	// The new snapshot is added to the list this root names and the result
-	// published over it. A list read from too few servers, or from servers
-	// that return an older root than this device confirmed, would be
-	// published without the snapshots made since: the run stops instead
-	// and the next one tries again.
-	if err := roots.Trusted(); err != nil {
-		return nil, fmt.Errorf("backup: %w", err)
-	}
-	empty := &snapshot.Index{Version: snapshot.IndexVersion, Device: r.cfg.Device.String()}
-	for _, v := range roots.Views {
-		if v.Device != r.cfg.Device || v.Root == nil || v.Root.IndexCap == "" {
-			continue
-		}
-		rc, err := object.ParseReadCap(v.Root.IndexCap)
-		if err != nil {
-			return nil, err
-		}
-		var buf bytes.Buffer
-		if err := r.cfg.Engine.Get(ctx, rc, &buf, nil); err != nil {
-			return nil, fmt.Errorf("backup: index object: %w", err)
-		}
-		return snapshot.DecodeIndex(buf.Bytes())
-	}
-	return empty, nil
 }
 
 // excluded applies the base-name globs and the relative prefixes.
@@ -675,14 +658,6 @@ func (r *run) storeSection(ctx context.Context, f *os.File, off, n int64, prev *
 // putDirectory stores a directory object; an unchanged folder costs nothing.
 func (r *run) putDirectory(ctx context.Context, d *snapshot.Directory) (string, error) {
 	b, err := d.Encode()
-	if err != nil {
-		return "", err
-	}
-	return r.putBytes(ctx, b)
-}
-
-func (r *run) putIndex(ctx context.Context, x *snapshot.Index) (string, error) {
-	b, err := x.Encode()
 	if err != nil {
 		return "", err
 	}

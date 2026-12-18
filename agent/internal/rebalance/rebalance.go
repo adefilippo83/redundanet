@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/head"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
@@ -55,6 +56,9 @@ type Config struct {
 	Progress func(Status)
 	Now      func() time.Time
 	Log      *slog.Logger
+	// Head writes this device's root. The agent has one for everything
+	// that changes the device's index; a run given none makes its own.
+	Head *head.Head
 }
 
 // Status is what the local page shows about the conversion.
@@ -109,26 +113,21 @@ func Run(ctx context.Context, cfg Config) (*Status, error) {
 	st.From, st.To = fmt.Sprintf("%d-of-%d", t.From.K, t.From.N), fmt.Sprintf("%d-of-%d", t.To.K, t.To.N)
 	report()
 
-	// This device's index, through its root.
-	roots, err := cfg.Grid.GetRoots(ctx, cfg.Member)
+	if cfg.Head == nil {
+		cfg.Head = head.New(head.Config{Engine: cfg.Grid, Member: cfg.Member, Device: cfg.Device, Now: cfg.Now, Log: cfg.Log})
+	}
+	// This device's index as it is now, through its root. The run walks
+	// this list; each snapshot it rewrites goes into the index as it is
+	// when that one is done.
+	x, named, err := cfg.Head.Read(ctx)
 	if err != nil {
 		return finish(err)
 	}
-	var indexCap string
-	for _, v := range roots.Views {
-		if v.Device == cfg.Device && v.Root != nil {
-			indexCap = v.Root.IndexCap
-		}
-	}
-	if indexCap == "" {
+	if !named {
 		st.Nothing = true
 		return finish(nil)
 	}
 	r := &run{cfg: cfg, lg: lg, st: st, target: target, params: map[string]object.Params{}, replaced: map[string]string{}, dirs: map[string]string{}, report: report}
-	x, err := r.fetchIndex(ctx, indexCap)
-	if err != nil {
-		return finish(err)
-	}
 	st.Snapshots = len(x.Snapshots)
 	for i := range x.Snapshots {
 		snap := &x.Snapshots[i]
@@ -143,6 +142,7 @@ func Run(ctx context.Context, cfg Config) (*Status, error) {
 		if !changed {
 			continue
 		}
+		id, oldTop := snap.ID, snap.Top
 		snap.Top = newTop
 		// The local database first, then the index and the root: a run
 		// that stops between the two leaves a consistent cache either way.
@@ -151,8 +151,19 @@ func Run(ctx context.Context, cfg Config) (*Status, error) {
 		if err := cfg.DB.RewriteCaps(r.replaced); err != nil {
 			return finish(err)
 		}
-		if err := r.publish(ctx, x); err != nil {
-			return finish(err)
+		// The rewritten snapshot takes the place of the one it was made
+		// from in the index as it is now, which a backup run may have
+		// added to since this run read it. One that is no longer there
+		// (retention let it go meanwhile) is left out.
+		if _, err := cfg.Head.Publish(context.WithoutCancel(ctx), func(cur *snapshot.Index) error {
+			for i := range cur.Snapshots {
+				if s := &cur.Snapshots[i]; s.ID == id && s.Top == oldTop {
+					s.Top = newTop
+				}
+			}
+			return nil
+		}); err != nil {
+			return finish(fmt.Errorf("root: %w", err))
 		}
 		lg.Info("snapshot converted", "snapshot", snap.ID, "objects", st.Objects-before, "found", st.Found, "bytes", st.Bytes)
 	}
@@ -226,18 +237,6 @@ func (r *run) stored(ctx context.Context, capStr string, size int64) (string, bo
 		return "", false
 	}
 	return rc.String(), true
-}
-
-func (r *run) fetchIndex(ctx context.Context, capStr string) (*snapshot.Index, error) {
-	rc, err := object.ParseReadCap(capStr)
-	if err != nil {
-		return nil, err
-	}
-	b, err := r.readAll(ctx, rc)
-	if err != nil {
-		return nil, fmt.Errorf("index: %w", err)
-	}
-	return snapshot.DecodeIndex(b)
 }
 
 // encodingOf is the encoding an object was written under: the local
@@ -398,23 +397,6 @@ func (r *run) convertObject(ctx context.Context, capStr string) (string, bool, e
 	r.st.Bytes += int64(rc.Size)
 	r.report()
 	return newRC.String(), true, nil
-}
-
-// publish stores the index and the root.
-func (r *run) publish(ctx context.Context, x *snapshot.Index) error {
-	b, err := x.Encode()
-	if err != nil {
-		return err
-	}
-	pctx := context.WithoutCancel(ctx)
-	rc, err := r.cfg.Grid.Put(pctx, bytes.NewReader(b), int64(len(b)))
-	if err != nil {
-		return fmt.Errorf("index: %w", err)
-	}
-	if _, err := r.cfg.Grid.PutRoot(pctx, engine.Root{WrittenAt: r.cfg.Now(), IndexCap: rc.String()}); err != nil {
-		return fmt.Errorf("root: %w", err)
-	}
-	return nil
 }
 
 var _ Grid = (*engine.Native)(nil)

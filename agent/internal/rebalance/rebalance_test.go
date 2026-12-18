@@ -16,6 +16,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/cleanup"
 	"github.com/adefilippo83/redundanet/agent/internal/collector"
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/head"
 	"github.com/adefilippo83/redundanet/agent/internal/hub"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
@@ -23,6 +24,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/restore"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
+	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
 	"github.com/adefilippo83/redundanet/agent/internal/transport"
 	"github.com/adefilippo83/redundanet/agent/internal/wire"
@@ -497,4 +499,138 @@ func mustCap(t *testing.T, s string) object.ReadCap {
 		t.Fatal(err)
 	}
 	return rc
+}
+
+// A backup run that publishes while a conversion is between two snapshots
+// used to be dropped by the conversion's next root, which carried the
+// list the conversion had read when it began. Each rewritten snapshot now
+// goes into the index as it is at that moment.
+func TestAConversionKeepsABackupPublishedMeanwhile(t *testing.T) {
+	g, e, laptop, db := newGrid(t)
+	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Minute)
+	defer cancel()
+	src := t.TempDir()
+	write := func(name string, b []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(src, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := func() {
+		g.mu.Lock()
+		g.now = g.now.Add(time.Hour)
+		g.mu.Unlock()
+	}
+	// The one head of the device, as the agent has it.
+	hd := head.New(head.Config{Engine: e, Member: laptop.key, Device: laptop.dev.ID(), Now: g.clock, Log: g.log})
+	run := func() *backup.Result {
+		t.Helper()
+		res, err := backup.Run(ctx, backup.Config{Engine: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Head: hd,
+			Set: backup.Set{Name: "home", Folders: []string{src}}, Now: g.clock, Log: g.log})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	write("a.bin", bytes.Repeat([]byte("a"), 5000))
+	first := run()
+	later()
+	write("b.bin", bytes.Repeat([]byte("b"), 70000))
+	second := run()
+
+	// Another build of the agent left a note in the root.
+	ownRoot := func() *engine.Root {
+		t.Helper()
+		roots, err := e.GetRoots(ctx, laptop.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, v := range roots.Views {
+			if v.Device == laptop.dev.ID() && v.Root != nil {
+				return v.Root
+			}
+		}
+		t.Fatal("the device's root is not there, or does not open")
+		return nil
+	}
+	const note = "what another build keeps here"
+	if _, err := e.PutRoot(ctx, engine.Root{WrittenAt: g.clock(), IndexCap: ownRoot().IndexCap, Note: note}); err != nil {
+		t.Fatal(err)
+	}
+
+	m2 := *g.manifest()
+	m2.Network.Encoding = manifest.Encoding{K: 2, N: 3}
+	m2.Network.EncodingTransition = &manifest.Transition{From: manifest.Encoding{K: 2, N: 4}, To: manifest.Encoding{K: 2, N: 3}, Deadline: g.clock().Add(30 * 24 * time.Hour).UTC().Format("2006-01-02")}
+	g.setManifest(&m2)
+
+	// The conversion has published the first snapshot and begins the
+	// second: a backup run publishes a third.
+	var third *backup.Result
+	cfg := Config{Grid: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Manifest: g.manifest, SpoolDir: t.TempDir(), Head: hd, Now: g.clock, Log: g.log,
+		Progress: func(s Status) {
+			if third == nil && s.Running && s.Snapshot == second.Snapshot.ID {
+				later()
+				write("c.bin", bytes.Repeat([]byte("c"), 9000))
+				third = run()
+			}
+		}}
+	st, err := Run(ctx, cfg)
+	if err != nil || st.Done != 2 || st.Snapshots != 2 {
+		t.Fatalf("conversion: %+v %v", st, err)
+	}
+	if third == nil {
+		t.Fatal("no backup ran during the conversion")
+	}
+	snapshots := func() []snapshot.Snapshot {
+		t.Helper()
+		l, err := restore.List(ctx, e, laptop.key)
+		if err != nil || len(l.Devices) != 1 || l.Devices[0].Index == nil {
+			t.Fatalf("listing: %+v %v", l, err)
+		}
+		return l.Devices[0].Index.Snapshots
+	}
+	encodingOf := func(s snapshot.Snapshot) int {
+		t.Helper()
+		d, err := e.Describe(ctx, mustCap(t, s.Top))
+		if err != nil {
+			t.Fatalf("the top directory of %s: %v", s.ID, err)
+		}
+		return int(d.N)
+	}
+	s := snapshots()
+	if len(s) != 3 || s[0].ID != first.Snapshot.ID || s[1].ID != second.Snapshot.ID || s[2].ID != third.Snapshot.ID {
+		t.Fatalf("the index after the conversion: %+v", s)
+	}
+	// The two the conversion walked are under the new encoding, and the
+	// one the backup run added is the one that run published.
+	if n1, n2 := encodingOf(s[0]), encodingOf(s[1]); n1 != 3 || n2 != 3 {
+		t.Fatalf("the converted snapshots are 2-of-%d and 2-of-%d", n1, n2)
+	}
+	if s[2].Top != third.Snapshot.Top {
+		t.Fatalf("the third snapshot is not the run's: %+v", s[2])
+	}
+	// Two roots by the conversion and one by the backup run, and the note
+	// is in the last of them.
+	if r := ownRoot(); r.Note != note {
+		t.Fatalf("after the conversion the root carries %q", r.Note)
+	}
+	// The next conversion finds what the third still holds under the old
+	// encoding.
+	cfg.Progress = nil
+	st, err = Run(ctx, cfg)
+	if err != nil || st.Done != 3 || st.Snapshots != 3 {
+		t.Fatalf("the next conversion: %+v %v", st, err)
+	}
+	s = snapshots()
+	if len(s) != 3 || encodingOf(s[2]) != 3 {
+		t.Fatalf("the index after the next conversion: %+v", s)
+	}
+	if r := ownRoot(); r.Note != note {
+		t.Fatalf("after the next conversion the root carries %q", r.Note)
+	}
+	target := t.TempDir()
+	rep, err := restore.Restore(ctx, e, &s[2], nil, target, restore.Options{})
+	if err != nil || rep.Files != 3 {
+		t.Fatalf("restore of the third snapshot: %+v %v", rep, err)
+	}
 }
