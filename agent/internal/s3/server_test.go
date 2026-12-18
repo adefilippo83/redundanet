@@ -285,9 +285,20 @@ func TestWhereTheInterfaceListens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// It is on, and asked to move to the taken port: it stays where it is.
+	// It is on, and asked to move to the taken port: it stays where it
+	// is, and its port was not closed for a moment, in which another
+	// program could have taken it.
+	s.mu.Lock()
+	was := s.run
+	s.mu.Unlock()
 	if _, _, err := s.On(taken.Addr().String()); err == nil {
 		t.Fatal("moved to a port that is taken")
+	}
+	s.mu.Lock()
+	same := s.run == was
+	s.mu.Unlock()
+	if !same {
+		t.Fatal("a move that failed closed the port the interface was on")
 	}
 	if rp := ask(t, addr, k, "PUT", "/bkt", nil); rp.Status != 200 {
 		t.Fatalf("after a move that failed, where it was: %d %s", rp.Status, rp.Body)
