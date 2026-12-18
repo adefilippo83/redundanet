@@ -132,6 +132,7 @@ type Config struct {
 	Snapshot func() Snapshot
 	Actions  Actions
 	Jobs     *jobs.Runner // backup, restore test and restore; nil on a hub
+	S3       S3           // the S3 interface's commands; nil where there is none
 	Logs     *logbuf.Buffer
 	Log      *slog.Logger
 	Setup    *SetupActions // the wizard's actions; nil once the device has an identity
@@ -144,6 +145,7 @@ type Runtime struct {
 	Snapshot func() Snapshot
 	Actions  Actions
 	Jobs     *jobs.Runner
+	S3       S3
 	Logs     *logbuf.Buffer
 }
 
@@ -284,7 +286,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, log: cfg.Log.With("component", "api"), auth: newAuth(token), tmpl: tmpl, started: time.Now()}
 	if cfg.Snapshot != nil {
-		s.runtime.Store(&Runtime{Snapshot: cfg.Snapshot, Actions: cfg.Actions, Jobs: cfg.Jobs, Logs: cfg.Logs})
+		s.runtime.Store(&Runtime{Snapshot: cfg.Snapshot, Actions: cfg.Actions, Jobs: cfg.Jobs, S3: cfg.S3, Logs: cfg.Logs})
 	} else if cfg.Setup == nil {
 		return nil, errors.New("api: a server needs a snapshot to serve or setup actions to offer")
 	}
@@ -327,6 +329,14 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /api/restore/list", s.apiRestoreList)
 	mux.HandleFunc("GET /api/restore/browse", s.apiRestoreBrowse)
 	mux.HandleFunc("POST /api/restore/start", s.apiRestoreStart)
+	mux.HandleFunc("GET /api/s3/status", s.apiS3Status)
+	mux.HandleFunc("POST /api/s3/on", s.apiS3On)
+	mux.HandleFunc("POST /api/s3/off", s.apiS3Off)
+	mux.HandleFunc("POST /api/s3/key", s.apiS3Key)
+	mux.HandleFunc("GET /api/s3/history", s.apiS3History)
+	mux.HandleFunc("POST /api/s3/history", s.apiS3History)
+	mux.HandleFunc("POST /api/s3/copy", s.apiS3Copy)
+	mux.HandleFunc("POST /api/s3/set-back", s.apiS3SetBack)
 	s.srv = &http.Server{Handler: s.guard(keyed(mux)), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

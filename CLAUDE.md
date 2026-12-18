@@ -22,6 +22,10 @@ operator keys, manifest URL) is built into the binary too
 (`agent/internal/version`): every `--network` flag defaults to it and a
 device that never joined by hand is seeded from it, so `--network` and
 `network join <descriptor>` appear in docs only for another network.
+The agent also answers the S3 protocol on a loopback port, off until
+`redundanet s3 on`, for tools such as restic and rclone (`internal/s3`,
+`rfcs/0003-s3-interface.md`, `docs/s3.md`): a bucket is a backup set named
+`s3:NAME`.
 `docs/install.sh` and `docs/install.ps1`, served at redundanet.com/install.sh
 and /install.ps1, are the one-line installers (sh for macOS and Linux,
 PowerShell for Windows); `redundanet setup` then takes a laptop through
@@ -116,13 +120,35 @@ that chain.
   moment. It reads the root by the rule in `Roots.Trusted`, publishes
   nothing over a root of this device that does not open, and every root it
   writes carries the note of the root before it. `TestOnlyTheHeadWritesARoot`
-  fails when another package calls `PutRoot`.
+  fails when another package calls `PutRoot`. While the S3 interface is
+  on it holds the head (`Hold` in `internal/head`): the root is read once
+  and the index kept in memory, which is sound only because one process
+  writes a device's root. Nothing else holds it.
 - **What a root's note names is referenced.** A cleanup counts it for
   every device of the member, as it counts what the snapshots name, and a
   note or a listing it cannot read stops it: nothing is deleted.
   `internal/tail` is the one place a note is read. A tail has one form and
   a listing has entry version 1 or 2, all decoded strictly: a new field in
   either is a new version, never an optional one.
+- **The S3 interface listens on loopback only.** `Service.start` in
+  `internal/s3` is the one place its listener is made, and it refuses an
+  address that is not a loopback IP, at `s3 on` and at every start of the
+  agent. Every request is signed with the device's key pair (Signature
+  Version 4, the Host header covered, 15 minutes): no anonymous access, no
+  presigned URL, no CORS. Access from the LAN is a decision of its own
+  (RFC 0003), never a flag added in passing.
+- **An S3 client is told OK only when the network holds the change**: the
+  object's bytes on the storage servers, the change in the tail, and the
+  root that carries the tail confirmed by a majority. Nothing is answered
+  from memory alone. The tail never passes its hard limit: a write that
+  would is made after a fold or refused with `503 SlowDown`. Stopping the
+  agent folds nothing.
+- **No bucket name and no key on the status page, in the log or in the
+  diagnostics bundle.** `internal/s3` logs counts and codes
+  (`TestTheLogNamesNoBucketAndNoKey` reads the log after every kind of
+  request), and what a hub is told of a restore test is counts. A name is
+  shown only where a file's path is: by the device's own page and
+  commands.
 - **Deletion is two-phase** (7-day immunity on the server's clock, 30-day
   window, record kept after the purge so repair never fills a deleted
   object in). Do not shortcut it.

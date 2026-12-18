@@ -1,0 +1,580 @@
+package s3
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/head"
+	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
+)
+
+// DefaultAddr is where the interface listens unless another address was
+// given: the loopback address, on the port after the local API's.
+const DefaultAddr = "127.0.0.1:4471"
+
+// Keys is the key pair the interface takes. It guards the port and
+// encrypts nothing: the member's keys do that, as for a backup.
+type Keys struct {
+	Access string `json:"access_key"`
+	Secret string `json:"secret_key"`
+}
+
+// Settings is what a device keeps of the interface: whether it is on and
+// where, its key pair, and the history days of the buckets that have
+// their own. It is a setting of the agent and not a flag of the service.
+type Settings struct {
+	On      bool           `json:"on"`
+	Addr    string         `json:"addr,omitempty"`
+	Access  string         `json:"access_key,omitempty"`
+	Secret  string         `json:"secret_key,omitempty"`
+	History map[string]int `json:"history_days,omitempty"`
+}
+
+// SettingsFile is where the settings are kept, for the owner alone, as
+// api.token is.
+func SettingsFile(dir string) string { return filepath.Join(dir, "s3.json") }
+
+func loadSettings(dir string) (Settings, error) {
+	var set Settings
+	b, err := os.ReadFile(SettingsFile(dir))
+	if errors.Is(err, os.ErrNotExist) {
+		return set, nil
+	}
+	if err != nil {
+		return set, err
+	}
+	if err := json.Unmarshal(b, &set); err != nil {
+		return set, fmt.Errorf("s3: %s does not read: %w", SettingsFile(dir), err)
+	}
+	return set, nil
+}
+
+func (set Settings) save(dir string) error {
+	b, err := json.MarshalIndent(set, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp := SettingsFile(dir) + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, SettingsFile(dir))
+}
+
+func newKeys() (Keys, error) {
+	var a [10]byte
+	var s [30]byte
+	if _, err := rand.Read(a[:]); err != nil {
+		return Keys{}, err
+	}
+	if _, err := rand.Read(s[:]); err != nil {
+		return Keys{}, err
+	}
+	return Keys{Access: "RN" + strings.ToUpper(hex.EncodeToString(a[:])), Secret: base64.RawURLEncoding.EncodeToString(s[:])}, nil
+}
+
+// ServiceConfig wires the interface into an agent.
+type ServiceConfig struct {
+	DataDir string
+	Engine  engine.Engine
+	// Head is the device's head, the one its backup runs publish through.
+	Head   *head.Head
+	Member identity.Key
+	Device identity.Key
+	// Budget, when set, refuses a write for a used-up allocation.
+	Budget func(ctx context.Context) error
+	// Guard, when set, says why the interface may not be turned on on
+	// this device.
+	Guard func() error
+	// CleanupWaits, when set, says whether the device's last cleanup
+	// refused to delete without --force.
+	CleanupWaits func() bool
+	Log          *slog.Logger
+	Now          func() time.Time
+	// Tune changes the gateway's own settings before it is made; a test's.
+	Tune func(*Config)
+}
+
+// Service is the interface as the agent runs it: turned on and off while
+// the agent runs, by its settings.
+type Service struct {
+	cfg  ServiceConfig
+	log  *slog.Logger
+	base context.Context
+
+	mu  sync.Mutex // one change at a time, and the fields below
+	set Settings
+	run *running
+	why string // why it is on and does not listen
+	// hist is set.History for a fold, which must not wait for the lock: a
+	// stop holds it while it waits for the fold.
+	hist atomic.Pointer[map[string]int]
+}
+
+type running struct {
+	g      *Gateway
+	addr   string
+	srv    *http.Server
+	cancel context.CancelFunc
+	done   chan struct{} // the committer ended
+}
+
+// NewService reads the device's settings. Nothing listens until Start.
+func NewService(cfg ServiceConfig) (*Service, error) {
+	if cfg.Engine == nil || cfg.Head == nil || cfg.DataDir == "" {
+		return nil, errors.New("s3: an engine, the device's head and a data directory are required")
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	set, err := loadSettings(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{cfg: cfg, log: cfg.Log.With("component", "s3"), base: context.Background(), set: set}
+	s.hist.Store(&set.History)
+	return s, nil
+}
+
+// Start brings the interface up if the settings say it is on. ctx is the
+// agent's: when it ends the committer ends, and nothing is folded. An
+// interface that is on and cannot listen leaves the agent running, and
+// Status says why.
+func (s *Service) Start(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.base = ctx
+	if !s.set.On {
+		return
+	}
+	if err := s.start(s.addr()); err != nil {
+		s.why = err.Error()
+		s.log.Error("the S3 interface is on and did not start", "err", err)
+	}
+}
+
+func (s *Service) addr() string {
+	if s.set.Addr != "" {
+		return s.set.Addr
+	}
+	return DefaultAddr
+}
+
+func (s *Service) days(bucket string) int {
+	return (*s.hist.Load())[bucket]
+}
+
+func (s *Service) gateway() (*Gateway, error) {
+	cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Member: s.cfg.Member, Device: s.cfg.Device, Access: s.set.Access, Secret: s.set.Secret,
+		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now}
+	if s.cfg.Tune != nil {
+		s.cfg.Tune(&cfg)
+	}
+	return New(cfg)
+}
+
+// ErrNotLoopback says an address is not of this machine alone. Access
+// from the LAN is not built.
+var ErrNotLoopback = errors.New("s3: the interface listens on a loopback address only, such as 127.0.0.1")
+
+// start listens and runs a gateway. The caller holds the lock.
+func (s *Service) start(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("s3: %q is not an address with a port: %w", addr, err)
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("%w: %s is not one", ErrNotLoopback, addr)
+	}
+	if s.set.Access == "" || s.set.Secret == "" {
+		return errors.New("s3: the device has no key pair for the interface")
+	}
+	g, err := s.gateway()
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("s3: %s is not free to listen on (%w); another address is given with --addr, as in redundanet s3 on --addr 127.0.0.1:4472", addr, err)
+	}
+	ctx, cancel := context.WithCancel(s.base)
+	r := &running{g: g, addr: ln.Addr().String(), cancel: cancel, done: make(chan struct{}),
+		srv: &http.Server{Handler: g, ReadHeaderTimeout: 30 * time.Second}}
+	go func() {
+		g.Run(ctx)
+		close(r.done)
+	}()
+	go func() {
+		if err := r.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.log.Error("the S3 interface stopped listening", "err", err)
+		}
+	}()
+	s.run, s.why = r, ""
+	s.log.Info("the S3 interface is on", "addr", r.addr)
+	return nil
+}
+
+// stop closes the port and lets go of the device's root. Asked to fold,
+// it first folds what waits, which is what turning the interface off
+// does: it may stay off, and then the snapshots hold everything. The
+// agent's own stop folds nothing: the root carries the changes that wait
+// and the next start reads them. The caller holds the lock.
+func (s *Service) stop(fold bool) {
+	r := s.run
+	if r == nil {
+		return
+	}
+	s.run = nil
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := r.srv.Shutdown(sctx); err != nil {
+		_ = r.srv.Close()
+	}
+	cancel()
+	if fold {
+		fctx, cancel := context.WithTimeout(s.base, offFold)
+		err := r.g.ready(fctx)
+		if err == nil {
+			err = r.g.Fold(fctx)
+		}
+		cancel()
+		if err != nil {
+			s.log.Warn("the interface was turned off with changes that could not be folded; the root carries them, and they are folded when it is on again", "err", err)
+		}
+	}
+	r.cancel()
+	<-r.done
+	r.g.waitFold()
+	r.g.Close()
+	s.log.Info("the S3 interface is off", "addr", r.addr)
+}
+
+// offFold is how long turning the interface off waits for its fold.
+const offFold = time.Minute
+
+// Stop is for the agent's stop: the settings stay as they are.
+func (s *Service) Stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stop(false)
+}
+
+// On turns the interface on at addr, or where it was last when addr is
+// empty, and returns the address it listens on and its key pair, which
+// is made the first time.
+func (s *Service) On(addr string) (string, Keys, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if addr == "" {
+		addr = s.addr()
+	}
+	if s.run != nil && (s.run.addr == addr || s.set.Addr == addr) {
+		return s.run.addr, Keys{Access: s.set.Access, Secret: s.set.Secret}, nil
+	}
+	if s.cfg.Guard != nil {
+		if err := s.cfg.Guard(); err != nil {
+			return "", Keys{}, err
+		}
+	}
+	was := s.set
+	if s.set.Access == "" || s.set.Secret == "" {
+		k, err := newKeys()
+		if err != nil {
+			return "", Keys{}, err
+		}
+		s.set.Access, s.set.Secret = k.Access, k.Secret
+	}
+	old := s.run
+	s.stop(false)
+	if err := s.start(addr); err != nil {
+		if old != nil {
+			// It was on at another address, and stays there.
+			if back := s.start(old.addr); back != nil {
+				s.why = back.Error()
+			}
+		}
+		s.set = was
+		return "", Keys{}, err
+	}
+	s.set.On, s.set.Addr = true, addr
+	if err := s.set.save(s.cfg.DataDir); err != nil {
+		s.stop(false)
+		s.set = was
+		return "", Keys{}, err
+	}
+	return s.run.addr, Keys{Access: s.set.Access, Secret: s.set.Secret}, nil
+}
+
+// Off turns the interface off: the port is closed, and what waits is
+// folded, so that every bucket's newest snapshot is the bucket as it was
+// left. When the fold cannot be made, the root goes on carrying what
+// waits. The buckets stay on the network.
+func (s *Service) Off() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stop(true)
+	s.why = ""
+	if !s.set.On {
+		return nil
+	}
+	s.set.On = false
+	return s.set.save(s.cfg.DataDir)
+}
+
+// Keys is the device's key pair, made when there is none. renew replaces
+// it: a client that has the old one is refused from then on.
+func (s *Service) Keys(renew bool) (Keys, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if renew || s.set.Access == "" || s.set.Secret == "" {
+		k, err := newKeys()
+		if err != nil {
+			return Keys{}, err
+		}
+		was := s.set
+		s.set.Access, s.set.Secret = k.Access, k.Secret
+		if err := s.set.save(s.cfg.DataDir); err != nil {
+			s.set = was
+			return Keys{}, err
+		}
+		if s.run != nil {
+			s.run.g.SetKeys(k)
+		}
+	}
+	return Keys{Access: s.set.Access, Secret: s.set.Secret}, nil
+}
+
+// BucketStatus is one bucket as Status gives it.
+type BucketStatus struct {
+	Name        string    `json:"name"`
+	Keys        int64     `json:"keys"`
+	Bytes       int64     `json:"bytes"`
+	Changed     time.Time `json:"changed"`
+	HistoryDays int       `json:"history_days"`
+}
+
+// Status is the interface as `redundanet s3 status` shows it.
+type Status struct {
+	On        bool   `json:"on"`
+	Listening bool   `json:"listening"`
+	Addr      string `json:"addr"`
+	// Error is why the interface is on and does not listen, or why its
+	// buckets could not be read.
+	Error   string         `json:"error,omitempty"`
+	Buckets []BucketStatus `json:"buckets"`
+	// Waiting is how many changes wait for a fold, WaitingBytes how much
+	// of the root's note they take, of WaitingLimit at most.
+	Waiting      int       `json:"waiting"`
+	WaitingBytes int       `json:"waiting_bytes"`
+	WaitingLimit int       `json:"waiting_limit"`
+	Uploads      int       `json:"uploads"`
+	LastFold     time.Time `json:"last_fold,omitzero"`
+	// CleanupWaits says the device's last cleanup refused to delete
+	// without --force, as it does after a very large bucket was deleted.
+	CleanupWaits bool `json:"cleanup_waits_for_force"`
+}
+
+// ErrOff says the interface is off, for what needs it on.
+var ErrOff = errors.New("the S3 interface is off; redundanet s3 on turns it on")
+
+func (s *Service) running() (*Gateway, Status) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := Status{On: s.set.On, Addr: s.addr(), Error: s.why, Buckets: []BucketStatus{}}
+	if s.run == nil {
+		return nil, st
+	}
+	st.Listening, st.Addr = true, s.run.addr
+	return s.run.g, st
+}
+
+// Status reads the buckets if they were not read yet.
+func (s *Service) Status(ctx context.Context) *Status {
+	g, st := s.running()
+	if s.cfg.CleanupWaits != nil {
+		st.CleanupWaits = s.cfg.CleanupWaits()
+	}
+	if g == nil {
+		return &st
+	}
+	if err := g.ready(ctx); err != nil {
+		st.Error = "the buckets could not be read: " + err.Error()
+		return &st
+	}
+	x, err := g.index()
+	if err == nil {
+		for i := range x.Snapshots {
+			if sn := &x.Snapshots[i]; snapshot.IsBucketSet(sn.Set) && sn.Finished.After(st.LastFold) {
+				st.LastFold = sn.Finished
+			}
+		}
+	}
+	g.mu.Lock()
+	for _, b := range g.buckets {
+		st.Buckets = append(st.Buckets, BucketStatus{Name: b.name, Keys: b.root.e.Entries, Bytes: b.root.e.Bytes, Changed: b.last, HistoryDays: g.historyDays(b.name)})
+	}
+	st.Waiting, st.WaitingBytes, st.WaitingLimit, st.Uploads = len(g.journal)-g.cut, g.noteLen, g.cfg.HardTail, len(g.uploads)
+	g.mu.Unlock()
+	sort.Slice(st.Buckets, func(i, j int) bool { return st.Buckets[i].Name < st.Buckets[j].Name })
+	return &st
+}
+
+// State is one earlier state of a bucket: a snapshot of it.
+type State struct {
+	ID    string    `json:"id"`
+	At    time.Time `json:"at"`
+	Keys  int64     `json:"keys"`
+	Bytes int64     `json:"bytes"`
+	// Kind is "" for a state the bucket was folded into, "replaced" for
+	// what the bucket was when it was set back, and "deleted" for the
+	// mark that the bucket was deleted then.
+	Kind string `json:"kind,omitempty"`
+}
+
+// History is the earlier states a bucket keeps, the oldest first.
+type History struct {
+	Bucket string  `json:"bucket"`
+	Days   int     `json:"days"`
+	States []State `json:"states"`
+}
+
+// MaxHistoryDays is the most days a bucket's history may be set to.
+const MaxHistoryDays = 3650
+
+// History sets for how many days a bucket keeps its earlier states, when
+// days is not zero, and lists the states it has. It reads the device's
+// index, with the interface on or off.
+func (s *Service) History(ctx context.Context, bucket string, days int) (*History, error) {
+	if !bucketName.MatchString(bucket) {
+		return nil, errors.New("a bucket's name is 3 to 63 lower-case letters, digits, dots and hyphens")
+	}
+	if days < 0 || days > MaxHistoryDays {
+		return nil, fmt.Errorf("the history days are 1 to %d", MaxHistoryDays)
+	}
+	g, _ := s.running()
+	var x *snapshot.Index
+	var err error
+	if g != nil && g.ready(ctx) == nil {
+		x, err = g.index()
+	} else {
+		x, _, err = s.cfg.Head.Read(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	h := &History{Bucket: bucket, States: []State{}}
+	for i := range x.Snapshots {
+		sn := &x.Snapshots[i]
+		st := State{ID: sn.ID, At: sn.Started, Keys: sn.Files, Bytes: sn.Bytes}
+		switch {
+		case sn.Set == setOf(bucket) && len(sn.Folders) == 0:
+			st.Kind = "deleted"
+		case sn.Set == setOf(bucket):
+		case sn.Set == keptSetOf(bucket):
+			st.Kind = "replaced"
+		default:
+			continue
+		}
+		h.States = append(h.States, st)
+	}
+	sort.SliceStable(h.States, func(i, j int) bool { return h.States[i].At.Before(h.States[j].At) })
+	if days > 0 {
+		if len(h.States) == 0 && (g == nil || g.bucket(bucket) == nil) {
+			return nil, errors.New("the device has no bucket of that name")
+		}
+		s.mu.Lock()
+		was := s.set.History
+		s.set.History = map[string]int{}
+		for k, v := range was {
+			s.set.History[k] = v
+		}
+		s.set.History[bucket] = days
+		err := s.set.save(s.cfg.DataDir)
+		if err != nil {
+			s.set.History = was
+		} else {
+			now := s.set.History
+			s.hist.Store(&now)
+		}
+		s.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	h.Days = s.days(bucket)
+	if h.Days <= 0 {
+		h.Days = DefaultHistoryDays
+	}
+	return h, nil
+}
+
+func asError(e *apiError) error {
+	if e == nil {
+		return nil
+	}
+	return errors.New(e.Message)
+}
+
+// Copy makes a new bucket that is another bucket as it is now, or as it
+// was at an earlier state, or a bucket of another device of the member
+// (taking it over). No bytes move.
+func (s *Service) Copy(ctx context.Context, bucket, name, at string, device identity.Key) error {
+	g, _ := s.running()
+	if g == nil {
+		return ErrOff
+	}
+	return asError(g.Point(ctx, name, PointFrom{Device: device, Bucket: bucket, At: at}))
+}
+
+// SetBack makes a bucket what it was at an earlier state. What it was
+// just before is kept for its history days.
+func (s *Service) SetBack(ctx context.Context, bucket, at string) error {
+	g, _ := s.running()
+	if g == nil {
+		return ErrOff
+	}
+	if at == "" {
+		return errors.New("a bucket is set back to an earlier state, named with --at; redundanet s3 history lists them")
+	}
+	return asError(g.Point(ctx, bucket, PointFrom{Bucket: bucket, At: at, Replace: true}))
+}
+
+// ReadBack is the restore test's pass through the buckets, for the time
+// given: with the interface on or off, since the buckets are the
+// member's data either way.
+func (s *Service) ReadBack(ctx context.Context, lasting time.Duration) (*ReadBackReport, error) {
+	g, _ := s.running()
+	if g == nil {
+		s.mu.Lock()
+		cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Member: s.cfg.Member, Device: s.cfg.Device, Access: "none", Secret: "none",
+			DataDir: s.cfg.DataDir, Log: s.cfg.Log, Now: s.cfg.Now}
+		s.mu.Unlock()
+		var err error
+		if g, err = New(cfg); err != nil {
+			return &ReadBackReport{}, err
+		}
+	}
+	return g.ReadBack(ctx, lasting, 3)
+}

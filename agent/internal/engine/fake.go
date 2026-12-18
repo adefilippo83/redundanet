@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -45,6 +46,11 @@ type Fake struct {
 	StaleRoot bool
 	previous  *RootView
 	confirmed uint64 // the version of this device's own last root
+	// RootFails is how many of the next roots miss their majority: each
+	// spends its version, as the native engine's does, and is not kept.
+	RootFails int
+	// RootReads counts the readings of the roots.
+	RootReads int
 }
 
 // NewFake makes a fake engine for one member and device.
@@ -279,6 +285,20 @@ func (f *Fake) AddRoot(device identity.Key, root Root) {
 	f.roots[device] = RootView{Device: device, Version: f.version, Root: &r}
 }
 
+// HandOver makes this device's root another device's and leaves this one
+// with none: the grid as it looks from a device of the member that
+// joined after the one that wrote the root was lost.
+func (f *Fake) HandOver(to identity.Key) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v, ok := f.roots[f.Device]; ok {
+		v.Device = to
+		f.roots[to] = v
+		delete(f.roots, f.Device)
+	}
+	f.confirmed, f.previous = 0, nil
+}
+
 // DropRoot forgets a device's root, as a tombstoned root would after the
 // window.
 func (f *Fake) DropRoot(device identity.Key) {
@@ -292,6 +312,10 @@ func (f *Fake) PutRoot(_ context.Context, root Root) (uint64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.version++
+	if f.RootFails > 0 {
+		f.RootFails--
+		return f.version, fmt.Errorf("%w: 1 of %d, needed %d", ErrQuorum, f.N, f.N/2+1)
+	}
 	if root.WrittenAt.IsZero() {
 		root.WrittenAt = time.Now()
 	}
@@ -308,6 +332,7 @@ func (f *Fake) PutRoot(_ context.Context, root Root) (uint64, error) {
 func (f *Fake) GetRoots(_ context.Context, member identity.Key) (*Roots, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.RootReads++
 	out := &Roots{Answered: f.N, Servers: f.N}
 	if f.RootsAnswered >= 0 {
 		out.Answered = f.RootsAnswered
