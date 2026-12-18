@@ -29,6 +29,9 @@ type device struct {
 	now    time.Time
 	files  []string
 	decoys map[string]bool
+	// sub is the folders of a set that has more than one, in the order
+	// its runs walk them; a set without an entry is its one folder.
+	sub map[string][]string
 }
 
 func newDevice(t *testing.T) *device {
@@ -83,8 +86,15 @@ func (d *device) run(set string, excludes ...string) *backup.Result {
 			}
 		}
 	}
+	folders := []string{filepath.Join(d.root, set)}
+	if sub := d.sub[set]; len(sub) > 0 {
+		folders = nil
+		for _, name := range sub {
+			folders = append(folders, filepath.Join(d.root, set, name))
+		}
+	}
 	res, err := backup.Run(context.Background(), backup.Config{Engine: d.eng, DB: d.db, Member: d.member, Device: d.dev,
-		Set: backup.Set{Name: set, Folders: []string{filepath.Join(d.root, set)}, Excludes: excludes}, Now: func() time.Time { return d.now }})
+		Set: backup.Set{Name: set, Folders: folders, Excludes: excludes}, Now: func() time.Time { return d.now }})
 	if err != nil {
 		d.t.Fatalf("the run of %s: %v", set, err)
 	}
@@ -359,6 +369,121 @@ func TestAConfirmationAsksSeveralAtATime(t *testing.T) {
 	// again from the file.
 	if d.fake.Tombstoned(lostCap) {
 		t.Fatal("the lost object was not stored again")
+	}
+}
+
+// held is an engine whose servers keep the first questions unanswered
+// until one more has come, and which counts the questions about each
+// object.
+type held struct {
+	*engine.Fake
+	mu    sync.Mutex
+	first int
+	calls int
+	open  chan struct{}
+	asked map[string]int
+	stuck bool
+}
+
+func (h *held) Check(ctx context.Context, rc object.ReadCap) (*engine.Health, error) {
+	h.mu.Lock()
+	h.calls++
+	n := h.calls
+	h.asked[rc.String()]++
+	if n == h.first+1 {
+		close(h.open)
+	}
+	h.mu.Unlock()
+	if n <= h.first {
+		select {
+		case <-h.open:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Second):
+			h.mu.Lock()
+			h.stuck = true
+			h.mu.Unlock()
+		}
+	}
+	return h.Fake.Check(ctx, rc)
+}
+
+// The walk comes to a file whose turn it is before the asking ahead has:
+// the walk asks, and the asking ahead passes the object when it comes to
+// it. The walk used to leave no word of its question, and the object was
+// asked about a second time for an answer nobody took.
+//
+// The order is forced here. The set has two folders, and its runs walk
+// zz first, while the asking ahead goes by path and so begins in aa. Nine
+// objects of aa are due and one of zz, the last by path. The servers
+// answer none of the first eight questions until a ninth has come, and
+// eight is as many as are asked at once: the asking ahead cannot get past
+// aa, and the ninth question is the walk's, about the file in zz.
+func TestAnObjectTheWalkAsksAboutIsNotAskedAboutAgain(t *testing.T) {
+	d := newDevice(t)
+	d.sub = map[string][]string{"work": {"zz", "aa"}}
+	var files, due []string
+	for i := 0; i < 130; i++ {
+		p := d.write("work", fmt.Sprintf("aa/f%03d.bin", i))
+		files = append(files, p)
+		if i < 9 {
+			due = append(due, p)
+		}
+	}
+	for i := 0; i < 10; i++ {
+		p := d.write("work", fmt.Sprintf("zz/f%03d.bin", i))
+		files = append(files, p)
+		if i == 5 {
+			due = append(due, p)
+		}
+	}
+	d.run("work")
+	d.now = d.now.Add(24 * time.Hour)
+	d.run("work")
+
+	// Two weeks on, the servers have answered lately for every file but
+	// the ten: those are one part in fourteen of the 140, a run's turn.
+	d.now = d.now.Add(14 * 24 * time.Hour)
+	isDue := map[string]bool{}
+	for _, p := range due {
+		isDue[p] = true
+	}
+	for _, p := range files {
+		if isDue[p] {
+			continue
+		}
+		row, err := d.db.LookupScan(p)
+		if err != nil || row == nil {
+			t.Fatalf("the row of %s: %v", p, err)
+		}
+		row.LastConfirmed = d.now
+		if err := d.db.RememberScan(*row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hold := &held{Fake: d.fake, first: 8, open: make(chan struct{}), asked: map[string]int{}}
+	d.eng = hold
+	d.fake.Checks = 0
+	res := d.run("work")
+
+	hold.mu.Lock()
+	defer hold.mu.Unlock()
+	if hold.stuck {
+		t.Fatal("the first questions were never followed by a ninth: the walk did not come to its file")
+	}
+	if res.Snapshot.Files != 140 || res.Snapshot.Uploaded != 0 {
+		t.Fatalf("%d files, %d bytes sent", res.Snapshot.Files, res.Snapshot.Uploaded)
+	}
+	if got := d.confirmed(d.now, due); got != 10 {
+		t.Fatalf("%d of the ten files answered for", got)
+	}
+	for c, n := range hold.asked {
+		if n != 1 {
+			t.Fatalf("%d questions about the object %s", n, c)
+		}
+	}
+	if len(hold.asked) != 10 || d.fake.Checks != 10 {
+		t.Fatalf("%d questions about %d objects for ten files", d.fake.Checks, len(hold.asked))
 	}
 }
 
