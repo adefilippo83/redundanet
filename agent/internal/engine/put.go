@@ -104,6 +104,13 @@ func (e *Native) send(ctx context.Context, enc *object.Encoded, sd *object.Signe
 		}
 	}
 	bad := map[identity.Key]bool{}
+	// A server out of reach for a while is not offered a share: the offer
+	// would wait for it, be refused, and cost a second pass.
+	for _, s := range servers {
+		if e.noPath(s.Device) {
+			bad[s.Device] = true
+		}
+	}
 	// The caller's progress follows the first pass that sends anything:
 	// the second sends again what a server refused, and a bar does not go
 	// back for it.

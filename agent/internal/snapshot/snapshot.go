@@ -260,6 +260,18 @@ func (x *Index) LatestBackup() *Snapshot {
 	return nil
 }
 
+// LatestOf is the newest snapshot of a set, nil when the index holds none
+// of it. A device has a snapshot for each of its sets, and the newest of
+// them all says nothing about the files of another set.
+func (x *Index) LatestOf(set string) *Snapshot {
+	for i := len(x.Snapshots) - 1; i >= 0; i-- {
+		if x.Snapshots[i].Set == set {
+			return &x.Snapshots[i]
+		}
+	}
+	return nil
+}
+
 // Find returns a snapshot by id.
 func (x *Index) Find(id string) *Snapshot {
 	for i := range x.Snapshots {

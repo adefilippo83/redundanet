@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -121,9 +122,12 @@ type run struct {
 	excludes     []string
 	rehash       map[string]bool
 	confirm      map[string]bool // unchanged files whose objects are asked of the servers in this run
+	askMu        sync.Mutex
+	answers      map[string]*answer // what the servers said of an object asked about ahead of the walk, by capability
+	questions    int64              // the objects of unchanged files the walk took an answer for
 	prog         Progress
 	reasons      map[string]int64
-	lastSnapshot time.Time // when the last published snapshot started; zero before the first
+	lastSnapshot time.Time // when the last published snapshot of this set started, to the second; zero before the first
 	changed      int64     // new and changed files met so far: a directory's object is new when this moved below it
 	owed         int64     // of the file in hand: the weight the count saw ahead for it that is not behind the run yet
 	reported     time.Time // the last report, on the clock that paces them
@@ -149,6 +153,7 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	if cfg.Retention == (snapshot.Retention{}) {
 		cfg.Retention = snapshot.DefaultRetention
 	}
+	began := clock()
 	r := &run{cfg: cfg, log: cfg.Log.With("component", "backup", "set", cfg.Set.Name), start: cfg.Now(), reasons: map[string]int64{}}
 	r.id = r.start.UTC().Format(time.RFC3339)
 	r.excludes = append(append([]string{}, DefaultExcludes...), cfg.Set.Excludes...)
@@ -165,21 +170,42 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	if err != nil {
 		return nil, fmt.Errorf("backup: %w", err)
 	}
-	// The newest snapshot a backup run made: a bucket's snapshots are in
-	// the index too, and name no file of a backup.
-	if last := index.LatestBackup(); last != nil {
-		r.lastSnapshot = last.Started
+	// The newest snapshot of this set, which is the one that holds the
+	// set's files: the root references what it names. The newest snapshot
+	// of the device is another set's whenever the device has more than
+	// one, and measured against that one every file of this set had been
+	// away, and was asked of the servers in every run. To the second,
+	// which is how exactly the scan cache dates a file: a file looked at
+	// in the second the run began is one the run saw.
+	if last := index.LatestOf(cfg.Set.Name); last != nil {
+		r.lastSnapshot = last.Started.Truncate(time.Second)
 	}
 	// The rolling re-hash: about 1% of the known paths, oldest first.
 	if rows, err := cfg.DB.OldestHashed(100); err == nil {
 		r.rehash = rows
 	}
 
-	// The rolling confirmation: the files the servers have not answered
-	// for in confirmEvery, a part in confirmCycle of the known paths.
-	if rows, err := cfg.DB.OldestConfirmed(r.start.Add(-confirmEvery), confirmCycle, confirmMost); err == nil {
-		r.confirm = rows
+	// The rolling confirmation: of the files of this set that its last
+	// snapshot holds, the ones the servers have not answered for in
+	// confirmEvery, a part in confirmCycle of them. Before the set's first
+	// snapshot every file is asked about as it is met.
+	if !r.lastSnapshot.IsZero() {
+		var folders []string
+		for _, folder := range cfg.Set.Folders {
+			abs, err := filepath.Abs(folder)
+			if err != nil {
+				abs = folder
+			}
+			folders = append(folders, abs)
+		}
+		if rows, err := cfg.DB.ConfirmDue(folders, r.lastSnapshot, r.start.Add(-confirmEvery), confirmCycle, confirmMost); err == nil {
+			r.confirm = rows
+		}
 	}
+	// Their questions go to the servers several at a time from here on,
+	// and the walk finds the answers waiting.
+	stopAsking := r.askAhead(ctx)
+	defer stopAsking()
 
 	// The count first, so the run can say how far it is: see plan.go.
 	r.prog.Phase = "counting"
@@ -219,6 +245,7 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 			partial = true
 		}
 	}
+	stopAsking()
 	// The top directory: one entry per configured folder, by its path.
 	r.prog.Phase = "publishing"
 	r.report()
@@ -244,7 +271,10 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	}
 	r.prog.Phase = "done"
 	r.report()
-	r.log.Info("backup published", "snapshot", snap.ID, "files", snap.Files, "bytes", snap.Bytes, "uploaded", snap.Uploaded, "skipped", snap.Skipped, "partial", snap.Partial, "root", version)
+	// asked is the objects of unchanged files the servers were asked
+	// about: the files whose turn it was, and the ones that had been away.
+	r.log.Info("backup published", "snapshot", snap.ID, "files", snap.Files, "bytes", snap.Bytes, "uploaded", snap.Uploaded, "skipped", snap.Skipped, "partial", snap.Partial, "root", version,
+		"asked", r.questions, "took", clock().Sub(began).Round(time.Second))
 	return &Result{Snapshot: snap, RootVersion: version, Reasons: r.reasons}, nil
 }
 
@@ -565,7 +595,8 @@ func (r *run) stillStored(ctx context.Context, row *localdb.ScanRow) bool {
 		if err != nil {
 			return false
 		}
-		h, err := r.cfg.Engine.Check(ctx, rc)
+		h, err := r.check(ctx, c, rc)
+		r.questions++
 		r.pay(probeWeight) // the count saw one question ahead for each object
 		answered := err == nil && h != nil && settled(h)
 		if !away && !answered {
@@ -586,6 +617,149 @@ func (r *run) stillStored(ctx context.Context, row *localdb.ScanRow) bool {
 	}
 	row.LastConfirmed = r.cfg.Now()
 	return true
+}
+
+// confirmAtOnce is how many objects of the rolling confirmation are with
+// the servers at the same time. One after another, a question's time is
+// the slowest server's answer, and a run's confirmation was that times
+// the files whose turn it was.
+const confirmAtOnce = 8
+
+// answer is what the servers said about one object that was asked about
+// ahead of the walk. Whoever sets taken asks, and closes done once h and
+// err are set.
+type answer struct {
+	taken bool
+	done  chan struct{}
+	h     *engine.Health
+	err   error
+}
+
+// askAhead puts the questions of the rolling confirmation to the servers,
+// confirmAtOnce at a time and in about the order the walk comes to their
+// files. It decides nothing: the walk takes each answer as it would have
+// taken its own, and asks for itself about an object this has not come
+// to. The function returned stops the asking and waits for it to end.
+func (r *run) askAhead(ctx context.Context) (stop func()) {
+	if len(r.confirm) == 0 {
+		return func() {}
+	}
+	paths := make([]string, 0, len(r.confirm))
+	for p := range r.confirm {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	r.answers = map[string]*answer{}
+	ctx, cancel := context.WithCancel(ctx)
+	type question struct {
+		cap string
+		a   *answer
+	}
+	questions := make(chan question)
+	var wg sync.WaitGroup
+	for i := 0; i < confirmAtOnce; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for q := range questions {
+				r.askMu.Lock()
+				mine := !q.a.taken
+				q.a.taken = true
+				r.askMu.Unlock()
+				if !mine {
+					continue // the walk came to it first
+				}
+				if rc, err := object.ParseReadCap(q.cap); err != nil {
+					q.a.err = err
+				} else {
+					q.a.h, q.a.err = r.cfg.Engine.Check(ctx, rc)
+				}
+				close(q.a.done)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(questions)
+		for _, p := range paths {
+			for _, c := range r.due(p) {
+				r.askMu.Lock()
+				a := r.answers[c]
+				fresh := a == nil
+				if fresh {
+					a = &answer{done: make(chan struct{})}
+					r.answers[c] = a
+				}
+				r.askMu.Unlock()
+				if !fresh {
+					continue // two files with the same bytes: one question
+				}
+				select {
+				case questions <- question{c, a}:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			wg.Wait()
+		})
+	}
+}
+
+// due is the objects the walk will ask the servers about for a file of
+// the rolling confirmation: none when the file is gone, changed, tiny or
+// to be read again, since the walk then asks no such question.
+func (r *run) due(p string) []string {
+	if r.rehash[p] {
+		return nil
+	}
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() || cloudPlaceholder(fi) || fi.Size() < snapshot.InlineMax {
+		return nil
+	}
+	row, _ := r.cfg.DB.LookupScan(p)
+	if row == nil || row.Key != scanKey(p, fi) {
+		return nil
+	}
+	if row.Cap != "" {
+		return []string{row.Cap}
+	}
+	return row.Chunks
+}
+
+// check asks the servers about an object, or takes the answer that was
+// asked for ahead of the walk, waiting for it when the question is still
+// with the servers.
+func (r *run) check(ctx context.Context, capStr string, rc object.ReadCap) (*engine.Health, error) {
+	r.askMu.Lock()
+	a := r.answers[capStr]
+	if a == nil {
+		r.askMu.Unlock()
+		return r.cfg.Engine.Check(ctx, rc)
+	}
+	mine := !a.taken
+	a.taken = true
+	r.askMu.Unlock()
+	if mine {
+		a.h, a.err = r.cfg.Engine.Check(ctx, rc)
+		close(a.done)
+		return a.h, a.err
+	}
+	select {
+	case <-a.done:
+		return a.h, a.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // settled reports whether enough servers answered a placement check for

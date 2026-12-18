@@ -110,11 +110,23 @@ type presence struct {
 	Answered int
 }
 
+// noPath says the transport has had no connection to a server for some
+// time. This device's own server is reached in process and is never so.
+func (e *Native) noPath(dev identity.Key) bool {
+	return e.cfg.NoPath != nil && dev != e.cfg.Device.ID() && e.cfg.NoPath(dev)
+}
+
 func (e *Native) presence(ctx context.Context, si object.StorageIndex, servers []server) *presence {
 	p := &presence{Pres: map[identity.Key]*shareproto.Presence{}, RTT: map[identity.Key]time.Duration{}, Asked: len(servers)}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, s := range servers {
+		// A server out of reach for a while is counted as asked and not
+		// as answering, which is what the wait for it would end in. With
+		// one server switched off that wait was every question's time.
+		if e.noPath(s.Device) {
+			continue
+		}
 		wg.Add(1)
 		go func(s server) {
 			defer wg.Done()

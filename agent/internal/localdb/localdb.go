@@ -396,26 +396,56 @@ func (d *DB) RememberScan(r ScanRow) error {
 	return err
 }
 
-// OldestConfirmed lists the paths whose objects the servers have not
-// answered for since before the given time, oldest first: one part in
-// cycle of the known paths per call, at least one and at most limit, so
-// every file is confirmed about once a cycle of runs and no run asks for
-// all of them.
-func (d *DB) OldestConfirmed(before time.Time, cycle, limit int) (map[string]bool, error) {
+// ConfirmDue lists the files of a backup set whose turn it is to have
+// their objects asked of the servers: among the files under the set's
+// folders that were seen since a time, the ones the servers have not
+// answered for since before another, oldest first. One part in cycle of
+// those files per call, at least one and at most limit, so every file of
+// the set is confirmed about once a cycle of the set's runs and no run
+// asks for all of them.
+//
+// Only files seen since count, on both sides. A row is kept for a file
+// that is gone, or that another set holds, and is never confirmed again:
+// taken among every row, as the choice once was, such rows are always the
+// oldest, and on a device with enough of them no file that is there got
+// its turn.
+func (d *DB) ConfirmDue(folders []string, seenSince, before time.Time, cycle, limit int) (map[string]bool, error) {
+	out := map[string]bool{}
+	var under []string
+	var args []any
+	for _, f := range folders {
+		// The paths under a folder, by the index on the path: everything
+		// from the folder with its separator up to, and not with, the
+		// folder with the character after the separator.
+		lo := f
+		if !strings.HasSuffix(lo, string(filepath.Separator)) {
+			lo += string(filepath.Separator)
+		}
+		hi := lo[:len(lo)-1] + string(rune(filepath.Separator+1))
+		under = append(under, `(path >= ? AND path < ?)`)
+		args = append(args, lo, hi)
+	}
+	if len(under) == 0 {
+		return out, nil
+	}
+	where := `(` + strings.Join(under, ` OR `) + `) AND last_seen >= ? AND (cap <> '' OR chunks <> '')`
+	args = append(args, seenSince.Unix())
 	var n int
-	if err := d.db.QueryRow(`SELECT COUNT(*) FROM scan`).Scan(&n); err != nil {
+	if err := d.db.QueryRow(`SELECT COUNT(*) FROM scan WHERE `+where, args...).Scan(&n); err != nil {
 		return nil, err
+	}
+	if n == 0 {
+		return out, nil
 	}
 	take := max(1, (n+cycle-1)/cycle)
 	if take > limit {
 		take = limit
 	}
-	rows, err := d.db.Query(`SELECT path FROM scan WHERE last_confirmed < ? AND (cap <> '' OR chunks <> '') ORDER BY last_confirmed ASC, path ASC LIMIT ?`, before.Unix(), take)
+	rows, err := d.db.Query(`SELECT path FROM scan WHERE `+where+` AND last_confirmed < ? ORDER BY last_confirmed ASC, path ASC LIMIT ?`, append(args, before.Unix(), take)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]bool{}
 	for rows.Next() {
 		var p string
 		if err := rows.Scan(&p); err != nil {

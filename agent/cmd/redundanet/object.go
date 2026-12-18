@@ -117,7 +117,7 @@ func newEngine(ctx context.Context, rc *runtimeConfig, timeout time.Duration) (*
 	spool := filepath.Join(rc.dataDir, "spool")
 	_ = os.MkdirAll(spool, 0o700)
 	e, err := engine.New(engine.Config{Network: rc.state.Network, Member: rc.state.Member, Secret: rc.state.MemberSecret, Device: dev, Cert: &rc.state.Certificate,
-		Manifest: rc.current, Client: shareproto.NewClient(ep.OpenStream), DB: db, SpoolDir: spool, Timeout: timeout, Log: rc.log})
+		Manifest: rc.current, Client: shareproto.NewClient(ep.OpenStream), DB: db, SpoolDir: spool, Timeout: timeout, NoPath: ep.NoPath, Log: rc.log})
 	if err != nil {
 		_ = ep.Close()
 		_ = db.Close()
