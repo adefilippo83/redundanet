@@ -7,6 +7,11 @@
 // a directory could not be read, since a partial reachable set would
 // delete live data. The servers add the rest of the invariant: the 7-day
 // immunity on their own clocks, and the 30-day tombstone window.
+//
+// A root references what its index names and what its note names: the
+// note carries the changes a device's buckets wait with (RFC 0003), and
+// until they are folded into a snapshot nothing else names their objects.
+// A note that is not read is a root that is not read: nothing is deleted.
 package cleanup
 
 import (
@@ -23,6 +28,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
+	"github.com/adefilippo83/redundanet/agent/internal/tail"
 )
 
 // Grid is what the job needs of the engine: reads for the walk, the
@@ -173,8 +179,11 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		}
 	}
 	// The reachable set: every object any root references, through the
-	// index, the snapshots, the directories, the files and their chunks.
+	// index, the snapshots, the directories, the files and their chunks,
+	// and through the root's note.
 	reachable := map[object.StorageIndex]bool{}
+	walked := map[object.StorageIndex]bool{}
+	noted := 0
 	add := func(capStr string) error {
 		rc, err := object.ParseReadCap(capStr)
 		if err != nil {
@@ -192,6 +201,25 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			return fail(fmt.Errorf("%w: the root of device %s does not open with this member's key", ErrUnreadable, v.Device.Short()))
 		}
 		rep.Roots++
+		// What the note names, whichever device of the member wrote the
+		// root: the objects of changes that wait for a fold, and listings
+		// that are walked as a snapshot's top is.
+		objects, listings, err := tail.Names(v.Root.Note)
+		if err != nil {
+			return fail(fmt.Errorf("%w: the note in the root of device %s: %v", ErrUnreadable, v.Device.Short(), err))
+		}
+		before := len(reachable)
+		for _, c := range objects {
+			if err := add(c); err != nil {
+				return fail(fmt.Errorf("%w: the note in the root of device %s: %v", ErrUnreadable, v.Device.Short(), err))
+			}
+		}
+		for _, c := range listings {
+			if err := walk(ctx, cfg.Grid, c, reachable, walked); err != nil {
+				return fail(fmt.Errorf("%w: a listing the note in the root of device %s names: %v", ErrUnreadable, v.Device.Short(), err))
+			}
+		}
+		noted += len(reachable) - before
 		if v.Root.IndexCap == "" {
 			continue
 		}
@@ -203,12 +231,15 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			return fail(fmt.Errorf("%w: index of device %s: %v", ErrUnreadable, v.Device.Short(), err))
 		}
 		for _, snap := range x.Snapshots {
-			if err := walk(ctx, cfg.Grid, snap.Top, reachable); err != nil {
+			if err := walk(ctx, cfg.Grid, snap.Top, reachable, walked); err != nil {
 				return fail(fmt.Errorf("%w: snapshot %s of device %s: %v", ErrUnreadable, snap.ID, v.Device.Short(), err))
 			}
 		}
 	}
 	rep.Reachable = len(reachable)
+	if noted > 0 {
+		lg.Info("the roots' notes name objects", "objects", noted)
+	}
 
 	// What the grid holds, minus what is reachable or already tombstoned.
 	listing, err := cfg.Grid.ListObjects(ctx)
@@ -358,16 +389,20 @@ func fetchIndex(ctx context.Context, g Grid, capStr string) (*snapshot.Index, er
 }
 
 // walk adds a directory object and everything below it. A directory
-// already reached is not read again: unchanged folders share their
-// objects across snapshots, which is what keeps the walk small.
-func walk(ctx context.Context, g Grid, capStr string, reachable map[object.StorageIndex]bool) error {
+// already walked is not read again: unchanged folders share their
+// objects across snapshots, which is what keeps the walk small. What was
+// walked is kept apart from what was reached: an object reached as a
+// file's bytes, or as one a note names, is still read when a listing
+// names it as a folder.
+func walk(ctx context.Context, g Grid, capStr string, reachable, walked map[object.StorageIndex]bool) error {
 	rc, err := object.ParseReadCap(capStr)
 	if err != nil {
 		return err
 	}
-	if reachable[rc.Key.StorageIndex()] {
+	if walked[rc.Key.StorageIndex()] {
 		return nil
 	}
+	walked[rc.Key.StorageIndex()] = true
 	reachable[rc.Key.StorageIndex()] = true
 	var buf bytes.Buffer
 	if err := g.Get(ctx, rc, &buf, nil); err != nil {
@@ -380,7 +415,7 @@ func walk(ctx context.Context, g Grid, capStr string, reachable map[object.Stora
 	for _, en := range d.Entries {
 		switch en.Kind {
 		case snapshot.KindDir:
-			if err := walk(ctx, g, en.Cap, reachable); err != nil {
+			if err := walk(ctx, g, en.Cap, reachable, walked); err != nil {
 				return err
 			}
 		case snapshot.KindFile:

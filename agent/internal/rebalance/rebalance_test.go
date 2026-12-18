@@ -634,3 +634,116 @@ func TestAConversionKeepsABackupPublishedMeanwhile(t *testing.T) {
 		t.Fatalf("restore of the third snapshot: %+v %v", rep, err)
 	}
 }
+
+// A bucket is a set of the device, and its snapshots are converted like
+// any other: the listings keep their version and every object keeps its
+// record, under the new encoding.
+func TestAConversionConvertsABucket(t *testing.T) {
+	g, e, laptop, db := newGrid(t)
+	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Minute)
+	defer cancel()
+	put := func(b []byte) string {
+		t.Helper()
+		rc, err := e.Put(ctx, bytes.NewReader(b), int64(len(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rc.String()
+	}
+	listing := func(entries ...snapshot.Entry) string {
+		t.Helper()
+		b, err := snapshot.NewBucketDirectory(entries).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return put(b)
+	}
+	named := func(name string, en snapshot.Entry) snapshot.Entry {
+		en.Name, en.UTF8 = snapshot.MakeName(name)
+		return en
+	}
+	meta := func(etag string) *snapshot.ObjectMeta {
+		return &snapshot.ObjectMeta{ETag: etag, Modified: g.clock().UnixNano(), Type: "application/octet-stream", User: map[string]string{"owner": "mae"}}
+	}
+	// The bucket "laptop" under 2-of-4: an object in one piece, one in two
+	// chunks, one kept in its entry.
+	pack := bytes.Repeat([]byte("pack"), 20000)
+	c1, c2 := bytes.Repeat([]byte("one"), 30000), bytes.Repeat([]byte("two"), 30000)
+	data := listing(
+		named("pack-1", snapshot.Entry{Kind: snapshot.KindFile, Size: int64(len(pack)), Cap: put(pack), Object: meta("e1")}),
+		named("pack-2", snapshot.Entry{Kind: snapshot.KindFile, Size: int64(len(c1) + len(c2)), Chunks: []string{put(c1), put(c2)}, Object: meta("e2-2")}))
+	bucket := listing(
+		named("config", snapshot.Entry{Kind: snapshot.KindFile, Size: 5, Inline: []byte("hello"), Object: meta("e3")}),
+		named("data", snapshot.Entry{Kind: snapshot.KindDir, Cap: data, Entries: 2, Bytes: int64(len(pack) + len(c1) + len(c2))}))
+	top := listing(named("laptop", snapshot.Entry{Kind: snapshot.KindDir, Cap: bucket, Entries: 3}))
+	hd := head.New(head.Config{Engine: e, Member: laptop.key, Device: laptop.dev.ID(), Now: g.clock, Log: g.log})
+	at := g.clock()
+	if _, err := hd.Publish(ctx, func(x *snapshot.Index) error {
+		x.Snapshots = append(x.Snapshots, snapshot.Snapshot{ID: "state-1", Started: at, Finished: at, Set: "s3:laptop", Folders: []string{"laptop"}, Top: top, Files: 3})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	m2 := *g.manifest()
+	m2.Network.Encoding = manifest.Encoding{K: 2, N: 3}
+	m2.Network.EncodingTransition = &manifest.Transition{From: manifest.Encoding{K: 2, N: 4}, To: manifest.Encoding{K: 2, N: 3}, Deadline: g.clock().Add(30 * 24 * time.Hour).UTC().Format("2006-01-02")}
+	g.setManifest(&m2)
+	st, err := Run(ctx, Config{Grid: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Manifest: g.manifest, SpoolDir: t.TempDir(), Head: hd, Now: g.clock, Log: g.log})
+	// Three listings and three objects were stored again; the object kept
+	// in its entry has none.
+	if err != nil || st.Done != 1 || st.Snapshots != 1 || st.Objects != 6 {
+		t.Fatalf("conversion: %+v %v", st, err)
+	}
+	x, _, err := hd.Read(ctx)
+	if err != nil || len(x.Snapshots) != 1 || x.Snapshots[0].Top == top || x.Snapshots[0].Set != "s3:laptop" {
+		t.Fatalf("the index after the conversion: %+v %v", x, err)
+	}
+	encoding := func(capStr string) int {
+		t.Helper()
+		d, err := e.Describe(ctx, mustCap(t, capStr))
+		if err != nil {
+			t.Fatalf("describe: %v", err)
+		}
+		return int(d.N)
+	}
+	snap := &x.Snapshots[0]
+	if encoding(snap.Top) != 3 {
+		t.Fatal("the top is still under the old encoding")
+	}
+	// Every listing is still a bucket's, and every object has its record.
+	en, d, err := restore.Browse(ctx, e, snap, []string{"laptop"})
+	if err != nil || d == nil || d.Version != snapshot.BucketEntryVersion || encoding(en.Cap) != 3 {
+		t.Fatalf("the bucket's listing: %+v %v", d, err)
+	}
+	if o := d.Find("config").Object; o == nil || o.ETag != "e3" || o.User["owner"] != "mae" || string(d.Find("config").Inline) != "hello" {
+		t.Fatalf("the small object's record: %+v", o)
+	}
+	en, d, err = restore.Browse(ctx, e, snap, []string{"laptop", "data"})
+	if err != nil || d == nil || d.Version != snapshot.BucketEntryVersion || encoding(en.Cap) != 3 {
+		t.Fatalf("the folder's listing: %+v %v", d, err)
+	}
+	p1, p2 := d.Find("pack-1"), d.Find("pack-2")
+	if p1.Object == nil || p1.Object.ETag != "e1" || p2.Object == nil || p2.Object.ETag != "e2-2" || len(p2.Chunks) != 2 {
+		t.Fatalf("the objects' records: %+v %+v", p1, p2)
+	}
+	for _, c := range append([]string{p1.Cap}, p2.Chunks...) {
+		if encoding(c) != 3 {
+			t.Fatal("an object of the bucket is still under the old encoding")
+		}
+	}
+	// And it is written out as it was.
+	target := t.TempDir()
+	rep, err := restore.Restore(ctx, e, snap, nil, target, restore.Options{})
+	if err != nil || rep.Files != 3 || len(rep.Exceptions) != 0 {
+		t.Fatalf("restore after the conversion: %+v %v", rep, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(target, "laptop", "data", "pack-2")); err != nil || !bytes.Equal(b, append(append([]byte{}, c1...), c2...)) {
+		t.Fatalf("the object in chunks, written out: %d bytes, %v", len(b), err)
+	}
+	// A second run finds nothing left.
+	st, err = Run(ctx, Config{Grid: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Manifest: g.manifest, SpoolDir: t.TempDir(), Head: hd, Now: g.clock, Log: g.log})
+	if err != nil || st.Objects != 0 || st.Done != 1 {
+		t.Fatalf("the second conversion: %+v %v", st, err)
+	}
+}

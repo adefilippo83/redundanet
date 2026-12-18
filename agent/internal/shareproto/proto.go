@@ -84,6 +84,15 @@ type Request struct {
 	// Action names what an act asks for; the device decides which names
 	// it knows.
 	Action string `cbor:"action,omitempty"`
+	// Paged says the asker of get-roots reads the answer in pages: it may
+	// end before the member's last device with More set, and the asker
+	// asks again with AfterDevice, the last device it was given. A server
+	// of a version before the fields does not see them and answers with
+	// every root in one message, More unset: the old answer is the one
+	// page. A server that knows them answers an asker that does not set
+	// Paged the old way.
+	Paged       bool         `cbor:"paged,omitempty"`
+	AfterDevice identity.Key `cbor:"after_device"`
 }
 
 // Response answers a request; for put it precedes the blocks and a second
@@ -100,7 +109,7 @@ type Response struct {
 	Presence   *Presence                `cbor:"presence,omitempty"`   // has, delete
 	Roots      []*RootEnvelope          `cbor:"roots,omitempty"`      // get-roots
 	Objects    []ListedObject           `cbor:"objects,omitempty"`    // list
-	More       bool                     `cbor:"more"`                 // list: another page follows
+	More       bool                     `cbor:"more"`                 // list, and get-roots in pages: another page follows
 	Body       []byte                   `cbor:"body,omitempty"`       // view: the device's answer, as the two agents agreed to encode it
 }
 
@@ -114,6 +123,17 @@ type ListedObject struct {
 
 // ListPage bounds a list answer.
 const ListPage = 1000
+
+// RootsPageBytes bounds a page of roots: half of what a message may be.
+// A root carries a note, which the changes a device's buckets wait with
+// can fill to some tens of kilobytes (RFC 0003), so the roots of a
+// member's devices no longer fit one message whatever their number. A
+// page always holds one root, and one root is never more than a message:
+// it arrived in one.
+const RootsPageBytes = maxMessage / 2
+
+// maxRootPages stops an asker that a server keeps answering "more".
+const maxRootPages = 100000
 
 // Presence is what a server holds of an object.
 type Presence struct {

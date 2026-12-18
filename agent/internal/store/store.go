@@ -1115,6 +1115,36 @@ func (s *Store) Roots(member identity.Key) ([]RootRecord, error) {
 	return out, rows.Err()
 }
 
+// RootsPage returns the highest root of the member's devices that come
+// after a device, in the order of their keys, and whether more follow. A
+// page holds roots until the next one would take it past budget bytes of
+// envelopes, and always one. The zero key is before every device.
+func (s *Store) RootsPage(member, after identity.Key, budget int) ([]RootRecord, bool, error) {
+	rows, err := s.db.Query(`SELECT r.device, r.version, r.envelope FROM roots r
+		JOIN (SELECT device, MAX(version) AS v FROM roots WHERE member = ? AND device > ? GROUP BY device) m
+		ON r.device = m.device AND r.version = m.v WHERE r.member = ? ORDER BY r.device`, member[:], after[:], member[:])
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var out []RootRecord
+	size := 0
+	for rows.Next() {
+		r := RootRecord{Member: member}
+		var dev []byte
+		if err := rows.Scan(&dev, &r.Version, &r.Envelope); err != nil {
+			return nil, false, err
+		}
+		if len(out) > 0 && size+len(r.Envelope) > budget {
+			return out, true, nil
+		}
+		copy(r.Device[:], dev)
+		out = append(out, r)
+		size += len(r.Envelope)
+	}
+	return out, false, rows.Err()
+}
+
 // ---- census ----
 
 // CensusEntry is one complete share as the hub's collector records it.

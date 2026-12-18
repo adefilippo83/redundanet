@@ -2,6 +2,7 @@ package shareproto
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -289,14 +290,38 @@ func (c *Client) Revoke(ctx context.Context, peer identity.Key, r *identity.Sign
 	return nil
 }
 
-// GetRoots lists the member's device roots a server holds.
+// GetRoots lists the member's device roots a server holds, page by page.
+// A server of a version before the pages answers with every root at once
+// and says nothing of more, so its answer is the one page. The roots are
+// all of them or an error: an answer that stopped part of the way is not
+// a server's answer, since a root it left out would count as one the
+// server does not hold.
 func (c *Client) GetRoots(ctx context.Context, peer identity.Key, member identity.Key) ([]*RootEnvelope, error) {
-	st, resp, err := c.exchange(ctx, peer, &Request{Type: TypeGetRoots, Member: member})
-	if err != nil {
-		return nil, err
+	var out []*RootEnvelope
+	var after identity.Key
+	for page := 0; ; page++ {
+		st, resp, err := c.exchange(ctx, peer, &Request{Type: TypeGetRoots, Member: member, Paged: true, AfterDevice: after})
+		if err != nil {
+			return nil, err
+		}
+		done(st)
+		out = append(out, resp.Roots...)
+		if !resp.More {
+			return out, nil
+		}
+		// The next page begins after the last device of this one. A page
+		// that does not move on would be asked for without end.
+		next := after
+		for _, e := range resp.Roots {
+			if e != nil && next.Less(e.Device) {
+				next = e.Device
+			}
+		}
+		if next == after || page >= maxRootPages {
+			return nil, errors.New("shareproto: the server's pages of roots do not move on")
+		}
+		after = next
 	}
-	done(st)
-	return resp.Roots, nil
 }
 
 // Delete delivers a delete token to a server; the presence answers what
