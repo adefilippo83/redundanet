@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -143,5 +144,32 @@ func writeFile(path string, b []byte, mode os.FileMode) error {
 	if err := os.WriteFile(tmp, b, mode); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return replace(os.Rename, fileInUse, replaceWait, tmp, path)
+}
+
+// replaceWait is how long a rename into place is tried again while the
+// file it replaces is in use.
+const replaceWait = 2 * time.Second
+
+// replace renames a file into place over the one that is there. Windows
+// refuses that while anybody has the file open, and the agent and the
+// commands run beside it share a data directory: the agent has
+// manifest.sig open for a moment each time it looks whether a command
+// stored a newer revision, and a command reads what the agent stored. The
+// rename failed then, and of the list and its signature the first was
+// stored and the second was not. It is tried again until the file is
+// free, for as long as wait. A file that stays in use, and every other
+// failure, is the error it was.
+func replace(rename func(from, to string) error, inUse func(error) bool, wait time.Duration, tmp, path string) error {
+	pause := time.Millisecond
+	for start := time.Now(); ; {
+		err := rename(tmp, path)
+		if err == nil || !inUse(err) || time.Since(start) >= wait {
+			return err
+		}
+		time.Sleep(pause)
+		if pause < 64*time.Millisecond {
+			pause *= 2
+		}
+	}
 }
