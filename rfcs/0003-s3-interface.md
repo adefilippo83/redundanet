@@ -4,7 +4,7 @@ A backup tool that speaks S3 stores into RedundaNet through the agent on the
 same machine.
 
 - Status: Draft
-- Version: 1
+- Version: 2
 - Date: 2026-12-18
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
@@ -37,12 +37,16 @@ Two builds were tried on a test network with restic and rclone on 18
 December 2026. The second is this design, and its measurements are below.
 Nothing of it is released.
 
+Version 2 records the maintainer's answers to the eight questions version 1
+ended with. The first step is now two, each a release of its own, and one
+command went into another.
+
 ## Who it is for, and what it is not
 
 It is for a member who already backs up with restic, or copies with rclone,
 and wants those copies on the network: encrypted on their machine, spread
 over other members' servers, repaired without them. Other tools that write
-to S3 come later, each after it has been tried.
+to S3 come later, each after it has been tried. Kopia is the next.
 
 It is not an object store for applications. Every object is encrypted,
 coded and sent to several servers before the client hears "OK", so a small
@@ -90,16 +94,15 @@ endpoint. The tool makes its bucket itself.
 
 | Command | What it does |
 | --- | --- |
-| `redundanet s3 on [--addr 127.0.0.1:4471]`, `s3 off` | The interface on or off, kept with the agent's settings. Off closes the port; the buckets stay on the network and in `restore list`. |
-| `redundanet s3 status` | The address, and for each bucket its keys, its bytes and its last change; how many changes wait for a fold, and when the last fold was. |
+| `redundanet s3 on [--addr 127.0.0.1:4471]`, `s3 off` | The interface on or off, kept with the agent's settings and not a flag of the service. When the port is taken, `on` says so and names `--addr`. Off closes the port; the buckets stay on the network and in `restore list`. |
+| `redundanet s3 status` | The address, and for each bucket its keys, its bytes and its last change; how many changes wait for a fold, and when the last fold was; whether a cleanup waits for `--force`. |
 | `redundanet s3 key [--new]` | The key pair. `--new` replaces it. |
-| `redundanet s3 history BUCKET` | The earlier states the bucket keeps. |
-| `redundanet s3 keep BUCKET --days N` | How many days of history this bucket keeps. |
+| `redundanet s3 history BUCKET [--days N]` | The earlier states the bucket keeps. `--days` sets for how many days it keeps them, as `backup retention --days` does for backups. |
 | `redundanet s3 copy BUCKET NEW [--at STATE] [--device DEVICE]` | A new bucket that is an earlier state of one, or a bucket of another device of the member. No bytes move. |
 | `redundanet s3 set-back BUCKET --at STATE` | The bucket becomes what it was at that state. |
 
-The command names are a proposal (question 5). The trial had none of them:
-it took a flag on `redundanet agent` and requests of its own.
+The trial had none of these commands: it took a flag on `redundanet agent`
+and requests of its own.
 
 restic still encrypts with its own password, and RedundaNet encrypts what
 restic sends once more. The recovery phrase brings the bucket back on a new
@@ -232,8 +235,8 @@ the member, finds it.
 - A listing of a bucket carries entry version 2, which is version 1 plus
   that field. A listing of a backup stays version 1, byte for byte, so an
   unchanged folder still costs nothing. The trial put the field into
-  version 1 as an optional one; a version of its own says more clearly to
-  an older agent why it stops (question 3).
+  version 1 as an optional one. With a version of its own an older agent
+  says why it stops, and it stops at an empty bucket too.
 - What a client says about the body is checked before the object is named:
   the SHA-256 the request was signed for, `Content-MD5`, and a checksum
   sent after the body (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256). A body
@@ -335,7 +338,7 @@ then no device of the member reads any root: backups stop for all of them.
 So the storage server answers a member's roots in pages, the way it already
 answers the list of a member's shares: the request says after which device
 to go on, and the answer says whether more follows. A server that does not
-know the paged request is asked the old way. This is part of step 1, and it
+know the paged request is asked the old way. This is part of step 2, and it
 is not built.
 
 ### The requests
@@ -384,21 +387,25 @@ What an older agent would do wrong is on the device that has the buckets:
 its backup run writes the root without the note, which drops the waiting
 changes, and it thins a bucket's snapshots by the backup's retention.
 
-So the work ships as two releases.
+So the work ships as three releases, each on every device before the next.
 
-1. **Every device reads it.** The head, with the note carried and the
-   refusal to publish over a root it cannot open; entry version 2, read and
-   not yet written; retention that leaves `s3:` sets alone; a cleanup that
-   counts what notes name; conversion and restore of bucket sets; the paged
-   roots. No interface. On a network without buckets nothing differs: a
-   root without a note encodes as it does today.
-2. **The interface**, off until `redundanet s3 on`.
+1. **One writer of the root.** The head: a backup run and a conversion
+   publish through it, every root carries the note that was found, and
+   nothing is published over a root that does not open. Nothing else
+   changes, so a fault that shows after it is a fault in it.
+2. **Every device reads it.** Entry version 2, read and not yet written;
+   retention that leaves `s3:` sets alone; a cleanup that counts what notes
+   name; conversion and restore of bucket sets; the paged roots. No
+   interface. On a network without buckets nothing differs: a root without
+   a note encodes as it does today.
+3. **The interface**, off until `redundanet s3 on`: on the early channel
+   first, on the stable one four weeks later.
 
-The updater keeps one earlier binary, so a device on the second release
-rolls back to the first at worst, which carries the note. Going back by
-hand to an agent before the first, on a device that has buckets, is not
-supported: it loses the changes that wait, and in time it drops a bucket's
-snapshots by the backup's retention. The docs say so.
+The updater keeps one earlier binary, so a device on the third release
+rolls back to the second at worst, and both of the earlier ones carry the
+note. Going back by hand to an agent before the first, on a device that has
+buckets, is not supported: it loses the changes that wait, and in time it
+drops a bucket's snapshots by the backup's retention. The docs say so.
 
 Because a bucket is in the index from the moment it is made, with a listing
 of version 2, an older cleanup on another device of the member stops from
@@ -475,7 +482,9 @@ bounded at that size; a second real device.
   refused. This stopped the trial once, on a virtual machine whose clock
   had fallen behind.
 - **A cleanup still refuses to delete more than half** of what a member
-  holds without `--force`. Deleting one very large bucket can meet that.
+  holds without `--force`. Deleting one very large bucket can meet that,
+  about a week later, when the bucket's history has let go of it. `s3
+  status` and the page then say that `backup cleanup --force` is needed.
 
 ## Alternatives considered
 
@@ -496,31 +505,39 @@ bounded at that size; a second real device.
 
 Each ends with something that runs.
 
-1. **Every device reads it.** The first release above, with its docs and a
-   hard rule in `CLAUDE.md`: only `internal/head` writes a device's root,
-   and every root it writes carries the note. Exit: the gate on the three
-   systems; on a test network, a device on this release carries a note
-   through a backup run, a conversion and a cleanup, and the cleanup counts
-   what the note names; a member with forty devices and full notes reads
-   its roots; a device on the release before refuses its cleanup beside a
-   bucket and deletes nothing.
-2. **The interface, by command.** `internal/s3`, the `s3` commands, a page
+1. **One writer of the root.** `internal/head`, with a backup run and a
+   conversion publishing through it, and a hard rule in `CLAUDE.md`: only
+   `internal/head` writes a device's root, and every root it writes carries
+   the note. No format changes and nothing new travels. Exit: the gate on
+   the three systems; in a test, a backup run and a conversion that publish
+   at the same moment both keep their work; on a test network, a note that
+   another build wrote is still in the root after a backup run, a
+   conversion and a restart; then the release on every device of the live
+   network, with a scheduled backup and a restore test passed on each.
+2. **Every device reads it.** The second release above, with its docs.
+   Exit: on a test network the cleanup counts what a note names; a member
+   with forty devices and full notes reads its roots, and a storage server
+   on the release before is asked the old way; a device on a release
+   before this one refuses its cleanup beside a bucket that a trial build
+   made, and deletes nothing.
+3. **The interface, by command.** `internal/s3`, the `s3` commands, a page
    `docs/s3.md` and the changes to the CLI, backups, configuration and
    security pages, and three more hard rules: loopback only; "OK" only
    when the network holds the change; no bucket name or key on the status
-   page or in the bundle. Released on the early channel first. Exit, with
+   page or in the bundle. Released on the early channel. Exit, with
    released binaries on a test network: the restic and rclone cycles above
    with current versions, from Linux, macOS and Windows; everything under
    "not tried" tried; the agent killed in the middle of each kind of
    change.
-3. **The page.** Buckets on the agent's page in its ten languages: what
-   each holds, the key pair, history, a copy, setting back. Exit: a member
-   sets up restic from the page alone.
-4. **The stable channel.** After the maintainer's own devices have run
+4. **The page.** Buckets on the agent's page in its ten languages: what
+   each holds, the key pair, history, a copy, setting back, and the word
+   when a cleanup waits for `--force`. Exit: a member sets up restic from
+   the page alone.
+5. **The stable channel.** After the maintainer's own devices have run
    restic against the early release for four weeks with a weekly `restic
    check --read-data` and no failure.
-5. **Later, each its own decision:** access from the LAN; other tools, each
-   after its own trial; listings in pages.
+6. **Later, each its own decision:** Kopia, after a trial of its own, and
+   other tools after theirs; access from the LAN; listings in pages.
 
 ## What this changes in RFC 0001
 
@@ -536,23 +553,18 @@ Each ends with something that runs.
   is added to the functional requirements; SFTP and the mount stay
   retired.
 
-## Questions for the maintainer
+## The questions of version 1, as decided
 
-1. **Two releases.** Is it right to ship what every device must read
-   first, and the interface in the release after? It costs a release and
-   makes going back safe.
-2. **The tail's limits.** 16 and 32 KiB, which made no write wait in the
-   trial, with the roots in pages as part of step 1? Or 8 and 16 KiB and
-   no pages, which bounds a member at about sixty devices that use the
-   interface at once?
-3. **Entry version 2** for a bucket's listings, or the optional field in
-   version 1 that the trial used? Both stop an older agent; the first says
-   why.
-4. **Port 4471**, next to the local API's 4470?
-5. **The commands** as in the table, and `s3 on` as a setting of the agent
-   and not a flag of the service?
-6. **History** as the trial thinned it: the last state of each hour for a
-   day, of each day for the days set?
-7. **The half rule of the cleanup** stays as it is for buckets, so that
-   deleting a very large one may need `--force`?
-8. **Which tool is third**, after restic and rclone?
+Version 1 ended with eight questions. The maintainer answered them on 18
+December 2026, and the text above follows the answers.
+
+| | Question | Decided |
+| --- | --- | --- |
+| 1 | Two releases, or one? | Three: the one writer of the root alone, then what every device must read, then the interface. A fault traces to one change, and going back is safe at every point. |
+| 2 | The tail's limits | 16 and 32 KiB, with a member's roots answered in pages. The pages are on every storage server before the interface reaches the stable channel. |
+| 3 | Entry version 2 for a bucket's listings, or an optional field in version 1? | Version 2. |
+| 4 | The port | 4471, next to the local API's 4470. `--addr` sets another. |
+| 5 | The commands | As in the table, with the interface a setting of the agent. `s3 keep` is gone: `s3 history BUCKET --days N` sets the days. |
+| 6 | History | The last state of each hour for a day, then of each day for the days set. |
+| 7 | The cleanup's half rule | Unchanged for buckets. `s3 status` and the page say when `backup cleanup --force` is needed. |
+| 8 | The third tool | Kopia, after a trial of its own. It writes many small files, which is where this design is weakest, and it has not been tried here. Tools that run on a NAS wait for the LAN step. |
