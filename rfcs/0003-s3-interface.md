@@ -94,7 +94,7 @@ endpoint. The tool makes its bucket itself.
 
 | Command | What it does |
 | --- | --- |
-| `redundanet s3 on [--addr 127.0.0.1:4471]`, `s3 off` | The interface on or off, kept with the agent's settings and not a flag of the service. When the port is taken, `on` says so and names `--addr`. Off closes the port; the buckets stay on the network and in `restore list`. |
+| `redundanet s3 on [--addr 127.0.0.1:4471]`, `s3 off` | The interface on or off, kept with the agent's settings and not a flag of the service. When the port is taken, `on` says so and names `--addr`. Off closes the port and folds what waits; the buckets stay on the network and in `restore list`. |
 | `redundanet s3 status` | The address, and for each bucket its keys, its bytes and its last change; how many changes wait for a fold, and when the last fold was; whether a cleanup waits for `--force`. |
 | `redundanet s3 key [--new]` | The key pair. `--new` replaces it. |
 | `redundanet s3 history BUCKET [--days N]` | The earlier states the bucket keeps. `--days` sets for how many days it keeps them, as `backup retention --days` does for backups. |
@@ -449,11 +449,13 @@ The second build is the design above, less what "Changed since" lists.
 place of an optional field; a bucket folded when it is made; a tail that is
 never longer than its hard limit; a taking over that is folded; a setting
 back that keeps what it replaced; the roots in pages; the commands. Entry
-version 2 and the roots in pages have been built and tried since, in step 2.
+version 2 and the roots in pages have been built and tried since, in step 2,
+and the rest in step 3.
 
 **Not tried at all:** a storage server off during writes; a current rclone;
 clients on Windows and macOS; a bucket of 100,000 keys or more; memory
-bounded at that size; a second real device.
+bounded at that size; a second real device. None of these was tried in
+step 3's build either: they are its exit, with released binaries.
 
 ## Limits, said plainly
 
@@ -546,8 +548,7 @@ Each ends with something that runs.
 
 ## Step 1 as built
 
-Merged on 18 December 2026. Not released: 3.0.64, of the same day, is
-the code of 3.0.63.
+Merged on 18 December 2026 and released the same day, in 3.0.65.
 
 - **`internal/head`** has two calls. `Read` gives the device's index as the
   storage servers hold it. `Publish` takes a change as a function: under
@@ -590,13 +591,11 @@ Tried:
   run, the trial build read the same note, and the object back, byte for
   byte.
 
-Not done: the release, and the part of the exit that is on the live
-network.
+Not recorded here: the part of the exit that is on the live network.
 
 ## Step 2 as built
 
-Built on 18 December 2026. Not released, and not to be before the release
-of step 1 is on every device.
+Merged on 18 December 2026 and released the same day, in 3.0.66.
 
 - **Entry version 2.** A listing has version 1 or version 2. Version 2 is
   version 1 plus one field on the entry of a file, `object`: the ETag, the
@@ -689,6 +688,114 @@ Not tried on the test network: the forty devices. Forty such roots there
 would stop the released agent of that member from reading its roots at
 all, which is what this step is for and why it is released before the
 interface.
+
+## Step 3 as built
+
+Built on 18 December 2026, on 3.0.66. Not merged and not released.
+
+- **`internal/s3`** is the interface: the requests and their signatures,
+  the tail and its fold, uploads in parts, history, a copy, a setting back
+  and a taking over, the restore test's pass, and the service that keeps
+  the setting, opens the port and answers the commands. The setting, the
+  address, the key pair and each bucket's history days are in `s3.json`
+  in the data directory, for the owner alone.
+- **`internal/head` holds the root for it.** While the interface is on,
+  the head reads the root once and keeps it; every change of the
+  interface, every fold and every backup run or conversion of the device
+  is a change to that one index, made one after the other, and a root
+  that gains a snapshot loses from its note what the snapshot now holds,
+  in the same write. No other package writes a root, as before.
+- **The commands** are those of the table above, over the local API,
+  which has no request that changes state by GET.
+- **A restore test reads the buckets** on a quarter of its time, and a
+  device with buckets and no backup set is tested by that pass alone.
+- **Three hard rules** are in `CLAUDE.md`, and the page `docs/s3.md` with
+  the changes to the other pages.
+
+What the design did not say, and the build decided:
+
+- **`s3 on` looks at the binary the agent kept from before its last
+  update.** A device put back to an agent older than 3.0.66 would not read
+  its buckets' listings and would thin their history by the backup's
+  retention. So `on` refuses while `redundanet.old` is older than 3.0.66
+  or does not say what it is, names the file, and writes no setting. A
+  device installed at 3.0.66 or later never has such a file.
+- **A long entry is wrapped.** The record of a change carries the entry
+  of its object. An entry over 1 KiB, which is an object of many chunks or
+  with much metadata, is stored as a listing of one entry, and the record
+  names that listing. The tail's form did not change: 3.0.66 counts what
+  such a record names as it counts any listing, and a test reads the note
+  with the code of step 2.
+- **Metadata is bounded.** More than 2 KB of the user's metadata, or 8 KB
+  of the headers that are kept, is `400 MetadataTooLarge`, before the body
+  is read.
+- **What a setting back replaces is kept in a set of its own,**
+  `s3:.kept.NAME`, for the bucket's history days. The bucket is folded
+  before the change, so that what it was is a snapshot, and after it,
+  before the command is answered, so that `history` shows both at once.
+- **A state being pointed at is pinned.** A copy or a setting back of an
+  earlier state names a tree that only that state's snapshot names. The
+  fold before a setting back thinned that very snapshot out when it was
+  the older one of its hour, and until the next root nothing named the
+  tree: a cleanup of another device at that moment could have taken it.
+  The first run on the test network showed it. Now the state stays in the
+  index until the change that names its tree is in a root, and a test runs
+  another device's cleanup after every root of a setting back and a copy.
+- **`s3 off` folds; a stop of the agent does not.** The interface may
+  stay off, and then the snapshots hold everything. When that fold cannot
+  be made, the interface is off all the same and the root goes on
+  carrying what waits, through backup runs, until it is on again.
+- **History days are the device's.** They are in `s3.json` and are not
+  taken over with a bucket: the new bucket has 7 until it is told.
+- **The allocation is asked for a new object and a new upload in parts,**
+  not for each part, a copy or a delete. The answer is kept for five
+  minutes.
+
+Tried:
+
+- The gate, with the race detector: 42 packages, none failed. Five tests
+  are skipped, the five that were before, each behind a variable of the
+  environment.
+- In tests on the engine's fake, 43 new ones: the requests and their
+  answers, signatures against known answers, bodies sent in chunks; a
+  tail that never passes 32 KiB, with a storage that fails in the middle;
+  a bucket folded when it is made; changes that go on during a fold;
+  uploads in parts through a fold and a restart; listings read as they
+  are needed; history by hour and by day; a copy, a setting back, a
+  taking over; a conversion from 2-of-4 to 2-of-3 with a bucket; a backup
+  run and a bucket in one root; the cleanup beside every state of it; the
+  interface on, off and on again, with a fold that cannot be made; every
+  address that is not loopback refused; a log read at its most talkative
+  after every kind of request and failure, with no bucket and no key in
+  it. The tests of `internal/s3` and `internal/head` pass on one processor
+  and on four.
+- On a test network of four storage servers at 2-of-4, with a build of
+  this branch on a virtual machine, restic 0.18.1 and rclone 1.60.1:
+
+| What | Result |
+| --- | --- |
+| Off, on, where it listens | Off after the install, no port. Beside a kept binary of 3.0.65, `on` refused and named the file. `0.0.0.0` and the machine's own address refused. On: the port on loopback only, the setting for the owner alone. The bucket of the second trial build, 11 keys and 60 MB, was read. |
+| restic: init, backup of 319 files and 28.7 MiB, check with every pack read, restore, second backup, forget and prune, check | All passed, the restore identical. Init 6 s, backup 55 s, check 34 s, restore 25 s, second backup 7 s. |
+| rclone: 319 files | Up in 44 s. Check: 319 matching. A second sync sends nothing. Back in 41 s, identical. |
+| The agent killed with 34 changes only in the tail | All there after the start. |
+| Killed in the middle of one upload of 30 MB | The object is not there, as for any upload that was not answered. Sent again in 93 s, the same SHA-256. |
+| Killed in the middle of an upload in parts | The open upload was read from the tail at the start; rclone ended it and sent the file again in 41 s, the same SHA-256. |
+| A stop with changes waiting | 0.02 s. Nothing folded, nothing lost. |
+| A copy of restic's bucket | 4 s. restic checked the copy with every pack read. |
+| 50 deletes, then a setting back to the state of that hour | 3.4 s. The 300 files were back, and `history` showed at once the state and what the bucket was when it was set back. A copy of what it was: 0.1 s, the 250 files. |
+| A backup run beside the buckets | Published, and the change that waited was kept. |
+| A restore test | Its pass read 27 objects of 4 buckets, 181 MB, all as stored, beside the 47 files of the backup sets. |
+| A new key pair | The old one was refused at once. |
+| `s3 off` with 3 changes waiting | Folded in 2.4 s; none waited at the next `on`. |
+| The log of it all | No line of the interface named a bucket or a key. |
+| The released 3.0.66 on that device afterwards | Listed the buckets, browsed one, and its cleanup, as a dry run, would delete nothing. |
+
+Not tried, which is the exit of this step and needs released binaries:
+clients on macOS and Windows; a current rclone; a storage server off
+during writes; a bucket of 100,000 keys or more, and memory at that size;
+a second real device, and a taking over on the test network; the agent
+killed in the middle of a fold, a copy, a setting back and the deletion
+of a bucket.
 
 ## What this changes in RFC 0001
 

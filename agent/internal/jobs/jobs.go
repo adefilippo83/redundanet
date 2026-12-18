@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -280,6 +281,11 @@ type Config struct {
 	// the backup runs and the conversion publish through, so neither
 	// drops what the other published. The runner makes one when nil.
 	Head *head.Head
+	// Buckets, when set, is the restore test's pass through the buckets
+	// of the S3 interface, for the time given: how many objects it read,
+	// how many came back as stored, their bytes, and what failed. A
+	// failure names a bucket and a key, as a file's names its path.
+	Buckets func(ctx context.Context, lasting time.Duration) (read, ok int, bytes int64, failed []string)
 }
 
 // Runner schedules and runs the jobs.
@@ -405,6 +411,31 @@ func (r *Runner) checkBudget(ctx context.Context) *Budget {
 	r.budget = b
 	r.mu.Unlock()
 	return b
+}
+
+// Allowed says whether the member's allocation has room, as a backup run
+// asks before it starts: the S3 interface asks it before it takes a
+// body. The measure is kept for five minutes.
+func (r *Runner) Allowed(ctx context.Context) error {
+	r.mu.Lock()
+	b := r.budget
+	r.mu.Unlock()
+	if b == nil || r.cfg.Now().Sub(b.At) > 5*time.Minute {
+		b = r.checkBudget(ctx)
+	}
+	if b != nil && b.Exhausted {
+		return fmt.Errorf("%w: %.1f of %d GB", ErrBudget, b.UsedGB, b.AllowedGB)
+	}
+	return nil
+}
+
+// CleanupWaits says the device's last cleanup refused to delete so large
+// a share of what the member holds, and waits for `backup cleanup
+// --force`.
+func (r *Runner) CleanupWaits() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastCleanup != nil && strings.HasPrefix(r.lastCleanup.Error, cleanup.ErrTooMuch.Error())
 }
 
 // SetSchedule changes the intervals and wakes the scheduler.
@@ -1186,6 +1217,16 @@ func saveCleanup(dir string, rep *cleanup.Report) error {
 }
 
 // verify is the unattended restore test on this device's latest snapshot.
+// hasBuckets says whether an index names a bucket.
+func hasBuckets(x *snapshot.Index) bool {
+	for i := range x.Snapshots {
+		if s := &x.Snapshots[i]; snapshot.IsBucketSet(s.Set) && !snapshot.IsHiddenSet(s.Set) && len(s.Folders) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Runner) verify(ctx context.Context) {
 	r.mu.Lock()
 	if r.handingOver {
@@ -1236,6 +1277,7 @@ func (r *Runner) verify(ctx context.Context) {
 		// through everything in walkWithin.
 		var v *restore.Verification
 		told := Tested{}
+		bucketsOnly := false
 		err := restore.ErrNothingToWalk
 		if len(snaps) > 0 {
 			v, err = restore.Walk(ctx, r.cfg.Engine, r.cfg.DB, snaps, restore.WalkOptions{Min: verifyFiles, For: lasting,
@@ -1247,16 +1289,21 @@ func (r *Runner) verify(ctx context.Context) {
 			// device that has only buckets has none, and nothing to test
 			// this way.
 			snap := d.Index.LatestBackup()
-			if snap == nil {
+			switch {
+			case snap != nil:
+				v, err = restore.Verify(ctx, r.cfg.Engine, snap, verifyFiles, r.cfg.Now())
+				told.Files, told.Bytes = snap.Files, snap.Bytes
+				r.mu.Lock()
+				if r.file.Find(snap.Set) == nil && v != nil {
+					v.Tested = 0 // the snapshot's set was removed since: none of the sets the device has
+				}
+				r.mu.Unlock()
+			case r.cfg.Buckets != nil && hasBuckets(d.Index):
+				// Buckets and no backup: the test is the buckets' pass.
+				v, err, bucketsOnly = &restore.Verification{At: r.cfg.Now()}, nil, true
+			default:
 				continue
 			}
-			v, err = restore.Verify(ctx, r.cfg.Engine, snap, verifyFiles, r.cfg.Now())
-			told.Files, told.Bytes = snap.Files, snap.Bytes
-			r.mu.Lock()
-			if r.file.Find(snap.Set) == nil && v != nil {
-				v.Tested = 0 // the snapshot's set was removed since: none of the sets the device has
-			}
-			r.mu.Unlock()
 		} else if v != nil {
 			told.Walk = r.coverage(snaps)
 			// A walk did not begin after the test that tells of it. A
@@ -1269,6 +1316,19 @@ func (r *Runner) verify(ctx context.Context) {
 				told.Walk.Since = at
 			}
 			told.Files, told.Bytes = told.Walk.Files, told.Walk.Bytes
+		}
+		if v != nil && r.cfg.Buckets != nil && hasBuckets(d.Index) {
+			// A bucket has no records of a scan to walk by. Its pass reads
+			// on from where the last test stopped, each object whole, on a
+			// quarter of the test's time.
+			read, ok, size, failed := r.cfg.Buckets(ctx, lasting/4)
+			v.Sampled += read
+			v.Verified += ok
+			v.Bytes += size
+			v.Failed = append(v.Failed, failed...)
+			if bucketsOnly && read == 0 && len(failed) == 0 {
+				continue // buckets with no object in them: nothing was tested
+			}
 		}
 		r.mu.Lock()
 		if (err != nil || (v != nil && len(v.Failed) > 0)) && r.handedOver(mark) {

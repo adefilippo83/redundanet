@@ -110,7 +110,18 @@ redundanet restore browse DEVICE SNAPSHOT [PATH]
 redundanet restore start DEVICE SNAPSHOT [PATH] --to DIR [--overwrite]
 redundanet restore status
 ```
-Restore from the running agent. `list` shows every device's snapshots from the servers' roots. `browse` lists a directory without fetching what is not asked for. `start` restores a snapshot or a path under it into `DIR`, in the background; `--overwrite` replaces files that exist. `status` reports progress, the result and each exception.
+Restore from the running agent. `list` shows every device's snapshots from the servers' roots, the buckets of the S3 interface among them as sets named `s3:NAME`. `browse` lists a directory without fetching what is not asked for. `start` restores a snapshot or a path under it into `DIR`, in the background; `--overwrite` replaces files that exist. `status` reports progress, the result and each exception.
+
+```
+redundanet s3 on [--addr 127.0.0.1:4471]
+redundanet s3 off
+redundanet s3 status
+redundanet s3 key [--new]
+redundanet s3 history BUCKET [--days N]
+redundanet s3 copy BUCKET NEW [--at STATE] [--device DEVICE]
+redundanet s3 set-back BUCKET --at STATE
+```
+The S3 interface of the running agent, for tools that store to S3 such as restic and rclone ([s3.md](s3.md)). `on` starts it on a loopback address of this machine, `127.0.0.1:4471` unless `--addr` gives another (an address that is not loopback is refused), and prints the address and the device's key pair, made the first time; the setting is kept, so the interface comes back with the agent. It refuses while the earlier binary the updater keeps beside the agent is older than 3.0.66, and names the file to remove. `off` closes the port and folds what waits into the buckets' snapshots; the buckets stay on the network. `status` shows the address, each bucket's keys, bytes, last change and history days, the changes that wait for a fold, the last fold, and whether a cleanup waits for `--force`. `key` prints the key pair, `--new` replaces it at once. `history` lists a bucket's earlier states and with `--days` sets for how many days it keeps one a day (7 unless set, 1 to 3650). `copy` makes the bucket `NEW` from `BUCKET` as it is, as it was at a state with `--at`, or from another device of yours with `--device` and that device's key; no bytes move. `set-back` makes a bucket what it was at a state and keeps what it was until then for its history days. `copy` and `set-back` need the interface on.
 
 ```
 redundanet update check [--channel early]

@@ -1,0 +1,909 @@
+// Package s3 is the agent's S3 interface (RFC 0003): a server on a
+// loopback address that S3 clients such as restic and rclone write to,
+// which keeps what they write on the network as the agent's own backups
+// are kept.
+//
+// A bucket is a pointer to a tree of folder listings that never change
+// once written, as a backup's snapshot is, plus a short tail of changes
+// that are not in the tree yet. An object's bytes are stored first; its
+// name then goes into the tail, which travels in the note of the device's
+// root record, and the client is told OK when a majority of the storage
+// servers hold that root. Nothing is answered OK before that, and nothing
+// is kept on the device's disk for later.
+//
+// The tail is kept short: when it fills, or when the buckets have been
+// quiet for a while, a fold writes the listings that changed and lists a
+// new snapshot of each changed bucket in the device's index, in the
+// background, while changes go on. Nothing is done at a stop: the root
+// carries the tail, and the next start reads it.
+//
+// The root has one writer on the device, the head, which backup runs and
+// conversions publish through as well. The interface holds it while it
+// is on.
+package s3
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/head"
+	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/object"
+	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
+	"github.com/adefilippo83/redundanet/agent/internal/tail"
+)
+
+// Config wires a gateway.
+type Config struct {
+	Engine engine.Engine
+	// Head is the device's root: the one the backup runs and the
+	// conversions of this process publish through.
+	Head   *head.Head
+	Member identity.Key
+	Device identity.Key
+	// Access and Secret are the one key pair the gateway takes, until
+	// SetKeys names another.
+	Access, Secret string
+	// DataDir keeps the listings read from the network and where the
+	// read-back test stopped.
+	DataDir string
+	// History is for how many days a bucket keeps its earlier states: the
+	// newest, the last of each hour for a day, and the last of each day
+	// for that many. Nil, or a number that is not positive, is
+	// DefaultHistoryDays.
+	History func(bucket string) int
+	// SoftTail is how long the note in the root gets before a fold begins
+	// in the background, and HardTail what it never passes: a write that
+	// would pass it waits for the fold. Zero is the limits of RFC 0003;
+	// a test sets smaller ones.
+	SoftTail, HardTail int
+	// Quiet is how long the buckets go without a change before what waits
+	// in the tail is folded, and MaxAge how old a change in it gets at most.
+	Quiet  time.Duration
+	MaxAge time.Duration
+	// ChunkSize is how much of a body is stored as one object: the body is
+	// read at the pace the network takes it, one chunk at a time.
+	ChunkSize int64
+	// MemEntries is how many names the buckets hold in memory before the
+	// folders used longest ago are dropped from it, and CacheBytes how
+	// much of the disk their listings may take.
+	MemEntries int
+	CacheBytes int64
+	// Budget, when set, refuses a write for a used-up allocation.
+	Budget func(ctx context.Context) error
+	Log    *slog.Logger
+	Now    func() time.Time
+}
+
+// DefaultHistoryDays is for how many days a bucket keeps its earlier
+// states unless another number was set for it.
+const DefaultHistoryDays = 7
+
+var (
+	errQuota = errors.New("the member's allocation is used up")
+	// errStale ends a fold whose buckets were read again meanwhile.
+	errStale = errors.New("s3: the buckets were read again while the fold wrote; it is made again")
+)
+
+type bucket struct {
+	name    string
+	root    *node
+	created time.Time
+	changed bool   // differs from its newest snapshot
+	sent    int64  // bytes of objects stored since then
+	top     string // the top listing of its newest snapshot, "" before the first
+	last    time.Time
+	// keep says the bucket was set back since its newest snapshot was
+	// written: the next fold keeps that snapshot for the history days.
+	keep bool
+}
+
+// state is the buckets and the uploads in progress as the index and the
+// tail make them. It is built aside and put in place whole, so a request
+// that reads never sees one half made.
+type state struct {
+	buckets map[string]*bucket
+	gone    map[string]bool // buckets deleted since the last fold
+	uploads map[string]*multipart
+	upVer   uint64 // counts the changes to the uploads
+	upSaved uint64 // upVer of the uploads the index holds
+	upTop   string // the top listing of the uploads' snapshot
+}
+
+func newState() *state {
+	return &state{buckets: map[string]*bucket{}, gone: map[string]bool{}, uploads: map[string]*multipart{}}
+}
+
+// Gateway is the buckets of one device.
+type Gateway struct {
+	cfg   Config
+	log   *slog.Logger
+	cache *diskCache
+	keys  atomic.Pointer[Keys]
+	// pins counts, by snapshot id, the pointers being made to a state
+	// (see pin). Under mu.
+	pins map[string]int
+
+	load sync.Mutex // one reading of the state at a time
+	mu   sync.Mutex // everything below
+	*state
+	// held is the device's root while the buckets are in memory. loaded
+	// says the state was read. stale says another part of the agent
+	// rewrote a bucket's snapshot: the committer reads the state again
+	// before it changes anything.
+	held   *head.Held
+	loaded bool
+	stale  bool
+	closed bool
+	epoch  uint64 // counts the readings
+	// journal is the tail: the changes no snapshot holds yet, and sizes
+	// what each takes of it before it is compressed. While a fold writes
+	// its root, cut is how many of them the new index holds.
+	journal []record
+	sizes   []int
+	cut     int
+	noteLen int       // the length of the note last made
+	changed time.Time // when the newest change was made
+	failed  time.Time // when a fold last failed
+	folded  time.Time // when a fold last completed
+	// folding says a fold is at work; done is closed when it ends.
+	folding bool
+	done    chan struct{}
+	entries int // names in memory, about
+	clock   uint64
+	// lastRefused is when a refused request was last noted in the log.
+	lastRefused time.Time
+
+	queue chan *pending
+	sem   chan struct{}
+	stats stats
+}
+
+type pending struct {
+	rec  record
+	size int
+	done chan *apiError
+}
+
+// New makes a gateway; nothing is read until the first request, or until
+// Run has gone a second.
+func New(cfg Config) (*Gateway, error) {
+	if cfg.Engine == nil || cfg.Head == nil || cfg.Access == "" || cfg.Secret == "" {
+		return nil, errors.New("s3: an engine, the device's head and a key pair are required")
+	}
+	if cfg.HardTail <= 0 || cfg.HardTail > hardTail {
+		cfg.HardTail = hardTail
+	}
+	if cfg.SoftTail <= 0 || cfg.SoftTail > cfg.HardTail {
+		cfg.SoftTail = min(softTail, cfg.HardTail/2)
+	}
+	if cfg.Quiet <= 0 {
+		cfg.Quiet = 2 * time.Minute
+	}
+	if cfg.MaxAge <= 0 {
+		cfg.MaxAge = time.Hour
+	}
+	if cfg.ChunkSize <= 0 {
+		cfg.ChunkSize = 4 << 20
+	}
+	if cfg.MemEntries <= 0 {
+		cfg.MemEntries = 200000
+	}
+	if cfg.CacheBytes == 0 {
+		cfg.CacheBytes = 256 << 20
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	g := &Gateway{cfg: cfg, log: cfg.Log.With("component", "s3"), cache: newDiskCache(cfg.DataDir, cfg.CacheBytes),
+		state: newState(), queue: make(chan *pending, 1024), sem: make(chan struct{}, 8)}
+	g.SetKeys(Keys{Access: cfg.Access, Secret: cfg.Secret})
+	return g, nil
+}
+
+// SetKeys names the key pair the gateway takes from now on.
+func (g *Gateway) SetKeys(k Keys) { g.keys.Store(&k) }
+
+const snapshotID = "2006-01-02T15:04:05.000Z"
+
+// keptPrefix begins the name, after "s3:", of the set that keeps what a
+// bucket was when it was set back. It is a hidden set: a bucket's name
+// cannot begin with a dot.
+const keptPrefix = ".kept."
+
+func setOf(bucket string) string { return snapshot.BucketSetPrefix + bucket }
+
+func keptSetOf(bucket string) string { return snapshot.BucketSetPrefix + keptPrefix + bucket }
+
+// historyDays is for how many days a bucket keeps its earlier states.
+func (g *Gateway) historyDays(bucket string) int {
+	if g.cfg.History != nil {
+		if d := g.cfg.History(bucket); d > 0 {
+			return d
+		}
+	}
+	return DefaultHistoryDays
+}
+
+// errTailFull stops a root whose note would pass the hard limit. The
+// committer keeps the tail under it, so this is never the answer to a
+// client: it is what makes "never longer" hold whatever else is wrong.
+var errTailFull = errors.New("s3: the changes that wait are at their limit")
+
+// tail is the note of the root as it is to be written now. The head
+// calls it with the writer's lock held.
+func (g *Gateway) tail() (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	note, err := tail.Encode(g.journal[g.cut:])
+	if err != nil {
+		return "", err
+	}
+	if len(note) > g.cfg.HardTail {
+		return "", fmt.Errorf("%w: %d bytes of %d", errTailFull, len(note), g.cfg.HardTail)
+	}
+	g.noteLen = len(note)
+	return note, nil
+}
+
+// build makes a state: from the index the head holds, the newest
+// snapshot of each bucket, and then the changes given, in their order.
+func (g *Gateway) build(ctx context.Context, x *snapshot.Index, recs []record) (*state, error) {
+	// The newest snapshot of each bucket's set is the bucket.
+	newest := map[string]*snapshot.Snapshot{}
+	first := map[string]time.Time{}
+	for i := range x.Snapshots {
+		s := &x.Snapshots[i]
+		name, ok := strings.CutPrefix(s.Set, snapshot.BucketSetPrefix)
+		if !ok || strings.HasPrefix(name, keptPrefix) {
+			continue
+		}
+		newest[name] = s
+		if len(s.Folders) == 0 {
+			delete(first, name) // deleted then; made again later, it is another bucket
+		} else if first[name].IsZero() {
+			first[name] = s.Started
+		}
+	}
+	st := newState()
+	for name, s := range newest {
+		if len(s.Folders) == 0 {
+			continue
+		}
+		if name != uploadsName && !bucketName.MatchString(name) {
+			// A set under the buckets' prefix that this version does not
+			// know: it is left as it is, and it is no bucket.
+			continue
+		}
+		top, err := g.fetchDir(ctx, s.Top)
+		if err != nil {
+			return nil, fmt.Errorf("s3: a bucket's top listing: %w", err)
+		}
+		root := top[name]
+		if root == nil || !root.isDir() {
+			return nil, errors.New("s3: a bucket's snapshot does not list it")
+		}
+		if name == uploadsName {
+			if st.uploads, err = g.readUploads(ctx, root); err != nil {
+				return nil, fmt.Errorf("s3: the uploads in progress: %w", err)
+			}
+			st.upTop = s.Top
+			continue
+		}
+		st.buckets[name] = &bucket{name: name, root: root, created: first[name], top: s.Top, last: s.Finished}
+	}
+	for i := range recs {
+		if e := g.apply(ctx, st, &recs[i]); e != nil {
+			if e.Status >= 500 {
+				return nil, e
+			}
+			g.log.Warn("a change that waited no longer applies", "op", recs[i].Op, "err", e.Code)
+		}
+	}
+	return st, nil
+}
+
+// errClosed says the interface was turned off.
+var errClosed = errors.New("s3: the interface is off")
+
+// ready reads the buckets into memory the first time: it takes hold of
+// the device's root, and builds them from the index and the changes the
+// root's note carries. From then on the note of every root the device
+// writes is the gateway's tail.
+func (g *Gateway) ready(ctx context.Context) error {
+	g.mu.Lock()
+	ok, closed := g.loaded, g.closed
+	g.mu.Unlock()
+	if closed {
+		return errClosed
+	}
+	if ok {
+		return nil
+	}
+	g.load.Lock()
+	defer g.load.Unlock()
+	g.mu.Lock()
+	ok, closed = g.loaded, g.closed
+	g.mu.Unlock()
+	if closed {
+		return errClosed
+	}
+	if ok {
+		return nil
+	}
+	k, err := g.cfg.Head.Hold(ctx)
+	if err != nil {
+		return err
+	}
+	// Until the buckets are built the head carries the note it found. A
+	// note this version does not read, or a listing out of reach, lets go
+	// of the root with nothing changed.
+	note := k.Found()
+	recs, err := tail.Decode(note)
+	var st *state
+	if err == nil {
+		st, err = g.build(ctx, k.Index(), recs)
+	}
+	if err != nil {
+		k.Release()
+		return err
+	}
+	sizes := make([]int, len(recs))
+	for i := range recs {
+		sizes[i] = recordSize(&recs[i])
+	}
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		k.Release()
+		return errClosed
+	}
+	g.state, g.journal, g.sizes, g.noteLen, g.held = st, recs, sizes, len(note), k
+	g.entries = st.held()
+	g.loaded = true
+	g.epoch++
+	if len(recs) > 0 {
+		g.changed = g.cfg.Now()
+	}
+	g.mu.Unlock()
+	k.Keep(g.tail, g.indexChanged)
+	g.log.Info("buckets read", "buckets", len(st.buckets), "uploads", len(st.uploads), "waiting", len(recs), "note_bytes", len(note))
+	return nil
+}
+
+// Close lets go of the device's root. The committer has ended by then:
+// the root carries the changes that wait, and the head carries the note
+// unread from here on.
+func (g *Gateway) Close() {
+	g.load.Lock()
+	defer g.load.Unlock()
+	g.mu.Lock()
+	k := g.held
+	g.closed, g.loaded, g.held = true, false, nil
+	g.mu.Unlock()
+	if k != nil {
+		k.Release()
+	}
+}
+
+// index is the device's index as the head holds it.
+// settled is the index once no change to it is under way.
+func (g *Gateway) settled() (*snapshot.Index, error) {
+	g.mu.Lock()
+	k := g.held
+	g.mu.Unlock()
+	if k == nil {
+		return nil, errClosed
+	}
+	return k.Settled(), nil
+}
+
+// pin keeps a snapshot in the index whatever its bucket's history says,
+// until unpin: a pointer is being made to its tree, and the change that
+// names the tree is not in a root yet. A fold that thinned the snapshot
+// out meanwhile would leave the tree named by nothing for a moment, and
+// a cleanup of another device could take it.
+func (g *Gateway) pin(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pins == nil {
+		g.pins = map[string]int{}
+	}
+	g.pins[id]++
+}
+
+func (g *Gateway) unpin(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pins[id]--; g.pins[id] <= 0 {
+		delete(g.pins, id)
+	}
+}
+
+func (g *Gateway) pinned(id string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.pins[id] > 0
+}
+
+func (g *Gateway) index() (*snapshot.Index, error) {
+	g.mu.Lock()
+	k := g.held
+	g.mu.Unlock()
+	if k == nil {
+		return nil, errClosed
+	}
+	return k.Index(), nil
+}
+
+// again reads the state anew, from the index as it is now and the
+// gateway's own tail. Only the committer calls it, between two changes;
+// requests read the state there was until the new one is whole.
+func (g *Gateway) again(ctx context.Context) error {
+	g.load.Lock()
+	defer g.load.Unlock()
+	g.mu.Lock()
+	recs := append([]record(nil), g.journal...)
+	k := g.held
+	g.stale = false
+	g.mu.Unlock()
+	if k == nil {
+		return errClosed
+	}
+	st, err := g.build(ctx, k.Index(), recs)
+	if err != nil {
+		g.mu.Lock()
+		g.stale = true
+		g.mu.Unlock()
+		return err
+	}
+	g.mu.Lock()
+	g.state = st
+	g.entries = st.held()
+	g.epoch++
+	g.mu.Unlock()
+	g.log.Info("buckets read again", "buckets", len(st.buckets), "waiting", len(recs))
+	return nil
+}
+
+func (st *state) held() int {
+	n := 0
+	for _, b := range st.buckets {
+		n += held(b.root)
+	}
+	return n
+}
+
+// indexChanged is told when another part of the agent published an
+// index. A backup run adds a snapshot of its own set and nothing here
+// changes. A conversion rewrites snapshots: when a bucket's newest
+// snapshot is another tree than the one in memory, the buckets are read
+// again, from that tree and the changes that wait.
+func (g *Gateway) indexChanged() {
+	x, err := g.index()
+	if err != nil {
+		return
+	}
+	newest := map[string]string{}
+	for i := range x.Snapshots {
+		if s := &x.Snapshots[i]; strings.HasPrefix(s.Set, snapshot.BucketSetPrefix) {
+			newest[s.Set] = s.Top
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.loaded || g.stale {
+		return
+	}
+	again := g.upTop != "" && newest[setOf(uploadsName)] != g.upTop
+	for name, b := range g.buckets {
+		again = again || (b.top != "" && newest[setOf(name)] != b.top)
+	}
+	if again {
+		g.stale = true
+		g.log.Info("a bucket's snapshot was rewritten by another part of the agent; the buckets are read again")
+	}
+}
+
+func (g *Gateway) bucket(name string) *bucket {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.buckets[name]
+}
+
+// apply makes a record's change to a state: the one in place, for the
+// committer, or one being built.
+func (g *Gateway) apply(ctx context.Context, st *state, rec *record) *apiError {
+	get := func(name string) *bucket {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return st.buckets[name]
+	}
+	// A wrapped entry is read from its listing before any lock is taken.
+	entry, err := g.unwrapped(ctx, rec)
+	if err != nil {
+		return asAPI(err)
+	}
+	switch rec.Op {
+	case opMake:
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if st.buckets[rec.Bucket] != nil {
+			return &apiError{409, "BucketAlreadyOwnedByYou", "the bucket exists"}
+		}
+		st.buckets[rec.Bucket] = &bucket{name: rec.Bucket, root: newDir(rec.Bucket), created: time.Unix(0, rec.At), changed: true, last: time.Unix(0, rec.At)}
+		delete(st.gone, rec.Bucket)
+		return nil
+	case opPoint:
+		if entry == nil || entry.Kind != snapshot.KindDir || entry.Cap == "" {
+			return errInvalid("a pointer without a folder")
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		created, keep := time.Unix(0, rec.At), false
+		if old := st.buckets[rec.Bucket]; old != nil {
+			if rec.Flags&flagReplace == 0 {
+				return &apiError{409, "BucketAlreadyOwnedByYou", "the bucket exists"}
+			}
+			// What the bucket was is its newest snapshot: the committer
+			// folds a bucket before it sets it back.
+			created, keep = old.created, old.keep || old.top != ""
+		}
+		e := *entry
+		e.Name, e.UTF8 = snapshot.MakeName(rec.Bucket)
+		st.buckets[rec.Bucket] = &bucket{name: rec.Bucket, root: &node{e: e}, created: created, changed: true, keep: keep, last: time.Unix(0, rec.At)}
+		delete(st.gone, rec.Bucket)
+		return nil
+	case opRemove:
+		b := get(rec.Bucket)
+		if b == nil {
+			return errNoSuchBucket
+		}
+		if err := g.ensure(ctx, b.root); err != nil {
+			return asAPI(err)
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if len(b.root.kids) > 0 {
+			return &apiError{409, "BucketNotEmpty", "the bucket has keys in it"}
+		}
+		delete(st.buckets, rec.Bucket)
+		st.gone[rec.Bucket] = true
+		return nil
+	case opUpload, opPart, opAbort:
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		return st.applyUpload(rec, entry)
+	case opPut, opDelete:
+		b := get(rec.Bucket)
+		if b == nil {
+			return errNoSuchBucket
+		}
+		elems, folder, e := splitKey(rec.Key)
+		if e != nil {
+			return e
+		}
+		if err := g.preload(ctx, b, elems); err != nil {
+			return asAPI(err)
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		b.last = time.Unix(0, rec.At)
+		if rec.Op == opDelete {
+			b.remove(elems, folder)
+			b.changed = true
+			return nil
+		}
+		if entry == nil {
+			return errInvalid("a record without an object")
+		}
+		added, e := b.put(elems, folder, entry)
+		if e != nil {
+			return e
+		}
+		g.entries += added
+		b.changed = true
+		for _, c := range capsOf(entry) {
+			if rc, err := object.ParseReadCap(c); err == nil {
+				b.sent += int64(rc.Size)
+			}
+		}
+		if rec.Upload != "" && st.uploads[rec.Upload] != nil {
+			// The object an upload in parts made: the upload is over.
+			delete(st.uploads, rec.Upload)
+			st.upVer++
+		}
+		return nil
+	}
+	return errInvalid("an unknown change %q", rec.Op)
+}
+
+var errUnknown = &apiError{503, "ServiceUnavailable", "the request ended before the change was confirmed; ask again"}
+
+// commit puts a change on the network and says how it went: nil once a
+// majority of the storage servers hold a root that carries it.
+func (g *Gateway) commit(ctx context.Context, rec record) *apiError {
+	return g.commitAll(ctx, []record{rec})
+}
+
+// commitAll is commit for changes that belong together: they go in
+// their order, and in as few roots as the committer takes them in.
+func (g *Gateway) commitAll(ctx context.Context, recs []record) *apiError {
+	ps := make([]*pending, len(recs))
+	for i := range recs {
+		recs[i].At = g.cfg.Now().UnixNano()
+		if err := g.shorten(ctx, &recs[i]); err != nil {
+			return asAPI(err)
+		}
+		ps[i] = &pending{rec: recs[i], size: recordSize(&recs[i]), done: make(chan *apiError, 1)}
+	}
+	for _, p := range ps {
+		select {
+		case g.queue <- p:
+		case <-ctx.Done():
+			return errUnknown
+		}
+	}
+	var first *apiError
+	for _, p := range ps {
+		select {
+		case e := <-p.done:
+			if e != nil && first == nil {
+				first = e
+			}
+		case <-ctx.Done():
+			return errUnknown
+		}
+	}
+	return first
+}
+
+// Run is the committer: the one place the buckets change. It ends with
+// ctx and does nothing more then: the root carries what waits.
+func (g *Gateway) Run(ctx context.Context) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	var retry time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case p := <-g.queue:
+			batch := []*pending{p}
+		drain:
+			for len(batch) < 512 {
+				select {
+				case q := <-g.queue:
+					batch = append(batch, q)
+				default:
+					break drain
+				}
+			}
+			g.commitBatch(ctx, batch)
+			g.evict()
+		case <-t.C:
+			// The buckets are read without waiting for a request: what a
+			// stop left in the tail is folded, and a tree a conversion
+			// rewrote is the one in memory.
+			g.mu.Lock()
+			loaded, stale := g.loaded, g.stale
+			g.mu.Unlock()
+			if !loaded || stale {
+				if now := time.Now(); now.After(retry) {
+					err := g.ready(ctx)
+					if err == nil && stale {
+						err = g.again(ctx)
+					}
+					if err != nil && ctx.Err() == nil {
+						retry = now.Add(30 * time.Second)
+						g.log.Info("the buckets were not read; tried again in a while", "err", err)
+					}
+				}
+				continue
+			}
+			if g.foldDue() {
+				g.startFold(ctx)
+			}
+			g.evict()
+		}
+	}
+}
+
+// room says whether the tail takes one more change of this size and
+// stays under its hard limit.
+func (g *Gateway) room(rec *record, size int) bool {
+	g.mu.Lock()
+	raw := size
+	for _, n := range g.sizes[g.cut:] {
+		raw += n
+	}
+	recs := append(append([]record(nil), g.journal[g.cut:]...), *rec)
+	g.mu.Unlock()
+	if noteBound(raw) <= g.cfg.HardTail {
+		return true
+	}
+	note, err := tail.Encode(recs)
+	return err == nil && len(note) <= g.cfg.HardTail
+}
+
+// commitBatch makes the changes that came together, in their order, and
+// writes as few roots for them as the tail's limit lets it.
+func (g *Gateway) commitBatch(ctx context.Context, batch []*pending) {
+	start := time.Now()
+	if err := g.ready(ctx); err != nil {
+		for _, p := range batch {
+			p.done <- asAPI(err)
+		}
+		return
+	}
+	// group is the changes made and not yet in a root.
+	var group []*pending
+	flush := func() {
+		if len(group) == 0 {
+			return
+		}
+		g.mu.Lock()
+		k, folding := g.held, g.folding
+		g.changed = g.cfg.Now()
+		g.mu.Unlock()
+		// A change that was made and whose root did not reach a majority
+		// stays in the tail: the client hears 503 and asks again, and the
+		// next root carries it either way.
+		err := errClosed
+		noteLen := 0
+		if k != nil {
+			_, noteLen, err = k.Commit(ctx)
+		}
+		g.stats.commit(len(group), noteLen, time.Since(start), folding)
+		for _, p := range group {
+			if err != nil {
+				p.done <- asAPI(err)
+			} else {
+				p.done <- nil
+			}
+		}
+		group = nil
+	}
+	for _, p := range batch {
+		g.mu.Lock()
+		stale := g.stale
+		g.mu.Unlock()
+		if stale {
+			flush()
+			if err := g.again(ctx); err != nil {
+				p.done <- asAPI(err)
+				continue
+			}
+		}
+		// A bucket is folded before it is set back, so that what it was
+		// is a snapshot, which the next fold keeps.
+		before := false
+		if p.rec.Op == opPoint && p.rec.Flags&flagReplace != 0 {
+			if b := g.bucket(p.rec.Bucket); b != nil {
+				g.mu.Lock()
+				before = b.changed
+				g.mu.Unlock()
+			}
+		}
+		if before || !g.room(&p.rec, p.size) {
+			// A tail at its limit: the write waits for the fold that
+			// shortens it.
+			flush()
+			waited := time.Now()
+			if err := g.Fold(ctx); err != nil {
+				g.log.Warn("a change waited for a fold that did not complete; it is refused", "err", err)
+				p.done <- &apiError{503, "SlowDown", "the changes that wait are at their limit; ask again"}
+				continue
+			}
+			g.stats.wait(time.Since(waited))
+			if !g.room(&p.rec, p.size) {
+				p.done <- &apiError{503, "SlowDown", "the changes that wait are at their limit; ask again"}
+				continue
+			}
+		}
+		g.mu.Lock()
+		st := g.state
+		g.mu.Unlock()
+		if e := g.apply(ctx, st, &p.rec); e != nil {
+			p.done <- e
+			continue
+		}
+		g.mu.Lock()
+		g.journal, g.sizes = append(g.journal, p.rec), append(g.sizes, p.size)
+		g.mu.Unlock()
+		group = append(group, p)
+	}
+	flush()
+	g.mu.Lock()
+	soft := g.noteLen >= g.cfg.SoftTail
+	g.mu.Unlock()
+	if soft {
+		g.startFold(ctx)
+	}
+}
+
+// store puts a body of a known size on the network, a chunk at a time,
+// and returns what names it: the bytes themselves when they fit in an
+// entry, capabilities otherwise.
+func (g *Gateway) store(ctx context.Context, r io.Reader, size int64, inline bool) (caps []string, small []byte, err error) {
+	if inline && size <= snapshot.InlineMax {
+		small = make([]byte, size)
+		if _, err := io.ReadFull(r, small); err != nil {
+			return nil, nil, engine.ErrSize
+		}
+		return nil, small, nil
+	}
+	for off := int64(0); off < size; {
+		n := min(g.cfg.ChunkSize, size-off)
+		rc, err := g.cfg.Engine.Put(ctx, io.LimitReader(r, n), n)
+		if err != nil {
+			return nil, nil, err
+		}
+		caps = append(caps, rc.String())
+		off += n
+	}
+	return caps, nil, nil
+}
+
+// entryOf is the entry of an object stored as caps or small.
+func entryOf(caps []string, small []byte, size int64, m *meta, mtime int64) *snapshot.Entry {
+	e := &snapshot.Entry{Kind: snapshot.KindFile, Size: size, Mtime: mtime, Object: m}
+	switch {
+	case len(caps) == 0:
+		e.Inline = small
+	case len(caps) == 1:
+		e.Cap = caps[0]
+	default:
+		e.Chunks = caps
+	}
+	return e
+}
+
+// read writes length bytes of an object from offset off.
+func (g *Gateway) read(ctx context.Context, w io.Writer, e *snapshot.Entry, off, length int64) error {
+	if length == 0 {
+		return nil
+	}
+	caps := e.Chunks
+	if e.Cap != "" {
+		caps = []string{e.Cap}
+	}
+	if len(caps) == 0 {
+		_, err := w.Write(e.Inline[off : off+length])
+		return err
+	}
+	var at int64
+	for _, c := range caps {
+		rc, err := object.ParseReadCap(c)
+		if err != nil {
+			return err
+		}
+		size := int64(rc.Size)
+		from, to := max(off, at), min(off+length, at+size)
+		if from < to {
+			var rng *engine.Range
+			if from != at || to != at+size {
+				rng = &engine.Range{Offset: from - at, Length: to - from}
+			}
+			if err := g.cfg.Engine.Get(ctx, rc, w, rng); err != nil {
+				return err
+			}
+		}
+		at += size
+		if at >= off+length {
+			break
+		}
+	}
+	return nil
+}

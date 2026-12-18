@@ -36,6 +36,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/ratelimit"
 	"github.com/adefilippo83/redundanet/agent/internal/release"
 	"github.com/adefilippo83/redundanet/agent/internal/repair"
+	"github.com/adefilippo83/redundanet/agent/internal/s3"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
 	"github.com/adefilippo83/redundanet/agent/internal/statement"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
@@ -818,6 +819,9 @@ func runAgent(args []string) error {
 		return rep, nil
 	}
 	var runner *jobs.Runner
+	// The S3 interface, off until `redundanet s3 on`. It stays nil, and
+	// its commands say so, where its settings did not read.
+	var buckets *s3.Service
 	// A storage node volunteers as a repair worker: it takes the hub's
 	// signed tasks and answers its surplus hints.
 	var worker *repair.Worker
@@ -838,7 +842,43 @@ func runAgent(args []string) error {
 		// The one writer of this device's root: whatever in this process
 		// changes the device's index publishes through it.
 		hd := head.New(head.Config{Engine: eng, Member: rc.state.Member, Device: rc.device, Log: rc.log})
-		runner, err = jobs.New(jobs.Config{DataDir: rc.dataDir, Engine: eng, DB: ldb, Member: rc.state.Member, Device: rc.device, Revocations: revocations, Head: hd,
+		// The interface holds that head while it is on, so its buckets,
+		// the backup runs and the conversions change one root between
+		// them.
+		buckets, err = s3.NewService(s3.ServiceConfig{DataDir: rc.dataDir, Engine: eng, Head: hd, Member: rc.state.Member, Device: rc.device, Log: rc.log,
+			Budget: func(ctx context.Context) error {
+				if runner == nil {
+					return nil
+				}
+				return runner.Allowed(ctx)
+			},
+			CleanupWaits: func() bool { return runner != nil && runner.CleanupWaits() },
+			Guard: func() error {
+				exe, err := os.Executable()
+				if err == nil {
+					exe, err = filepath.EvalSymlinks(exe)
+				}
+				if err != nil {
+					return err
+				}
+				return s3Guard(exe, versionOf)
+			}})
+		if err != nil {
+			rc.log.Error("the S3 interface's settings did not read; it stays off, and the agent goes on", "err", err)
+			buckets = nil
+		}
+		var readBack func(context.Context, time.Duration) (int, int, int64, []string)
+		if buckets != nil {
+			b := buckets
+			readBack = func(ctx context.Context, lasting time.Duration) (int, int, int64, []string) {
+				rep, err := b.ReadBack(ctx, lasting)
+				if err != nil {
+					return rep.Objects, rep.OK, rep.Bytes, append(rep.Failed, "buckets: "+err.Error())
+				}
+				return rep.Objects, rep.OK, rep.Bytes, rep.Failed
+			}
+		}
+		runner, err = jobs.New(jobs.Config{DataDir: rc.dataDir, Engine: eng, DB: ldb, Member: rc.state.Member, Device: rc.device, Revocations: revocations, Head: hd, Buckets: readBack,
 			OnLimits: func(up, down int) { upCap.SetKBps(up); downCap.SetKBps(down) },
 			Manifest: rc.current, OnVerification: onVerification, OnBackup: onBackup, SpoolDir: spoolDir, Log: rc.log,
 			Room: func(dir string) (int64, error) {
@@ -978,6 +1018,15 @@ func runAgent(args []string) error {
 
 	go keepLog(ctx, rc.dataDir, rc.log)
 	go runner.Run(ctx)
+	// The S3 interface comes up if the device's settings say it is on. It
+	// does nothing when the agent stops but close its port: the root
+	// carries the changes that wait, and the next start reads them.
+	var s3Commands api.S3
+	if buckets != nil {
+		buckets.Start(ctx)
+		defer buckets.Stop()
+		s3Commands = buckets
+	}
 	answers.set(func() ([]byte, error) {
 		s := rc.snapshot(current(), getU(), worker)
 		js := runner.Status()
@@ -986,7 +1035,7 @@ func runAgent(args []string) error {
 	}, func(action string) error { return remoteAct(action, runner, getU(), rc.log) })
 	viewRemote, actRemote := askRemote(client, rc.device)
 	rt := api.Runtime{
-		Logs: rc.logs, Jobs: runner,
+		Logs: rc.logs, Jobs: runner, S3: s3Commands,
 		Snapshot: func() api.Snapshot {
 			s := rc.snapshot(current(), getU(), worker)
 			js := runner.Status()
@@ -1053,7 +1102,7 @@ func runAgent(args []string) error {
 	if setupSrv != nil {
 		setupSrv.Attach(rt)
 		apiSrv = setupSrv
-	} else if apiSrv, err = api.Start(ctx, api.Config{Addr: *apiAddr, DataDir: rc.dataDir, Log: rc.log, Snapshot: rt.Snapshot, Actions: rt.Actions, Jobs: rt.Jobs, Logs: rt.Logs}); err != nil {
+	} else if apiSrv, err = api.Start(ctx, api.Config{Addr: *apiAddr, DataDir: rc.dataDir, Log: rc.log, Snapshot: rt.Snapshot, Actions: rt.Actions, Jobs: rt.Jobs, S3: rt.S3, Logs: rt.Logs}); err != nil {
 		return err
 	}
 	_ = apiSrv
