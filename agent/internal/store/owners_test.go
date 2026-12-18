@@ -114,9 +114,13 @@ func TestTwoOwnersUnderOneStorageIndex(t *testing.T) {
 	}
 	// The squatter is first, on two numbers, one of them left partial.
 	putAll(t, s, sq, 0)
-	if _, err := s.BeginPut(sq.sd, 1); err != nil {
+	part, err := s.BeginPut(sq.sd, 1)
+	if err != nil {
 		t.Fatal(err)
 	}
+	// Left partial, and closed: a file that is open cannot be removed on
+	// Windows, by the store's purge below or by the test's own cleanup.
+	part.Abort()
 	// The owner's upload goes through on every number, the squatter's
 	// included, and resumes like any other.
 	p, err := s.BeginPut(ob.sd, 0)
