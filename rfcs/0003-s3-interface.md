@@ -1,0 +1,558 @@
+# RFC 0003: An S3 interface on the agent
+
+A backup tool that speaks S3 stores into RedundaNet through the agent on the
+same machine.
+
+- Status: Draft
+- Version: 1
+- Date: 2026-12-18
+- Author: Alessandro De Filippo
+- Discussion: to be opened with the pull request that adds this document
+
+---
+
+## Summary
+
+RedundaNet backs up folders with its own agent. Many people already back up
+with a tool of their own, and nearly all of those tools speak one protocol
+to their storage: S3. This RFC gives the agent an S3 interface on the
+loopback address, so that such a tool stores into RedundaNet and goes on
+doing what it does.
+
+A bucket is one more backup set of the device. Its keys are the files of a
+snapshot, and its bytes are objects encrypted on the device and erasure
+coded onto other members' storage servers, as a backup's are. So what the
+network does for a backup it does for a bucket without being told: repair
+without the owner, the restore test, the two-phase cleanup, the conversion
+to another k-of-n, and restore on a new device from the recovery phrase.
+
+The hard part is that an S3 client changes one object at a time and expects
+each change to hold, while a backup publishes once, at its end. The answer
+here: a bucket is a tree that never changes, plus a short list of the
+changes made since, kept in the device's root record. A change costs one
+write of the root, between a tenth and a quarter of a second on the test
+network. In the background the list is folded into a new tree.
+
+Two builds were tried on a test network with restic and rclone on 18
+December 2026. The second is this design, and its measurements are below.
+Nothing of it is released.
+
+## Who it is for, and what it is not
+
+It is for a member who already backs up with restic, or copies with rclone,
+and wants those copies on the network: encrypted on their machine, spread
+over other members' servers, repaired without them. Other tools that write
+to S3 come later, each after it has been tried.
+
+It is not an object store for applications. Every object is encrypted,
+coded and sent to several servers before the client hears "OK", so a small
+object takes a few tenths of a second and a large one takes what the uplink
+takes. There is no public access, no link to hand to someone else, no
+sharing between members or between devices, and none of S3's versioning,
+object lock, lifecycle rules, access policies or events.
+
+RFC 0001 retired the SFTP frontend and the FUSE mount of RedundaNet 2, and
+lists sync, shared folders and multi-writer collaboration among its
+non-goals. All of that stands. A mount is for a person to work in. This is
+for a backup tool to put away what it has already packed. One device writes
+a bucket, as one device writes a root.
+
+## Decided before the design
+
+The maintainer answered six questions on 18 December 2026.
+
+| Question | Decision |
+| --- | --- |
+| Which networks | Every network: the community network and any other. |
+| When a client hears "OK" | When the object is on the network: its shares on the storage servers and its name in a root the servers confirmed. Never for bytes that are only on this machine. |
+| Which clients first | restic and rclone. |
+| Who reaches the interface | Programs on the same machine. Access from the LAN is a later step that a member opts into. |
+| Deleted data | It counts against the allocation as long as any deleted data does: 30 to 44 days. |
+| History | A bucket keeps its earlier states for 7 days, unless the member sets another number for that bucket. |
+
+## What a member does
+
+```bash
+redundanet s3 on
+```
+
+turns the interface on at `127.0.0.1:4471` and prints an access key and a
+secret key. The tool is given the address and the two keys:
+
+```bash
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+restic -r s3:http://127.0.0.1:4471/laptop init
+restic -r s3:http://127.0.0.1:4471/laptop backup ~/Documents
+```
+
+For rclone it is a remote of type `s3`, provider `Other`, with that
+endpoint. The tool makes its bucket itself.
+
+| Command | What it does |
+| --- | --- |
+| `redundanet s3 on [--addr 127.0.0.1:4471]`, `s3 off` | The interface on or off, kept with the agent's settings. Off closes the port; the buckets stay on the network and in `restore list`. |
+| `redundanet s3 status` | The address, and for each bucket its keys, its bytes and its last change; how many changes wait for a fold, and when the last fold was. |
+| `redundanet s3 key [--new]` | The key pair. `--new` replaces it. |
+| `redundanet s3 history BUCKET` | The earlier states the bucket keeps. |
+| `redundanet s3 keep BUCKET --days N` | How many days of history this bucket keeps. |
+| `redundanet s3 copy BUCKET NEW [--at STATE] [--device DEVICE]` | A new bucket that is an earlier state of one, or a bucket of another device of the member. No bytes move. |
+| `redundanet s3 set-back BUCKET --at STATE` | The bucket becomes what it was at that state. |
+
+The command names are a proposal (question 5). The trial had none of them:
+it took a flag on `redundanet agent` and requests of its own.
+
+restic still encrypts with its own password, and RedundaNet encrypts what
+restic sends once more. The recovery phrase brings the bucket back on a new
+device; only restic's password opens what is in it.
+
+## What binds the design
+
+Read in the released agent (3.0.63), or measured.
+
+| Fact | What it means here |
+| --- | --- |
+| The root record holds when it was written, the capability of the index, and a note. It is decoded strictly: an unknown field is an error. The note is free text that nothing reads (`internal/engine`). | A new field would lock every older agent out of the root. The note is the one place for something new. |
+| A root is written whole, to every storage server, and is confirmed by a majority of them. A server keeps the highest version and the ten before it (`internal/store`). | Whatever the root carries travels to every server on every change. It has to stay small. |
+| A server answers with the highest root of every device of the member in one message of at most 1 MiB (`internal/shareproto`). | The roots of all of a member's devices together must fit, or none of them is read. |
+| A server takes a root only from the device it names. | A bucket cannot have a root of its own without a change on every storage server. |
+| A backup run reads the root, adds its snapshot to its own copy of the index and publishes that. A conversion does the same (`internal/backup`, `internal/rebalance`). | That works while they do not write at the same moment. An interface that writes the root several times a second takes no turns. |
+| A backup run that finds its own device's root and cannot open it goes on as if the device had no backups yet (`internal/backup`). | What it then publishes names none of the earlier snapshots. Nothing causes this today. A root that an older agent cannot open would. |
+| A listing carries a version and is decoded strictly (`internal/snapshot`). | An older agent stops at a listing it does not know. Its cleanup then deletes nothing, which is the safe side. |
+| Storing an object takes from a third of a second to a second on the test network, however small it is. Writing the root takes a tenth to a quarter of a second. | A change must not cost a new listing, and less still a path of them up to the top. |
+| The restore test walks the files that the device's own scans recorded (`internal/restore`). | A bucket has no scan. The test needs a way of its own through buckets. |
+
+## The design
+
+```
+root of the device (signed, on every storage server)
+ |- index ---> snapshot of set "docs"       ---> tree of a backup
+ |        \--> snapshot of set "s3:laptop"  ---> tree of the bucket
+ \- note  ---> the tail: put a/b, delete c, part 3 of upload u, ...
+```
+
+### A bucket is a tree and a tail
+
+A bucket named `laptop` is the set `s3:laptop` of the device. Its state is
+two things.
+
+**The tree** is a snapshot like a backup's: a listing per folder, where a
+key `data/3f/3f9a` is the file `3f9a` in the folder `3f` in the folder
+`data`. The tree is made of immutable objects, in RFC 0001's sense: a
+change never touches it.
+
+**The tail** is the list of changes made since the tree was written: this
+key now has this content, that key is gone, an upload in parts began, a
+part arrived. The tail is kept, compressed, in the note of the device's
+root, under a prefix that carries its version. One change takes 110 to 230
+bytes of it.
+
+A change is answered "OK" when three things are true: the object's bytes
+are on the network, as after a backup's `Put`; the change is in the tail;
+and the root that carries the tail is confirmed by a majority of the
+storage servers. So a change is as safe as a snapshot is, by the same
+quorum. Changes that arrive while a root is being written go together into
+the next one: in the trial 261 changes took 121 roots.
+
+The agent holds tree and tail together in memory, so a client reads what it
+just wrote. After a crash or a restart the agent reads its root, as it does
+for a backup, and has the tail again. Nothing on the device's disk is
+needed for it: a lost data directory loses no change.
+
+The tail has two limits. At the soft one, 16 KiB, a fold begins in the
+background. At the hard one, 32 KiB, a write waits for the fold, and the
+tail is never longer than that: a group of changes that would pass it is
+split. If the fold fails, the waiting write is refused with `503 SlowDown`,
+which S3 clients try again. A fold also begins when the buckets were quiet
+for two minutes, and when the oldest change in the tail is an hour old.
+There is no fold when the agent stops: stopping took 0.02 seconds in the
+trial, with changes waiting.
+
+### One writer of the root
+
+A new package, `internal/head`, is the only code on a device that writes
+the device's root. It reads the root once, under the rule a backup run
+reads it by (enough servers answered, and none returned an older root than
+this device confirmed), and from then on holds the index and the note.
+
+- A backup run hands it a function that adds the run's snapshot to the
+  index as it is now.
+- A conversion hands it the snapshots it rewrote, by their names, and each
+  takes the place of the one it was made from only if that one is still
+  there.
+- The interface hands it a new tail, or a fold: new snapshots for buckets,
+  and the tail cut by what they now hold.
+
+Every root it writes carries the note as it is at that moment. With the
+interface off, the head carries the note it found, unread: turning the
+interface off drops no waiting change, and neither does a release that has
+the head and no interface.
+
+The head refuses to publish over a root of its own device that it cannot
+open. That closes the case in the table above for good, whatever the cause.
+
+### The fold
+
+A fold turns the tail into a new tree without stopping the writes.
+
+1. Under the lock, briefly: copy the listings that changed, and note the
+   state of each.
+2. Without the lock: store the new listings, children before their parent,
+   the children of one folder at the same time. Writes go on, into the
+   tail.
+3. One root write: the index gains the bucket's new snapshot, and the tail
+   loses exactly the changes the new tree holds. What arrived during step 2
+   stays in the tail.
+
+A folder that changed again during step 2 is not marked as written. A fold
+that finds its bucket's snapshot replaced under it (a conversion did that)
+gives up and begins again from the new one: the tail still holds every
+change, so nothing is lost.
+
+On the test network a fold took 2.5 to 10.7 seconds, the longest during a
+large upload. While folds ran, 46 roots were written beside them, the
+slowest in 0.44 seconds.
+
+A bucket is folded once when it is made: `CreateBucket` writes an empty
+tree and its snapshot before it answers. From that moment the bucket is in
+the index, where every other part of the agent, and every other device of
+the member, finds it.
+
+### An object
+
+- A body is cut into chunks of 4 MiB, each stored as an object of the
+  engine. The body is read from the client at the pace the network takes
+  the chunks, so the client is not left waiting in silence at the end. A
+  body of 256 bytes or less is kept in its listing entry, as a tiny file
+  is.
+- The entry of an object carries what S3 answers besides the bytes: the
+  ETag (the MD5 of the body, or S3's form for an upload in parts), the time
+  it was stored, the content type, the standard headers a client may set
+  (`Cache-Control`, `Content-Disposition`, `Content-Encoding`,
+  `Content-Language`, `Expires`) and its `x-amz-meta-` headers.
+- A listing of a bucket carries entry version 2, which is version 1 plus
+  that field. A listing of a backup stays version 1, byte for byte, so an
+  unchanged folder still costs nothing. The trial put the field into
+  version 1 as an optional one; a version of its own says more clearly to
+  an older agent why it stops (question 3).
+- What a client says about the body is checked before the object is named:
+  the SHA-256 the request was signed for, `Content-MD5`, and a checksum
+  sent after the body (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256). A body
+  in S3's own chunks, signed or not, is taken.
+- A copy inside the device names the same content again. No bytes move: a
+  copy took 0.09 seconds, and rclone's move of a file 0.2.
+- A key is at most 1024 bytes, each part between slashes at most 255, with
+  no empty part and none that is `.` or `..`. A key that ends in a slash is
+  a folder with no bytes.
+- **A name is an object or a folder, not both.** S3 allows the keys `a` and
+  `a/b` side by side; here the second is refused with `409` while the first
+  exists, and the first while the second does. Neither restic nor rclone
+  does this.
+
+### Listings and memory
+
+Listing a bucket, and asking for one key's headers, are answered from
+memory. A folder's listing is read from the network the first time it is
+needed and kept in a file of the data directory, so a restart reads from
+the disk: in the trial 22 listings came from the disk and none from the
+network. Memory is bounded: past a number of names, folders with no change
+waiting are dropped, the ones used longest ago first, and read again when
+asked for.
+
+`ListObjects` and `ListObjectsV2` take a prefix, the slash as delimiter, a
+page size and a place to go on from, and answer in S3's order.
+
+### Uploads in parts
+
+Beginning an upload, each part and giving one up are changes in the tail
+like any other, so an upload goes on after a crash: in the trial an upload
+of three parts was continued after two kills of the agent, and the object
+equalled its parts. A fold moves the uploads that are still open into a
+set of their own, `s3:.uploads`, which holds one snapshot and is not shown
+in `restore list` or on the page (a bucket's name cannot begin with a dot).
+An upload nobody completes is dropped after six days.
+
+### History, a copy, setting back, taking over
+
+Every fold makes a snapshot, and the bucket keeps: the newest; the last of
+each hour for a day; the last of each day for its history days, 7 unless
+set; and the last state of a deleted bucket for the same days. They are
+ordinary snapshots: `redundanet restore` lists them, browses them and
+writes one out as a folder.
+
+Because a bucket is a pointer to a tree, three more things cost one change
+each, and no bytes:
+
+- **A copy.** A new bucket points at the tree of another bucket, now or at
+  an earlier state. In the trial a copy of a restic repository of 57 MB
+  took 0.16 seconds, and `restic check --read-data` read every pack of it.
+- **Setting back.** The bucket itself points at one of its earlier states.
+  What it was just before is kept for the history days, like the last state
+  of a day. (The trial dropped it when both fell in the same hour.)
+- **Taking over.** A bucket of another device of the member, one that was
+  lost or retired, becomes a bucket of this device: its last tree, with
+  that device's own tail applied, read from that device's root with the
+  member's key. It is folded before it is answered. Uploads in parts that
+  were open on the other device are not taken over. If the other device is
+  in fact alive, the two buckets go separate ways from there: it is a copy.
+
+This is not S3's versioning. A client cannot ask for an older version of a
+key through S3.
+
+### Deletion and the allocation
+
+A bucket's bytes count against the member's allocation as a backup's do.
+When the allocation is used up, a write is refused with `403
+QuotaExceeded`, and what was half stored is named nowhere.
+
+A `DELETE` removes the name at once. The bytes go later, by the rules every
+deleted byte follows, and none of them is shortened here: the bucket's
+history lets go of the object after its days, the weekly cleanup then
+sends the delete token, a server takes a token only for an object untouched
+for 7 days, and purges it 30 days after. So what is deleted through S3
+counts for 30 to 44 days more, 37 to 44 with the default history. On a
+network with a retention lock it is the lock's days in place of the 30.
+`restic prune` therefore frees its space that much later.
+
+### What the rest of the agent does with a bucket
+
+| Part | What it does |
+| --- | --- |
+| Cleanup | Counts as reachable what any root's note names, for every device of the member, as it counts what snapshots name. It also asks the servers to take a delete token away from such an object, as it does for a snapshot's. A note it cannot read stops it, and nothing is deleted. In the trial the reachable set grew by exactly the 3 objects that only the tail named. |
+| Repair | Nothing new. The hub schedules repair for objects and does not know what they belong to. |
+| Restore test | A pass of its own through the buckets, on a quarter of the test's time: it goes on from where the last test stopped in each bucket, reads listings from the network, reads each object whole and compares its MD5 with the ETag. In the trial one test read back 58 objects, 163 MB, none failed. A statement to a hub counts them and names nothing. |
+| Conversion | A bucket's snapshots are converted like any other and published through the head. The interface sees its bucket's snapshot replaced, and builds its state again from the index and its own tail. |
+| Restore | `restore list`, `browse` and `start` read a bucket as a set. A restic repository written out by `restore start` was read by restic as it stood. |
+| Status page, diagnostics | Bucket names and keys are treated as paths are: neither carries them. The allowlists of `internal/collector` and `internal/diag` stay as they are. |
+| Hub, storage servers | Nothing new for the hub. A storage server gains the paged answer below and nothing else: the tail is inside the root's ciphertext. |
+
+### The roots of a member, in pages
+
+Today a root is well under a kilobyte, and one message holds the roots of
+more than a thousand devices. With a tail of up to 32 KiB in each, about
+thirty devices that use the interface at the same moment would fill it, and
+then no device of the member reads any root: backups stop for all of them.
+
+So the storage server answers a member's roots in pages, the way it already
+answers the list of a member's shares: the request says after which device
+to go on, and the answer says whether more follows. A server that does not
+know the paged request is asked the old way. This is part of step 1, and it
+is not built.
+
+### The requests
+
+| | |
+| --- | --- |
+| Answered | `ListBuckets`. `CreateBucket`, `HeadBucket`, `DeleteBucket` (an empty one), `GetBucketLocation`. `ListObjects`, `ListObjectsV2`. `PutObject`, `GetObject` with ranges, `If-Match` and `If-None-Match`, `HeadObject`, `DeleteObject`, `DeleteObjects` (up to 1000 keys), `CopyObject`. `CreateMultipartUpload`, `UploadPart`, `ListParts`, `ListMultipartUploads`, `CompleteMultipartUpload`, `AbortMultipartUpload`. |
+| Answered "there is none" | `GetBucketVersioning`, `GetObjectLockConfiguration`. |
+| Refused, `501` | Every other setting of a bucket or an object (access lists, policies, lifecycle, tags, CORS, website, events, replication). A conditional write or copy. A part copied from another object. A delimiter other than the slash. |
+| Refused, `403` | A request that is not signed. A request signed in its address (a presigned link). |
+
+Buckets are addressed by path (`http://127.0.0.1:4471/BUCKET/KEY`), not by
+host name. A bucket's name is 3 to 63 lower-case letters, digits, dots and
+hyphens. What the network cannot do at the moment (no storage servers in
+reach, a root that is not confirmed) is a `503`, which clients try again;
+there is no local spool, by the second decision.
+
+### The guard on the port
+
+- The interface listens on a loopback address and refuses to start on any
+  other. Access from the LAN is its own step, with its own design.
+- Every request is signed, with Signature Version 4, by the one key pair of
+  the device. The signature must cover the host, and the request's time
+  must be within 15 minutes of the machine's. There is no anonymous
+  request and no answer to a browser's cross-origin question, so a page in
+  a browser on the same machine can neither sign a request nor read an
+  answer.
+- The key pair is made on the device and kept in the data directory, for
+  the owner alone, as `api.token` is. It guards the port. It encrypts
+  nothing: the member's keys do that, as for a backup.
+- A program that runs as the same user reads the key pair, as it reads
+  `api.token`. That is the local API's limit too.
+- The signing and S3's chunked bodies are the agent's own code, about 430
+  lines, pinned by known-answer tests. No SDK and no new dependency comes
+  into the module, and no cgo.
+
+## Older agents, and the order of release
+
+A device of the member that runs an older agent, or a device that goes back
+to one, must not harm a bucket. Tried with the released 3.0.63 beside
+buckets of the trial build: it lists their snapshots, it cannot browse or
+restore them, and its cleanup stops with "nothing deleted". That is the
+safe side, and it is the strict decoding that gives it.
+
+What an older agent would do wrong is on the device that has the buckets:
+its backup run writes the root without the note, which drops the waiting
+changes, and it thins a bucket's snapshots by the backup's retention.
+
+So the work ships as two releases.
+
+1. **Every device reads it.** The head, with the note carried and the
+   refusal to publish over a root it cannot open; entry version 2, read and
+   not yet written; retention that leaves `s3:` sets alone; a cleanup that
+   counts what notes name; conversion and restore of bucket sets; the paged
+   roots. No interface. On a network without buckets nothing differs: a
+   root without a note encodes as it does today.
+2. **The interface**, off until `redundanet s3 on`.
+
+The updater keeps one earlier binary, so a device on the second release
+rolls back to the first at worst, which carries the note. Going back by
+hand to an agent before the first, on a device that has buckets, is not
+supported: it loses the changes that wait, and in time it drops a bucket's
+snapshots by the backup's retention. The docs say so.
+
+Because a bucket is in the index from the moment it is made, with a listing
+of version 2, an older cleanup on another device of the member stops from
+that moment too, and starts again when that device has updated.
+
+## What was tried
+
+Both builds ran on a test network of four storage servers at 2-of-4, the
+client a virtual machine behind a slow line, on which a backup stored about
+0.6 MiB of data a second, with restic 0.18.1 and rclone 1.60.1.
+
+The first build kept every change of the last five minutes in the root, up
+to 128 KiB, and stopped all writes while it folded. It passed the client
+tests and showed why not to build it: the root grew to 47 KB and was sent
+whole to every server on each change, a small upload took 1.2 seconds, a
+fold blocked every write for about 4 seconds, and one stop of the agent
+took 51 seconds.
+
+The second build is the design above, less what "Changed since" lists.
+
+| What | Result |
+| --- | --- |
+| restic: init, backup of 52 MiB, check with every pack read, restore, second backup, forget and prune, check | All passed, the restore identical. Backup 84 s, which is the line's time; check with every pack read 17.5 s; restore 13 s. |
+| The bucket written out by RedundaNet's own restore, then read by restic | 57.5 MB in 44 s; restic restored every file from it, identical. |
+| rclone: 212 files, 29 MB | Up in 47 s (57 s in the first build). Check: 212 matching. A second sync sends nothing. Back in 18 s, identical. 200 deletes in 5.5 s. |
+| One request, the median | Upload up to 256 bytes 0.11 s; up to 100 KB 0.39 s; delete 0.21 s; download 0.61 s. Listing and headers come from memory. An object of 8 MB: 17 s up, 8 s back. |
+| The tail, with limits of 8 and 16 KiB | Longest 17.1 KiB, a little over its limit. In a burst of 200 small files, 3 writes waited about 4 s each. |
+| The tail, with limits of 16 and 32 KiB | Longest 29.6 KiB. No write waited. |
+| The agent killed with changes only in the tail, three times | Nothing lost. |
+| A backup run of the device in the middle of S3 writes | Both kept. |
+| A copy of a bucket, and setting one back | 0.16 s and 0.14 s; restic checked both with every pack read. |
+| Memory held to 100 names, 211 files written and then compared | All matching. |
+| A bucket taken over from another device; a conversion from 2-of-4 to 2-of-3 with a bucket | Passed in tests that run the real engine in one process. Neither on the test network. |
+| The whole test suite with the race detector | Passed, 40 packages, none skipped. |
+
+**Changed since the second build, and so not tried:** entry version 2 in
+place of an optional field; a bucket folded when it is made; a tail that is
+never longer than its hard limit; a taking over that is folded; a setting
+back that keeps what it replaced; the roots in pages; the commands.
+
+**Not tried at all:** a storage server off during writes; a current rclone;
+clients on Windows and macOS; a bucket of 100,000 keys or more; memory
+bounded at that size; a second real device.
+
+## Limits, said plainly
+
+- **It is slow per object.** A third of a second for a small one on the
+  test network, and a large one sends n over k times its size up the line.
+  Tools that pack small files into large ones, as restic does, suit it.
+  Tools that store millions of small objects do not.
+- **Sustained small writes wait.** A fold takes seconds, and the tail holds
+  about 150 to 300 changes. More small changes than that per fold, for
+  long, and writes wait for folds.
+- **A folder with very many keys is costly.** A folder is one listing, of
+  about a quarter of a kilobyte per key, written again by every fold that
+  touched it: 10,000 keys in one folder is 2.5 MB per fold. restic spreads
+  its packs over 256 folders. Listings split into pages are later work,
+  which large backup folders want too.
+- **A device is meant to have a few buckets.** Each adds up to about thirty
+  snapshot records to the index, which every fold and every backup writes
+  again.
+- **A name is an object or a folder.** See above.
+- **One device writes a bucket.** Another device of the member reads it
+  through `restore`, or takes a copy.
+- **Deleted space comes back after 30 to 44 days**, or after the lock's
+  days.
+- **History is by the hour and the day**, and for the days set. It is not a
+  version of every write.
+- **No interface without the network.** A laptop that is offline lists its
+  buckets and writes nothing.
+- **Loopback only, one key pair.** A NAS that should take backups from
+  other machines waits for the LAN step.
+- **The machine's clock matters.** A request more than 15 minutes off is
+  refused. This stopped the trial once, on a virtual machine whose clock
+  had fallen behind.
+- **A cleanup still refuses to delete more than half** of what a member
+  holds without `--force`. Deleting one very large bucket can meet that.
+
+## Alternatives considered
+
+| Alternative | Why not |
+| --- | --- |
+| Publish a snapshot for every change | A change would cost the path of listings up to the top, the index and the root: several seconds and four objects or more. |
+| The first build: all changes in the root, a fold every five minutes | Measured above. The root must stay small, and a fold must not stop the writes. |
+| A flat index of keys in place of a tree | Nothing that exists could read it. Restore, cleanup, conversion and the restore test would each need a second way through the data, and a bucket written out by `restore` would not be a folder its tool can read. |
+| A root for each bucket | A server takes a root only from the device it names. It would change every storage server, and multiply what the roots message carries. |
+| A new field in the root | Strict decoding locks older agents out of the root, and a backup run on one of them would publish an empty list of snapshots. |
+| "OK" once the bytes are on the device, upload afterwards | Fast, and it tells a backup tool its data is safe while it sits on the disk it is meant to protect. The second decision rules it out. |
+| An S3 server library, or an SDK | The part of the protocol that is needed is small, and the module stays one static binary without cgo and with nothing new to trust. |
+| SFTP, WebDAV or a mount | Retired with RedundaNet 2, for people and not for tools. Backup tools share S3. |
+| A backend of our own inside restic or rclone | One tool each, in their repositories and on their schedule. S3 reaches both and the next ones. |
+| The interface on a hub or a storage server, for others to use | The member's keys would sit on someone else's machine. Hosts see only ciphertext; that stays. |
+
+## The steps, in order
+
+Each ends with something that runs.
+
+1. **Every device reads it.** The first release above, with its docs and a
+   hard rule in `CLAUDE.md`: only `internal/head` writes a device's root,
+   and every root it writes carries the note. Exit: the gate on the three
+   systems; on a test network, a device on this release carries a note
+   through a backup run, a conversion and a cleanup, and the cleanup counts
+   what the note names; a member with forty devices and full notes reads
+   its roots; a device on the release before refuses its cleanup beside a
+   bucket and deletes nothing.
+2. **The interface, by command.** `internal/s3`, the `s3` commands, a page
+   `docs/s3.md` and the changes to the CLI, backups, configuration and
+   security pages, and three more hard rules: loopback only; "OK" only
+   when the network holds the change; no bucket name or key on the status
+   page or in the bundle. Released on the early channel first. Exit, with
+   released binaries on a test network: the restic and rclone cycles above
+   with current versions, from Linux, macOS and Windows; everything under
+   "not tried" tried; the agent killed in the middle of each kind of
+   change.
+3. **The page.** Buckets on the agent's page in its ten languages: what
+   each holds, the key pair, history, a copy, setting back. Exit: a member
+   sets up restic from the page alone.
+4. **The stable channel.** After the maintainer's own devices have run
+   restic against the early release for four weeks with a weekly `restic
+   check --read-data` and no failure.
+5. **Later, each its own decision:** access from the LAN; other tools, each
+   after its own trial; listings in pages.
+
+## What this changes in RFC 0001
+
+- The root record carries a note, as the code's has since the engine was
+  built; RFC 0001 does not list it. The note gains its first use.
+- "Single writer" becomes code on the device too: one package writes the
+  root.
+- The index is written by a fold as well as by a backup.
+- Directory entries gain version 2, for buckets only.
+- The restore test walks buckets by a pass of its own.
+- `GetRoots` reads a member's roots in pages.
+- The non-goals stand. An S3 interface for backup tools on the same machine
+  is added to the functional requirements; SFTP and the mount stay
+  retired.
+
+## Questions for the maintainer
+
+1. **Two releases.** Is it right to ship what every device must read
+   first, and the interface in the release after? It costs a release and
+   makes going back safe.
+2. **The tail's limits.** 16 and 32 KiB, which made no write wait in the
+   trial, with the roots in pages as part of step 1? Or 8 and 16 KiB and
+   no pages, which bounds a member at about sixty devices that use the
+   interface at once?
+3. **Entry version 2** for a bucket's listings, or the optional field in
+   version 1 that the trial used? Both stop an older agent; the first says
+   why.
+4. **Port 4471**, next to the local API's 4470?
+5. **The commands** as in the table, and `s3 on` as a setting of the agent
+   and not a flag of the service?
+6. **History** as the trial thinned it: the last state of each hour for a
+   day, of each day for the days set?
+7. **The half rule of the cleanup** stays as it is for buckets, so that
+   deleting a very large one may need `--force`?
+8. **Which tool is third**, after restic and rclone?
