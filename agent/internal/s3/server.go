@@ -202,23 +202,41 @@ var ErrNotLoopback = errors.New("s3: the interface listens on a loopback address
 
 // start listens and runs a gateway. The caller holds the lock.
 func (s *Service) start(addr string) error {
+	ln, err := s.listen(addr)
+	if err != nil {
+		return err
+	}
+	return s.serve(ln)
+}
+
+// listen opens the port, and is the one place a listener is made: an
+// address that is not of this machine alone is refused here.
+func (s *Service) listen(addr string) (net.Listener, error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return fmt.Errorf("s3: %q is not an address with a port: %w", addr, err)
+		return nil, fmt.Errorf("s3: %q is not an address with a port: %w", addr, err)
 	}
 	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("%w: %s is not one", ErrNotLoopback, addr)
+		return nil, fmt.Errorf("%w: %s is not one", ErrNotLoopback, addr)
 	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("s3: %s is not free to listen on (%w); another address is given with --addr, as in redundanet s3 on --addr 127.0.0.1:4472", addr, err)
+	}
+	return ln, nil
+}
+
+// serve runs a gateway on a port that is open, and closes the port when
+// it cannot. The caller holds the lock.
+func (s *Service) serve(ln net.Listener) error {
 	if s.set.Access == "" || s.set.Secret == "" {
+		_ = ln.Close()
 		return errors.New("s3: the device has no key pair for the interface")
 	}
 	g, err := s.gateway()
 	if err != nil {
+		_ = ln.Close()
 		return err
-	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("s3: %s is not free to listen on (%w); another address is given with --addr, as in redundanet s3 on --addr 127.0.0.1:4472", addr, err)
 	}
 	ctx, cancel := context.WithCancel(s.base)
 	r := &running{g: g, addr: ln.Addr().String(), cancel: cancel, done: make(chan struct{}),
@@ -306,9 +324,18 @@ func (s *Service) On(addr string) (string, Keys, error) {
 		}
 		s.set.Access, s.set.Secret = k.Access, k.Secret
 	}
+	// The new port is opened before the one in use is closed: a move
+	// that cannot be made leaves the interface listening where it is.
+	// Closing first and opening the old port again left a moment in
+	// which another program could take it.
+	ln, err := s.listen(addr)
+	if err != nil {
+		s.set = was
+		return "", Keys{}, err
+	}
 	old := s.run
 	s.stop(false)
-	if err := s.start(addr); err != nil {
+	if err := s.serve(ln); err != nil {
 		if old != nil {
 			// It was on at another address, and stays there.
 			if back := s.start(old.addr); back != nil {
