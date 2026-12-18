@@ -544,7 +544,8 @@ Each ends with something that runs.
 
 ## Step 1 as built
 
-On the branch `agent/one-root-writer`, 18 December 2026. Not released.
+Merged on 18 December 2026. Not released: 3.0.64, of the same day, is
+the code of 3.0.63.
 
 - **`internal/head`** has two calls. `Read` gives the device's index as the
   storage servers hold it. `Publish` takes a change as a function: under
