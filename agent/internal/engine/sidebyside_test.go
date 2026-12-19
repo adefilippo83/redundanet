@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
+
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
@@ -25,13 +27,28 @@ type watch struct {
 	mu   sync.Mutex
 	sent map[identity.Key]map[string]int
 
-	// While together is not zero, every put waits at each of its steps for
-	// that many puts to be at the same step. alone is the step at which
-	// one waited and the others did not come.
+	// While together is not zero, every request of the kinds held (the
+	// puts, unless expectOf names others) waits at each of its steps for
+	// that many of them to be at the same step. alone is the step at
+	// which one waited and the others did not come.
 	together int
+	held     map[string]bool
 	met      map[string]*meeting
 	alone    string
+
+	// Streams opened, and those let go of on both halves.
+	opened, released int
+	// fault, when set, is asked before every read of a stream, and the
+	// read fails with what it returns; with errSilent the read waits, as
+	// for a server that never answers, until the stream is let go of.
+	fault func(s *watched) error
 }
+
+var errSilent = errors.New("the server does not answer")
+
+// kindHashes is a get that asks for a share's hash list and descriptor
+// and no block; a get that asks for blocks is counted as TypeGet.
+const kindHashes = "get hashes"
 
 type meeting struct {
 	n    int
@@ -62,10 +79,30 @@ func (w *watch) count(kind string, peers ...identity.Key) int {
 }
 
 // expect holds the puts from now on, n at a step; n of zero lets them go.
-func (w *watch) expect(n int) {
+func (w *watch) expect(n int) { w.expectOf(n, shareproto.TypePut) }
+
+// expectOf holds the requests of the kinds named, n of them at a step.
+func (w *watch) expectOf(n int, kinds ...string) {
 	w.mu.Lock()
-	w.together, w.met, w.alone = n, map[string]*meeting{}, ""
+	w.together, w.met, w.alone, w.held = n, map[string]*meeting{}, "", map[string]bool{}
+	for _, k := range kinds {
+		w.held[k] = true
+	}
 	w.mu.Unlock()
+}
+
+// reset forgets the requests counted so far.
+func (w *watch) reset() {
+	w.mu.Lock()
+	w.sent = map[identity.Key]map[string]int{}
+	w.mu.Unlock()
+}
+
+// unreleased is how many streams were opened and not let go of.
+func (w *watch) unreleased() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.opened - w.released
 }
 
 // steps is what the puts did together since expect, and the step one of
@@ -80,9 +117,9 @@ func (w *watch) steps() (together []string, alone string) {
 	return together, w.alone
 }
 
-func (w *watch) meet(step string) {
+func (w *watch) meet(kind, step string) {
 	w.mu.Lock()
-	if w.together == 0 || w.alone != "" {
+	if w.together == 0 || w.alone != "" || !w.held[kind] {
 		w.mu.Unlock()
 		return
 	}
@@ -114,22 +151,29 @@ type watched struct {
 	w      *watch
 	peer   identity.Key
 	kind   string
+	req    shareproto.Request
 	writes int
 	turns  int
 	wrote  bool
+	got    int // bytes read so far
+
+	closed, cancelled bool
+	gone              chan struct{} // closed when the read half is cancelled
 }
 
-// The first write of a stream is its request. Of a put, every write after
-// it is a block, and a read after a write waits for an answer.
+// The first write of a stream is its request. Every write after it is a
+// block, and a read after a write waits for an answer.
 func (s *watched) Write(p []byte) (int, error) {
 	if s.writes == 0 {
-		var req shareproto.Request
-		if len(p) > 4 && identity.UnmarshalLenient(p[4:], &req) == nil {
-			s.kind = req.Type
-			s.w.saw(s.peer, req.Type)
+		if len(p) > 4 && identity.UnmarshalLenient(p[4:], &s.req) == nil {
+			s.kind = s.req.Type
+			if s.req.Type == shareproto.TypeGet && s.req.HashesOnly {
+				s.kind = kindHashes
+			}
+			s.w.saw(s.peer, s.kind)
 		}
-	} else if s.kind == shareproto.TypePut {
-		s.w.meet(fmt.Sprintf("block %d", s.writes))
+	} else {
+		s.w.meet(s.kind, fmt.Sprintf("block %d", s.writes))
 	}
 	s.writes++
 	s.wrote = true
@@ -140,15 +184,58 @@ func (s *watched) Read(p []byte) (int, error) {
 	if s.wrote {
 		s.wrote = false
 		s.turns++
-		if s.kind == shareproto.TypePut {
-			s.w.meet(fmt.Sprintf("answer %d", s.turns))
+		s.w.meet(s.kind, fmt.Sprintf("answer %d", s.turns))
+	}
+	s.w.mu.Lock()
+	fault := s.w.fault
+	s.w.mu.Unlock()
+	if fault != nil {
+		if err := fault(s); err == errSilent {
+			<-s.gone
+			return 0, err
+		} else if err != nil {
+			return 0, err
 		}
 	}
-	return s.Stream.Read(p)
+	n, err := s.Stream.Read(p)
+	s.got += n
+	return n, err
+}
+
+// A stream is let go of when its read half is cancelled and its write
+// half closed: anything less leaves it open on one end.
+func (s *watched) Close() error {
+	s.let(&s.closed)
+	return s.Stream.Close()
+}
+
+func (s *watched) CancelRead(code quic.StreamErrorCode) {
+	s.let(&s.cancelled)
+	s.Stream.CancelRead(code)
+}
+
+func (s *watched) let(half *bool) {
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	was := s.closed && s.cancelled
+	if half == &s.cancelled && !s.cancelled {
+		close(s.gone)
+	}
+	*half = true
+	if !was && s.closed && s.cancelled {
+		s.w.released++
+	}
 }
 
 // watchedEngine is engineFor with every stream of the engine watched.
 func (g *grid) watchedEngine(t *testing.T, m *member) (*Native, *watch) {
+	t.Helper()
+	return g.watchedEngineWithin(t, m, 30*time.Second)
+}
+
+// watchedEngineWithin is watchedEngine with the wait the engine gives a
+// server for an operation.
+func (g *grid) watchedEngineWithin(t *testing.T, m *member, timeout time.Duration) (*Native, *watch) {
 	t.Helper()
 	laptop := deviceOf(t, m.seed, identity.RoleClient)
 	ep := g.endpoint(t, laptop, nil)
@@ -166,10 +253,13 @@ func (g *grid) watchedEngine(t *testing.T, m *member) (*Native, *watch) {
 		if err != nil {
 			return nil, "", err
 		}
-		return &watched{Stream: st, w: w, peer: peer}, path, nil
+		w.mu.Lock()
+		w.opened++
+		w.mu.Unlock()
+		return &watched{Stream: st, w: w, peer: peer, gone: make(chan struct{})}, path, nil
 	}
 	e, err := New(Config{Network: "testnet", Member: m.key, Secret: m.seed.Secret(), Device: laptop.dev, Cert: laptop.cert,
-		Manifest: func() *manifest.Manifest { return g.m }, Client: shareproto.NewClient(open), DB: db, SpoolDir: t.TempDir(), Timeout: 30 * time.Second, Now: g.clock, Log: g.log})
+		Manifest: func() *manifest.Manifest { return g.m }, Client: shareproto.NewClient(open), DB: db, SpoolDir: t.TempDir(), Timeout: timeout, Now: g.clock, Log: g.log})
 	if err != nil {
 		t.Fatal(err)
 	}

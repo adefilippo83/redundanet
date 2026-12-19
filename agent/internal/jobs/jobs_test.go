@@ -547,7 +547,7 @@ func TestAJobThatDidNotCompleteIsTriedAgainAfterADay(t *testing.T) {
 		{"never completed, tried", time.Time{}, t0, week, t0.Add(retryAfter)},
 		{"an interval shorter than the pause", time.Time{}, t0, 2 * time.Hour, t0.Add(2 * time.Hour)},
 	} {
-		if got := nextRun(c.done, c.tried, c.every); !got.Equal(c.want) {
+		if got := nextRun(c.done, c.tried, c.every, retryAfter); !got.Equal(c.want) {
 			t.Errorf("%s: next run %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -577,6 +577,33 @@ func TestAJobThatDidNotCompleteIsTriedAgainAfterADay(t *testing.T) {
 	now = t0.Add(25 * time.Hour)
 	if !r.cleanupDue() {
 		t.Fatal("a failed cleanup is not tried again after a day")
+	}
+	// One that ended for want of answers, as a laptop's does when it
+	// comes due in its sleep, is tried again after an hour, also after a
+	// restart; and after the hour again when that one ends the same way.
+	if got, want := nextRun(t0, t0.Add(week), week, retrySoon), t0.Add(week+retrySoon); !got.Equal(want) {
+		t.Errorf("failed for want of answers, late in the week: next run %v, want %v", got, want)
+	}
+	for _, at := range []time.Time{t0, t0.Add(retrySoon + time.Minute)} {
+		if err := saveCleanup(dir, &cleanup.Report{At: at, Error: "too few servers answered", Unanswered: true}); err != nil {
+			t.Fatal(err)
+		}
+		r, err = New(Config{DataDir: dir, Engine: engine.NewFake(member, device, 2, 4), DB: db, Member: member, Device: device, Now: clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now = at.Add(retrySoon - time.Minute)
+		if r.cleanupDue() {
+			t.Fatal("a cleanup that got no answers is tried again within the hour")
+		}
+		now = at.Add(retrySoon + time.Minute)
+		if !r.cleanupDue() {
+			t.Fatal("a cleanup that got no answers is not tried again after an hour")
+		}
+	}
+	// The report keeps the mark through the file.
+	if rep := loadCleanup(dir); rep == nil || !rep.Unanswered {
+		t.Fatalf("the report read back: %+v", rep)
 	}
 }
 

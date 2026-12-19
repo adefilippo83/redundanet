@@ -222,6 +222,127 @@ type Source struct {
 	Share  int
 	Hashes []Hash
 	Read   func(ctx context.Context, segment int) ([]byte, error)
+	// Prime, when set, is told which segments the decoder is about to
+	// read from this source, in order: those of [from, to). It is called
+	// before the first Read: for the k shares the decoder starts with,
+	// one right after the other and before any is read, and for a spare
+	// when the decoder first turns to it. It is called again, from the
+	// segment the decoder is at, when a segment is tried once more (see
+	// WithRetry). A source over a network takes it to ask for all those
+	// blocks at once. It must not wait for anything.
+	Prime func(from, to int)
+}
+
+type retryKey struct{}
+
+// WithRetry gives the decoders under ctx a second chance at a segment:
+// when fewer than k of the sources give its block, again is told the
+// segment and what each source that failed said, and if it returns true
+// the sources are primed again from that segment and asked once more. A
+// decoder without it fails at the first segment it cannot have, as does
+// one whose again returns false. again is asked every time the segment
+// fails: it is its part to stop.
+func WithRetry(ctx context.Context, again func(segment int, errs []error) bool) context.Context {
+	return context.WithValue(ctx, retryKey{}, again)
+}
+
+// puller draws the k blocks of each segment from the sources that hold a
+// verified hash list: the first k in share order to begin with, a spare
+// in place of one that fails.
+type puller struct {
+	desc   *Descriptor
+	geom   Geometry
+	usable map[int]Source
+	order  []int
+	to     int
+	primed map[int]bool
+	again  func(segment int, errs []error) bool
+}
+
+func newPuller(ctx context.Context, desc *Descriptor, sources []Source, from, to int) (*puller, error) {
+	p := &puller{desc: desc, geom: desc.Geometry(), usable: map[int]Source{}, to: to, primed: map[int]bool{}}
+	segments := p.geom.Segments()
+	// Sources with a verified hash list, one per share number.
+	for _, src := range sources {
+		if src.Share < 0 || src.Share >= int(desc.N) || len(src.Hashes) != segments {
+			continue
+		}
+		if ShareRoot(src.Hashes) != desc.ShareRoots[src.Share] {
+			continue
+		}
+		if _, dup := p.usable[src.Share]; !dup {
+			p.usable[src.Share] = src
+		}
+	}
+	if len(p.usable) < int(desc.K) {
+		return nil, ErrNotEnoughShares
+	}
+	// Order of preference: data shares first, so a healthy object needs no
+	// reconstruction, then parity shares as spares.
+	for i := 0; i < int(desc.N); i++ {
+		if _, ok := p.usable[i]; ok {
+			p.order = append(p.order, i)
+		}
+	}
+	p.again, _ = ctx.Value(retryKey{}).(func(int, []error) bool)
+	if from < to {
+		p.start(from)
+	}
+	return p, nil
+}
+
+// start primes the k sources a segment is read from when none fails.
+func (p *puller) start(segment int) {
+	for _, i := range p.order[:p.desc.K] {
+		p.prime(i, segment)
+	}
+}
+
+func (p *puller) prime(i, segment int) {
+	if src := p.usable[i]; !p.primed[i] && src.Prime != nil {
+		src.Prime(segment, p.to)
+	}
+	p.primed[i] = true
+}
+
+// segment returns the shards of a segment with k of them filled in, each
+// checked against its source's hash list.
+func (p *puller) segment(ctx context.Context, s int) ([][]byte, error) {
+	for {
+		shards := make([][]byte, p.desc.N)
+		have := 0
+		var errs []error
+		for _, i := range p.order {
+			if have == int(p.desc.K) {
+				break
+			}
+			src := p.usable[i]
+			p.prime(i, s)
+			b, err := src.Read(ctx, s)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if len(b) != p.geom.BlockSize(s) || Sum(b) != src.Hashes[s] {
+				errs = append(errs, ErrCorrupt)
+				continue
+			}
+			shards[i] = b
+			have++
+		}
+		if have == int(p.desc.K) {
+			return shards, nil
+		}
+		if ctx.Err() == nil && p.again != nil && p.again(s, errs) {
+			p.primed = map[int]bool{}
+			p.start(s)
+			continue
+		}
+		if len(errs) > 0 {
+			return nil, fmt.Errorf("%w (segment %d: %v)", ErrNotEnoughShares, s, errs[len(errs)-1])
+		}
+		return nil, ErrNotEnoughShares
+	}
 }
 
 // Decode rebuilds the object into w from any k of its shares, verifying
@@ -242,22 +363,6 @@ func Decode(ctx context.Context, w io.Writer, rc ReadCap, desc *Descriptor, conv
 	}
 	geom := desc.Geometry()
 	segments := geom.Segments()
-	// Sources with a verified hash list, one per share number.
-	usable := map[int]Source{}
-	for _, src := range sources {
-		if src.Share < 0 || src.Share >= int(desc.N) || len(src.Hashes) != segments {
-			continue
-		}
-		if ShareRoot(src.Hashes) != desc.ShareRoots[src.Share] {
-			continue
-		}
-		if _, dup := usable[src.Share]; !dup {
-			usable[src.Share] = src
-		}
-	}
-	if len(usable) < int(desc.K) {
-		return ErrNotEnoughShares
-	}
 	gcm, err := aead(rc.Key, desc.Cipher)
 	if err != nil {
 		return err
@@ -266,44 +371,18 @@ func Decode(ctx context.Context, w io.Writer, rc ReadCap, desc *Descriptor, conv
 	if err != nil {
 		return err
 	}
-	// Order of preference: data shares first, so a healthy object needs no
-	// reconstruction, then parity shares as spares.
-	order := make([]int, 0, len(usable))
-	for i := 0; i < int(desc.N); i++ {
-		if _, ok := usable[i]; ok {
-			order = append(order, i)
-		}
+	pull, err := newPuller(ctx, desc, sources, 0, segments)
+	if err != nil {
+		return err
 	}
 	ptHash, ctHash := blake3.New(), blake3.New()
 	for s := 0; s < segments; s++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		shards := make([][]byte, desc.N)
-		have := 0
-		var lastErr error
-		for _, i := range order {
-			if have == int(desc.K) {
-				break
-			}
-			src := usable[i]
-			b, err := src.Read(ctx, s)
-			if err != nil {
-				lastErr = err
-				continue
-			}
-			if len(b) != geom.BlockSize(s) || Sum(b) != src.Hashes[s] {
-				lastErr = ErrCorrupt
-				continue
-			}
-			shards[i] = b
-			have++
-		}
-		if have < int(desc.K) {
-			if lastErr != nil {
-				return fmt.Errorf("%w (segment %d: %v)", ErrNotEnoughShares, s, lastErr)
-			}
-			return ErrNotEnoughShares
+		shards, err := pull.segment(ctx, s)
+		if err != nil {
+			return err
 		}
 		if err := rs.ReconstructData(shards); err != nil {
 			return fmt.Errorf("object: reconstruct segment %d: %w", s, err)
@@ -353,18 +432,6 @@ func DecodeRange(ctx context.Context, w io.Writer, rc ReadCap, desc *Descriptor,
 	if from < 0 || to > segments || from > to {
 		return fmt.Errorf("object: segments %d to %d of %d", from, to, segments)
 	}
-	usable := map[int]Source{}
-	for _, src := range sources {
-		if src.Share < 0 || src.Share >= int(desc.N) || len(src.Hashes) != segments || ShareRoot(src.Hashes) != desc.ShareRoots[src.Share] {
-			continue
-		}
-		if _, dup := usable[src.Share]; !dup {
-			usable[src.Share] = src
-		}
-	}
-	if len(usable) < int(desc.K) {
-		return ErrNotEnoughShares
-	}
 	gcm, err := aead(rc.Key, desc.Cipher)
 	if err != nil {
 		return err
@@ -373,32 +440,17 @@ func DecodeRange(ctx context.Context, w io.Writer, rc ReadCap, desc *Descriptor,
 	if err != nil {
 		return err
 	}
-	order := make([]int, 0, len(usable))
-	for i := 0; i < int(desc.N); i++ {
-		if _, ok := usable[i]; ok {
-			order = append(order, i)
-		}
+	pull, err := newPuller(ctx, desc, sources, from, to)
+	if err != nil {
+		return err
 	}
 	for s := from; s < to; s++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		shards := make([][]byte, desc.N)
-		have := 0
-		for _, i := range order {
-			if have == int(desc.K) {
-				break
-			}
-			src := usable[i]
-			b, err := src.Read(ctx, s)
-			if err != nil || len(b) != geom.BlockSize(s) || Sum(b) != src.Hashes[s] {
-				continue
-			}
-			shards[i] = b
-			have++
-		}
-		if have < int(desc.K) {
-			return ErrNotEnoughShares
+		shards, err := pull.segment(ctx, s)
+		if err != nil {
+			return err
 		}
 		if err := rs.ReconstructData(shards); err != nil {
 			return fmt.Errorf("object: reconstruct segment %d: %w", s, err)
