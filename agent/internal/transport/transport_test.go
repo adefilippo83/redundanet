@@ -403,16 +403,16 @@ func TestShareCensusReachesTheHubInChunks(t *testing.T) {
 	}
 	_, ak := n.endpoint(seed(1), true, func(c *Config) {
 		c.Census = func() wire.Census { return wire.Census{Version: "test"} }
-		c.ShareCensus = func(since uint64) (*wire.ShareCensus, error) {
+		c.ShareCensus = func(since uint64, frame func(*wire.ShareCensus) error) (uint64, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if since == gen {
-				return nil, nil
+				return since, nil
 			}
 			if since == 0 {
-				return &wire.ShareCensus{Since: 0, Generation: gen, Added: entries}, nil
+				return gen, frame(&wire.ShareCensus{Since: 0, Generation: gen, Added: entries})
 			}
-			return &wire.ShareCensus{Since: since, Generation: gen, Removed: []wire.ShareKey{{StorageIndex: entries[0].StorageIndex, Number: 0}}}, nil
+			return gen, frame(&wire.ShareCensus{Since: since, Generation: gen, Removed: []wire.ShareKey{{StorageIndex: entries[0].StorageIndex, Number: 0}}})
 		}
 	})
 	eventually(t, 10*time.Second, "the full census in two chunks", func() bool {
@@ -432,6 +432,93 @@ func TestShareCensusReachesTheHubInChunks(t *testing.T) {
 	time.Sleep(700 * time.Millisecond)
 	if len(n.shareCensuses(ak)) != before {
 		t.Fatal("an unchanged generation must send nothing")
+	}
+}
+
+// TestShareCensusInParts: a census the store hands over part by part goes
+// to the hub as it comes, every frame but the last marked as followed by
+// another, and one the store could not finish is told again from the same
+// generation, whole.
+func TestShareCensusInParts(t *testing.T) {
+	old := censusEvery.Load()
+	censusEvery.Store(int64(200 * time.Millisecond))
+	t.Cleanup(func() { censusEvery.Store(old) })
+	n := newTestNet(t, false)
+	part := func(entries, tombstones int, first byte) *wire.ShareCensus {
+		p := &wire.ShareCensus{Since: 0, Generation: 7, Added: make([]wire.ShareEntry, entries), Tombstones: make([]wire.TombstoneEntry, tombstones)}
+		for i := range p.Added {
+			p.Added[i].StorageIndex[0], p.Added[i].StorageIndex[1], p.Added[i].Size = first, byte(i), 4096
+		}
+		return p
+	}
+	var mu sync.Mutex
+	failing := true
+	var asked []uint64
+	_, ak := n.endpoint(seed(1), true, func(c *Config) {
+		c.Census = func() wire.Census { return wire.Census{Version: "test"} }
+		c.ShareCensus = func(since uint64, frame func(*wire.ShareCensus) error) (uint64, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			asked = append(asked, since)
+			if since == 7 {
+				return since, nil
+			}
+			// One part longer than a frame takes, then two more; the first
+			// time the store fails before the last.
+			for i, p := range []*wire.ShareCensus{part(wire.ShareChunk+10, 0, 1), part(wire.ShareChunk, 0, 2), part(3, 2, 3)} {
+				if failing && i == 2 {
+					failing = false
+					return 0, errors.New("the index could not be read")
+				}
+				if err := frame(p); err != nil {
+					return 0, err
+				}
+			}
+			return 7, nil
+		}
+	})
+	eventually(t, 10*time.Second, "the census told again, to its end", func() bool {
+		cs := n.shareCensuses(ak)
+		return len(cs) > 0 && !cs[len(cs)-1].More
+	})
+	// The generation was taken: the store is asked from it, and has
+	// nothing more to say.
+	eventually(t, 10*time.Second, "the store asked from the generation the hub has", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(asked) >= 4
+	})
+	cs := n.shareCensuses(ak)
+	// The census cut short: its first part's two frames and the first of
+	// its second, all marked; the part in hand when the store failed was
+	// not sent, since nothing said whether it was the last.
+	const short, whole = 2, 4
+	if len(cs) != short+whole {
+		t.Fatalf("%d frames reached the hub, %d of a census cut short and %d of a whole one were meant to", len(cs), short, whole)
+	}
+	added := 0
+	for i, c := range cs {
+		last := i == len(cs)-1
+		if c.More == last {
+			t.Fatalf("frame %d of %d: more=%v", i+1, len(cs), c.More)
+		}
+		if c.Since != 0 || c.Generation != 7 {
+			t.Fatalf("frame %d is since %d of generation %d", i+1, c.Since, c.Generation)
+		}
+		if got := len(c.Added) + len(c.Removed) + len(c.Tombstones); got > wire.ShareChunk {
+			t.Fatalf("frame %d carries %d entries", i+1, got)
+		}
+		if i >= short {
+			added += len(c.Added)
+		}
+	}
+	if want := 2*wire.ShareChunk + 13; added != want || len(cs[len(cs)-1].Tombstones) != 2 {
+		t.Fatalf("the whole census carried %d shares of %d and %d tombstones of 2", added, want, len(cs[len(cs)-1].Tombstones))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if asked[0] != 0 || asked[1] != 0 || asked[2] != 7 || asked[3] != 7 {
+		t.Fatalf("the store was asked since %v: a census cut short is asked again from where the hub stands", asked)
 	}
 }
 

@@ -126,16 +126,16 @@ func (g *grid) clock() time.Time {
 	return g.now
 }
 
-func shareCensus(st *store.Store) func(since uint64) (*wire.ShareCensus, error) {
-	return func(since uint64) (*wire.ShareCensus, error) {
+func shareCensus(st *store.Store) func(since uint64, frame func(*wire.ShareCensus) error) (uint64, error) {
+	return func(since uint64, frame func(*wire.ShareCensus) error) (uint64, error) {
 		if since > 0 {
 			if gen, err := st.Generation(); err != nil || gen == since {
-				return nil, err
+				return since, err
 			}
 		}
 		d, err := st.Census(since)
 		if err != nil {
-			return nil, err
+			return since, err
 		}
 		out := &wire.ShareCensus{Since: d.Since, Generation: d.Generation, Added: []wire.ShareEntry{}, Removed: []wire.ShareKey{}, Tombstones: []wire.TombstoneEntry{}}
 		for _, e := range d.Added {
@@ -144,7 +144,7 @@ func shareCensus(st *store.Store) func(since uint64) (*wire.ShareCensus, error) 
 		for _, k := range d.Removed {
 			out.Removed = append(out.Removed, wire.ShareKey{StorageIndex: k.StorageIndex, Number: k.Number})
 		}
-		return out, nil
+		return d.Generation, frame(out)
 	}
 }
 

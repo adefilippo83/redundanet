@@ -91,20 +91,50 @@ func (c *hubClient) censusLoop(ctx context.Context, w *wire.Writer) {
 		if c.ep.cfg.ShareCensus == nil {
 			return true
 		}
-		delta, err := c.ep.cfg.ShareCensus(sharesSent)
-		if err != nil || delta == nil || (delta.Generation == sharesSent && sharesSent != 0) {
-			return true
-		}
-		if delta.Generation == 0 && sharesSent == 0 && len(delta.Added) == 0 && len(delta.Tombstones) == 0 {
-			sharesSent = 0
-			return true
-		}
-		for _, chunk := range chunks(delta) {
-			if err := w.Message(wire.FrameShares, chunk); err != nil {
-				return false
+		// A chunk is sent when the one after it is in hand, or the census
+		// has ended: only then is it known whether another follows.
+		var held *wire.ShareCensus
+		var broken error // the channel's, which ends the loop; the store's does not
+		sent, same := 0, false
+		out := func(more bool) error {
+			held.More = more
+			if err := w.Message(wire.FrameShares, held); err != nil {
+				broken = err
+				return err
 			}
+			sent++
+			return nil
 		}
-		sharesSent = delta.Generation
+		gen, err := c.ep.cfg.ShareCensus(sharesSent, func(part *wire.ShareCensus) error {
+			if part.Generation == sharesSent && sharesSent != 0 {
+				same = true
+				return nil
+			}
+			for _, chunk := range chunks(part) {
+				if held != nil {
+					if err := out(true); err != nil {
+						return err
+					}
+				}
+				held = chunk
+			}
+			return nil
+		})
+		switch {
+		case broken != nil:
+			return false
+		case err != nil || held == nil || same:
+			// Nothing moved, or the store could not say: what went out
+			// of a census cut short is told again from the same
+			// generation at the next look.
+			return true
+		case sent == 0 && gen == 0 && sharesSent == 0 && len(held.Added) == 0 && len(held.Tombstones) == 0:
+			return true // a new store that holds nothing has nothing to say
+		}
+		if out(false) != nil {
+			return false
+		}
+		sharesSent = gen
 		return true
 	}
 	if !send() {
@@ -128,7 +158,8 @@ func (c *hubClient) censusLoop(ctx context.Context, w *wire.Writer) {
 	}
 }
 
-// chunks splits a share census into frames that fit the wire.
+// chunks splits a part of a share census into frames that fit the wire.
+// Whether another follows the last of them is the sender's to say.
 func chunks(d *wire.ShareCensus) []*wire.ShareCensus {
 	var out []*wire.ShareCensus
 	added, removed, tombs := d.Added, d.Removed, d.Tombstones

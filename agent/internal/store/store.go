@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -259,7 +260,13 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("store: index: %w", err)
 		}
 	}
-	return s.oldKeys()
+	if err := s.oldKeys(); err != nil {
+		return err
+	}
+	if err := s.establishHeld(); err != nil {
+		return fmt.Errorf("store: index: what each owner holds: %w", err)
+	}
+	return nil
 }
 
 // The names of the unique indexes on the key the tables had before the
@@ -553,48 +560,6 @@ func (s *Store) Owners(si object.StorageIndex) ([]identity.Key, error) {
 func (s *Store) Touch(owner identity.Key, si object.StorageIndex) error {
 	_, err := s.db.Exec(`UPDATE shares SET last_touched = ? WHERE owner = ? AND si = ?`, s.now().Unix(), owner[:], si[:])
 	return err
-}
-
-// Usage is the bytes accounted to an owner on this server, partial shares
-// included so they cannot slip past a quota.
-func (s *Store) Usage(owner identity.Key) (int64, error) {
-	var total sql.NullInt64
-	if err := s.db.QueryRow(`SELECT SUM(size) FROM shares WHERE owner = ?`, owner[:]).Scan(&total); err != nil {
-		return 0, err
-	}
-	return total.Int64, nil
-}
-
-// UsageExcluding is Usage without the shares under one encoding: during
-// a transition servers account the old encoding at zero until the
-// deadline, so a member near budget can convert first.
-func (s *Store) UsageExcluding(owner identity.Key, k, n int) (int64, error) {
-	var total sql.NullInt64
-	if err := s.db.QueryRow(`SELECT SUM(size) FROM shares WHERE owner = ? AND NOT (k = ? AND nn = ?)`, owner[:], k, n).Scan(&total); err != nil {
-		return 0, err
-	}
-	return total.Int64, nil
-}
-
-// Totals is what the store holds: complete shares and their bytes.
-func (s *Store) Totals() (shares int64, bytes int64, err error) {
-	var b sql.NullInt64
-	err = s.db.QueryRow(`SELECT COUNT(*), SUM(size) FROM shares WHERE state = 'complete'`).Scan(&shares, &b)
-	return shares, b.Int64, err
-}
-
-// VerifiedSince is the oldest integrity check among the complete shares,
-// so every share was read back since then; zero while any share has not
-// been checked yet, and when the store is empty.
-func (s *Store) VerifiedSince() (time.Time, error) {
-	var oldest, unchecked sql.NullInt64
-	if err := s.db.QueryRow(`SELECT MIN(verified), SUM(verified IS NULL) FROM shares WHERE state = 'complete'`).Scan(&oldest, &unchecked); err != nil {
-		return time.Time{}, err
-	}
-	if !oldest.Valid || unchecked.Int64 > 0 {
-		return time.Time{}, nil
-	}
-	return time.Unix(oldest.Int64, 0), nil
 }
 
 // Remove deletes a share and records the removal for the census.
@@ -1185,69 +1150,179 @@ type CensusDelta struct {
 
 // Census lists the complete shares that appeared and the shares that went
 // away since a generation; since 0 is the whole store. Tombstones are
-// always listed whole.
+// always listed whole. It holds all of it at once: a caller that sends it
+// on uses CensusPages.
 func (s *Store) Census(since uint64) (*CensusDelta, error) {
+	d := &CensusDelta{Since: since, Added: []CensusEntry{}, Removed: []CensusKey{}, Tombstones: []TombstoneEntry{}}
+	g, err := s.CensusPages(since, 0, func(p *CensusDelta) error {
+		d.Added = append(d.Added, p.Added...)
+		d.Removed = append(d.Removed, p.Removed...)
+		d.Tombstones = append(d.Tombstones, p.Tombstones...)
+		return nil
+	})
+	d.Generation = g
+	return d, err
+}
+
+// censusPage is how many entries CensusPages reads at a time when it is
+// not told.
+const censusPage = 400
+
+// The census's two readings by generation, each from where the page
+// before ended: a generation, and the row within it. For the shares the
+// index on the generation is named: left to itself the planner takes the
+// one on the state, reads every complete share and sorts them.
+const (
+	censusAdded = `SELECT si, n, owner, size, k, nn, dhash, gen, rowid FROM shares INDEXED BY shares_gen
+		WHERE (gen, rowid) > (?, ?) AND state = 'complete' ORDER BY gen, rowid LIMIT ?`
+	censusRemoved = `SELECT si, n, owner, gen, rowid FROM removed
+		WHERE (gen, rowid) > (?, ?) ORDER BY gen, rowid LIMIT ?`
+)
+
+// CensusPages is the census since a generation, a page at a time: page is
+// called with at most limit entries, in the order shares added, shares
+// removed, tombstones, and at least once, with an empty page when nothing
+// is to say. It returns the generation the census is of, which every page
+// carries.
+//
+// Nothing is held between pages but where the last one ended, so a store
+// of any size is told in the memory of one page, and the index is free
+// between two pages for whoever stores or reads a share meanwhile. The
+// generation is read first: what changes while the pages are read has a
+// higher one and is in the census after this one, which starts from the
+// generation returned here. A page may name such a change already, and
+// the next census then names it again; a share listed here and removed
+// meanwhile is named as removed there.
+func (s *Store) CensusPages(since uint64, limit int, page func(*CensusDelta) error) (uint64, error) {
+	if limit <= 0 {
+		limit = censusPage
+	}
 	g, err := s.Generation()
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	d := &CensusDelta{Since: since, Generation: g, Added: []CensusEntry{}, Removed: []CensusKey{}, Tombstones: []TombstoneEntry{}}
-	rows, err := s.db.Query(`SELECT si, n, owner, size, k, nn, dhash FROM shares WHERE state = 'complete' AND gen > ? ORDER BY gen`, since)
-	if err != nil {
-		return nil, err
+	fresh := func() *CensusDelta {
+		return &CensusDelta{Since: since, Generation: g, Added: []CensusEntry{}, Removed: []CensusKey{}, Tombstones: []TombstoneEntry{}}
 	}
-	for rows.Next() {
-		var e CensusEntry
-		var si, owner, dhash []byte
-		var n, k, nn int
-		if err := rows.Scan(&si, &n, &owner, &e.Size, &k, &nn, &dhash); err != nil {
-			rows.Close()
-			return nil, err
+	cur, sent := fresh(), 0
+	room := func() int { return limit - len(cur.Added) - len(cur.Removed) - len(cur.Tombstones) }
+	// full hands the page on once it has no room left.
+	full := func() error {
+		if room() > 0 {
+			return nil
 		}
-		copy(e.StorageIndex[:], si)
-		copy(e.Owner[:], owner)
-		copy(e.DescriptorHash[:], dhash)
-		e.Number, e.K, e.N = uint8(n), uint8(k), uint8(nn)
-		d.Added = append(d.Added, e)
+		err := page(cur)
+		cur, sent = fresh(), sent+1
+		return err
 	}
-	rows.Close()
-	if since > 0 {
-		rows, err = s.db.Query(`SELECT si, n, owner FROM removed WHERE gen > ? ORDER BY gen`, since)
+
+	// Shares that became complete, in the order of their generation.
+	gen, row := since, int64(math.MaxInt64)
+	for {
+		rows, err := s.db.Query(censusAdded, gen, row, room())
 		if err != nil {
-			return nil, err
+			return g, err
 		}
+		n := 0
+		for rows.Next() {
+			var e CensusEntry
+			var si, owner, dhash []byte
+			var num, k, nn int
+			if err := rows.Scan(&si, &num, &owner, &e.Size, &k, &nn, &dhash, &gen, &row); err != nil {
+				rows.Close()
+				return g, err
+			}
+			copy(e.StorageIndex[:], si)
+			copy(e.Owner[:], owner)
+			copy(e.DescriptorHash[:], dhash)
+			e.Number, e.K, e.N = uint8(num), uint8(k), uint8(nn)
+			cur.Added = append(cur.Added, e)
+			n++
+		}
+		if err := rows.Close(); err != nil {
+			return g, err
+		}
+		if room() > 0 || n == 0 {
+			break
+		}
+		if err := full(); err != nil {
+			return g, err
+		}
+	}
+
+	// Shares that went away. A whole census lists none: it says what is
+	// held, and what it does not name is gone.
+	gen, row = since, math.MaxInt64
+	for since > 0 {
+		if err := full(); err != nil {
+			return g, err
+		}
+		rows, err := s.db.Query(censusRemoved, gen, row, room())
+		if err != nil {
+			return g, err
+		}
+		n := 0
 		for rows.Next() {
 			var k CensusKey
 			var si, owner []byte
-			var n int
-			if err := rows.Scan(&si, &n, &owner); err != nil {
+			var num int
+			if err := rows.Scan(&si, &num, &owner, &gen, &row); err != nil {
 				rows.Close()
-				return nil, err
+				return g, err
 			}
 			copy(k.StorageIndex[:], si)
 			copy(k.Owner[:], owner)
-			k.Number = uint8(n)
-			d.Removed = append(d.Removed, k)
+			k.Number = uint8(num)
+			cur.Removed = append(cur.Removed, k)
+			n++
 		}
-		rows.Close()
-	}
-	rows, err = s.db.Query(`SELECT si, owner, dhash, purged IS NOT NULL FROM tombstones`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var t TombstoneEntry
-		var si, owner, dhash []byte
-		if err := rows.Scan(&si, &owner, &dhash, &t.Purged); err != nil {
-			return nil, err
+		if err := rows.Close(); err != nil {
+			return g, err
 		}
-		copy(t.StorageIndex[:], si)
-		copy(t.Owner[:], owner)
-		copy(t.DescriptorHash[:], dhash)
-		d.Tombstones = append(d.Tombstones, t)
+		if room() > 0 || n == 0 {
+			break
+		}
 	}
-	return d, rows.Err()
+
+	// Tombstones, all of them, in the order of their key.
+	var owner, si []byte
+	for first := true; ; first = false {
+		if err := full(); err != nil {
+			return g, err
+		}
+		q, args := `SELECT si, owner, dhash, purged IS NOT NULL FROM tombstones ORDER BY owner, si LIMIT ?`, []any{room()}
+		if !first {
+			q, args = `SELECT si, owner, dhash, purged IS NOT NULL FROM tombstones WHERE (owner, si) > (?, ?) ORDER BY owner, si LIMIT ?`, []any{owner, si, room()}
+		}
+		rows, err := s.db.Query(q, args...)
+		if err != nil {
+			return g, err
+		}
+		n := 0
+		for rows.Next() {
+			var t TombstoneEntry
+			var dhash []byte
+			if err := rows.Scan(&si, &owner, &dhash, &t.Purged); err != nil {
+				rows.Close()
+				return g, err
+			}
+			copy(t.StorageIndex[:], si)
+			copy(t.Owner[:], owner)
+			copy(t.DescriptorHash[:], dhash)
+			cur.Tombstones = append(cur.Tombstones, t)
+			n++
+		}
+		if err := rows.Close(); err != nil {
+			return g, err
+		}
+		if room() > 0 || n == 0 {
+			break
+		}
+	}
+	if sent == 0 || room() < limit {
+		return g, page(cur)
+	}
+	return g, nil
 }
 
 // ErrManyMissing is why DropMissing dropped nothing: so much of the index
@@ -1270,64 +1345,58 @@ const (
 // other reason is left to the scrub. The marker is checked before and
 // after the look, and nothing is dropped when more than a quarter of the
 // index is missing: see ErrManyMissing.
+//
+// The index is read a page at a time, so the look takes the memory of one
+// page whatever the store holds, and the index is free between two pages.
+// The first pass only counts. A second one, which only a store with a
+// file missing pays for, drops the rows, and no more of them than the
+// first counted: what it was decided on.
 func (s *Store) DropMissing(ctx context.Context) (checked, dropped int, err error) {
 	if err := s.Available(); err != nil {
 		return 0, 0, err
 	}
-	rows, err := s.db.Query(`SELECT owner, si, n, place FROM shares`)
-	if err != nil {
-		return 0, 0, err
-	}
-	type placed struct {
-		shareKey
-		place int
-	}
-	var all, gone []placed
-	for rows.Next() {
-		var o, si []byte
-		var k placed
-		if err := rows.Scan(&o, &si, &k.n, &k.place); err != nil {
-			rows.Close()
-			return 0, 0, err
-		}
-		copy(k.owner[:], o)
-		copy(k.si[:], si)
-		all = append(all, k)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, 0, err
-	}
-	absent := func(k placed) bool {
-		_, err := os.Lstat(s.sharePath(k.owner, k.si, k.n, k.place))
-		return errors.Is(err, os.ErrNotExist)
-	}
-	for _, k := range all {
-		if err := ctx.Err(); err != nil {
-			return checked, 0, err
-		}
+	gone := 0
+	if err := s.placedKeys(ctx, func(k placedKey) (bool, error) {
 		checked++
-		if absent(k) {
-			gone = append(gone, k)
+		if s.absent(k) {
+			gone++
 		}
+		return true, nil
+	}); err != nil {
+		return checked, 0, err
 	}
-	if len(gone) == 0 {
+	if gone == 0 {
 		return checked, 0, nil
 	}
-	if len(gone) > missingFew && len(gone)*missingMost > len(all) {
-		return checked, 0, fmt.Errorf("%w: %d of %d", ErrManyMissing, len(gone), len(all))
+	if gone > missingFew && gone*missingMost > checked {
+		return checked, 0, fmt.Errorf("%w: %d of %d", ErrManyMissing, gone, checked)
 	}
 	if err := s.Available(); err != nil {
 		return checked, 0, err
 	}
-	for _, k := range gone {
-		if err := ctx.Err(); err != nil {
-			return checked, dropped, err
+	dropped, err = s.dropAbsent(ctx, gone)
+	return checked, dropped, err
+}
+
+// absent says that the disk has no file for a share row.
+func (s *Store) absent(k placedKey) bool {
+	_, err := os.Lstat(s.sharePath(k.owner, k.si, k.n, k.place))
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// dropAbsent removes the rows whose file is not on the disk, at most as
+// many as it is told: files that went missing after the count are the
+// next look's, which measures them against the quarter first.
+func (s *Store) dropAbsent(ctx context.Context, most int) (dropped int, err error) {
+	err = s.placedKeys(ctx, func(k placedKey) (bool, error) {
+		if !s.absent(k) {
+			return true, nil
 		}
 		// A put writes its row and then its file under begin: with begin
 		// held, a row without a file is not a put that has just started.
 		s.begin.Lock()
 		var err error
-		if absent(k) {
+		if s.absent(k) {
 			err = s.Remove(k.owner, k.si, k.n, "its file is not on the disk")
 		} else {
 			err = ErrNotFound
@@ -1337,10 +1406,71 @@ func (s *Store) DropMissing(ctx context.Context) (checked, dropped int, err erro
 		case err == nil:
 			dropped++
 		case !errors.Is(err, ErrNotFound):
-			return checked, dropped, err
+			return false, err
 		}
+		return dropped < most, nil
+	})
+	return dropped, err
+}
+
+// placedKey names one share row and where its file is.
+type placedKey struct {
+	shareKey
+	place int
+}
+
+// placedPage is how many rows placedKeys reads at a time.
+const placedPage = 1000
+
+// placedKeys calls each with every share row, in the order of the key, a
+// page at a time, until each says to stop. A row that comes or goes
+// meanwhile is seen or not: the index is not held between two pages.
+func (s *Store) placedKeys(ctx context.Context, each func(placedKey) (more bool, err error)) error {
+	var after *placedKey
+	page := make([]placedKey, 0, placedPage)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		q, args := `SELECT owner, si, n, place FROM shares ORDER BY owner, si, n LIMIT ?`, []any{placedPage}
+		if after != nil {
+			q = `SELECT owner, si, n, place FROM shares WHERE (owner, si, n) > (?, ?, ?) ORDER BY owner, si, n LIMIT ?`
+			args = []any{after.owner[:], after.si[:], after.n, placedPage}
+		}
+		rows, err := s.db.Query(q, args...)
+		if err != nil {
+			return err
+		}
+		page = page[:0]
+		for rows.Next() {
+			var o, si []byte
+			var k placedKey
+			if err := rows.Scan(&o, &si, &k.n, &k.place); err != nil {
+				rows.Close()
+				return err
+			}
+			copy(k.owner[:], o)
+			copy(k.si[:], si)
+			page = append(page, k)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for _, k := range page {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			more, err := each(k)
+			if err != nil || !more {
+				return err
+			}
+		}
+		if len(page) < placedPage {
+			return nil
+		}
+		last := page[len(page)-1]
+		after = &last
 	}
-	return checked, dropped, nil
 }
 
 // Scrub re-reads up to limit complete shares, oldest verification first,
