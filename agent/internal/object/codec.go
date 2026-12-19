@@ -161,10 +161,25 @@ func (e *Encoded) ReadCap() (ReadCap, error) {
 }
 
 // Shares regenerates every block in one pass over the spool and hands each
-// to sink in segment order, share by share within a segment: what an upload
-// streams to n servers at once. A block that no longer matches its hash
-// from the first pass stops with ErrChanged.
+// to sink in segment order, share by share within a segment. A block that
+// no longer matches its hash from the first pass stops with ErrChanged,
+// before any block of its segment is handed over.
 func (e *Encoded) Shares(ctx context.Context, sink func(share, segment int, block []byte) error) error {
+	return e.Segments(ctx, func(segment int, blocks [][]byte) error {
+		for i, b := range blocks {
+			if err := sink(i, segment, b); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Segments is the same pass a segment at a time: sink is handed the n
+// blocks of a segment together, block i for share i, which is what an
+// upload sends to n servers at once. The blocks are the sink's until it
+// returns and not after.
+func (e *Encoded) Segments(ctx context.Context, sink func(segment int, blocks [][]byte) error) error {
 	gcm, err := aead(e.Key, e.Params.Cipher)
 	if err != nil {
 		return err
@@ -191,9 +206,9 @@ func (e *Encoded) Shares(ctx context.Context, sink func(share, segment int, bloc
 			if Sum(b) != e.BlockHashes[i][s] {
 				return ErrChanged
 			}
-			if err := sink(i, s, b); err != nil {
-				return err
-			}
+		}
+		if err := sink(s, blocks); err != nil {
+			return err
 		}
 	}
 	return nil

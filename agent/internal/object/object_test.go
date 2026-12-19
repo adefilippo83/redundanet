@@ -267,6 +267,76 @@ func TestChangedSpool(t *testing.T) {
 	}
 }
 
+// Segments hands over what Shares hands over, a segment's blocks together,
+// and nothing of a segment that changed since the first pass.
+func TestSegmentsAreSharesASegmentAtATime(t *testing.T) {
+	o := newOwner(t, 1, 11)
+	p := Params{K: 3, N: 5, SegmentSize: 4096, Cipher: CipherAESGCM}
+	data := pattern(3*4096+700, 9)
+	spool := bytes.NewReader(data)
+	h, _ := HashSpool(spool, int64(len(data)))
+	e, err := Encode(spool, int64(len(data)), h, p, o.conv, o.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type block struct {
+		share, segment int
+		b              string
+	}
+	var one, together []block
+	if err := e.Shares(context.Background(), func(share, segment int, b []byte) error {
+		one = append(one, block{share, segment, string(b)})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next := 0
+	if err := e.Segments(context.Background(), func(segment int, blocks [][]byte) error {
+		if segment != next || len(blocks) != int(p.N) {
+			t.Fatalf("segment %d with %d blocks where segment %d with %d was due", segment, len(blocks), next, p.N)
+		}
+		next++
+		for share, b := range blocks {
+			if Sum(b) != e.BlockHashes[share][segment] {
+				t.Fatalf("block %d of segment %d is not the one the descriptor names", share, segment)
+			}
+			together = append(together, block{share, segment, string(b)})
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if next != 4 || len(one) != 4*int(p.N) || len(one) != len(together) {
+		t.Fatalf("%d segments, %d blocks one by one, %d together", next, len(one), len(together))
+	}
+	for i := range one {
+		if one[i] != together[i] {
+			t.Fatalf("block %d differs: share %d of segment %d one by one, share %d of segment %d together", i, one[i].share, one[i].segment, together[i].share, together[i].segment)
+		}
+	}
+	// A segment that is no longer what was hashed: none of its blocks is
+	// handed over, by either pass, and the passes stop there.
+	changed := pattern(len(data), 9)
+	changed[2*4096+5] ^= 1
+	e.spool = bytes.NewReader(changed)
+	seen := 0
+	if err := e.Segments(context.Background(), func(int, [][]byte) error { seen++; return nil }); !errors.Is(err, ErrChanged) || seen != 2 {
+		t.Fatalf("a spool changed in its third segment: %v after %d segments", err, seen)
+	}
+	e.spool = bytes.NewReader(changed)
+	seen = 0
+	if err := e.Shares(context.Background(), func(int, int, []byte) error { seen++; return nil }); !errors.Is(err, ErrChanged) || seen != 2*int(p.N) {
+		t.Fatalf("a spool changed in its third segment: %v after %d blocks", err, seen)
+	}
+	// A sink that stops the pass stops it with its own error.
+	stop := errors.New("enough")
+	e.spool = bytes.NewReader(data)
+	seen = 0
+	if err := e.Segments(context.Background(), func(int, [][]byte) error { seen++; return stop }); !errors.Is(err, stop) || seen != 1 {
+		t.Fatalf("a sink that stops: %v after %d segments", err, seen)
+	}
+}
+
 func TestSignedDescriptor(t *testing.T) {
 	o := newOwner(t, 1, 11)
 	e := encodeAll(t, o, pattern(100, 8), DefaultParams(2, 4))

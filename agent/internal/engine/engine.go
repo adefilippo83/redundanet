@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
@@ -167,6 +168,10 @@ type Native struct {
 	conv    [32]byte
 	rootKey [32]byte
 	log     *slog.Logger
+
+	mu       sync.Mutex
+	refusals map[identity.Key]refusal       // see refused
+	answers  map[object.StorageIndex]answer // see answer
 }
 
 const labelRootKey = "redundanet/3/root/key"
