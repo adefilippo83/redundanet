@@ -76,7 +76,15 @@ func newStore(t *testing.T) (*Store, *clock) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() {
+		// Whatever the test did, what the index keeps of each owner's
+		// shares is what the shares say. A test that closed the store
+		// itself is not asked.
+		if differed, err := s.CheckHeld(); err == nil && differed {
+			t.Error("what the index kept of each owner's shares did not match the shares when the test ended")
+		}
+		_ = s.Close()
+	})
 	return s, c
 }
 

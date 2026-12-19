@@ -72,10 +72,14 @@ type Config struct {
 	// Census, when set, supplies the device-level fields of the heartbeat
 	// sent to each hub; the endpoint adds the peers itself.
 	Census func() wire.Census
-	// ShareCensus, when set, supplies a storage node's share census since
-	// a generation; the endpoint sends it to each hub in chunks whenever
-	// the generation moved.
-	ShareCensus func(since uint64) (*wire.ShareCensus, error)
+	// ShareCensus, when set, tells a storage node's share census since a
+	// generation: it hands frame one part after another and returns the
+	// generation the census is of, or since itself, with no part, when
+	// nothing moved. The endpoint sends each part on to the hub as it
+	// comes, cut to what a frame takes, so a store of any size is told
+	// without being held in memory; it marks the last. It asks whenever
+	// the generation may have moved, and from zero on every new channel.
+	ShareCensus func(since uint64, frame func(*wire.ShareCensus) error) (generation uint64, err error)
 	// OnRevocation receives a member's signed device revocation a hub
 	// sent, verified; the membership applies and keeps it.
 	OnRevocation func(r *identity.SignedRevocation)

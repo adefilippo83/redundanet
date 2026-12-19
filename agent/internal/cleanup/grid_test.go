@@ -40,7 +40,7 @@ type member struct {
 	tls  *identity.TLSIdentity
 }
 
-func deviceOf(t *testing.T, s identity.Seed, roles ...string) *member {
+func deviceOf(t testing.TB, s identity.Seed, roles ...string) *member {
 	t.Helper()
 	dev, err := identity.NewDeviceKey()
 	if err != nil {
@@ -74,7 +74,7 @@ func (p *policy) Device() identity.Key         { return p.self }
 func (p *policy) Converting() (int, int, bool) { return p.convK, p.convN, p.convK > 0 }
 
 type grid struct {
-	t       *testing.T
+	t       testing.TB
 	ctx     context.Context
 	log     *slog.Logger
 	m       *manifest.Manifest
@@ -132,7 +132,7 @@ func (g *grid) endpoint(m *member, onStream func(identity.Peer, string, wire.Str
 
 // newGrid is a hub, two storage servers of two members, and the first
 // member's laptop with a native engine, under a 2-of-4 manifest.
-func newGrid(t *testing.T) (*grid, *engine.Native, *member, *localdb.DB) {
+func newGrid(t testing.TB) (*grid, *engine.Native, *member, *localdb.DB) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

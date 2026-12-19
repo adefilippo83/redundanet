@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -656,7 +657,10 @@ func TestTheWiderKeyKeepsAnOldIndex(t *testing.T) {
 // does not change: it works on a copy of its own. It reports how long the
 // rebuild took and fails unless the census generation, the usage of every
 // owner, every share row, every removal on record and every tombstone
-// are the same before and after.
+// are the same before and after. It then checks, on that index, that
+// what this version keeps of each owner's shares is what the shares add
+// up to, and that the census read a page at a time is the census read
+// whole.
 func TestIndexCopy(t *testing.T) {
 	src := os.Getenv("RN3_STORE_INDEX_COPY")
 	if src == "" {
@@ -732,7 +736,75 @@ func TestIndexCopy(t *testing.T) {
 			t.Fatalf("the rebuild changed the index:\nwas %s\nis  %s", was[i], is[i])
 		}
 	}
-	if ix := indexNames(t, s); !ix[oldShareKey] || !ix[oldTombstoneKey] {
+	// A store that accepts second owners, as every store does once its
+	// agent ran as the installed version, has given the old key up.
+	if ix := indexNames(t, s); !s.SecondOwners() && (!ix[oldShareKey] || !ix[oldTombstoneKey]) {
 		t.Fatalf("the old key is not unique on the rebuilt index: %v", ix)
+	}
+
+	// What this version keeps beside the shares, and what it reads a page
+	// at a time, against the same index read whole.
+	if differed, err := s.CheckHeld(); err != nil || differed {
+		t.Fatalf("what the index keeps of each owner's shares does not match the shares (%v)", err)
+	}
+	rows, err := s.db.Query(`SELECT owner, SUM(size) FROM shares GROUP BY owner`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summed := map[identity.Key]int64{}
+	for rows.Next() {
+		var o []byte
+		var size int64
+		if err := rows.Scan(&o, &size); err != nil {
+			t.Fatal(err)
+		}
+		var k identity.Key
+		copy(k[:], o)
+		summed[k] = size
+	}
+	rows.Close()
+	start = time.Now()
+	for k, size := range summed {
+		if u, err := s.Usage(k); err != nil || u != size {
+			t.Fatalf("usage of %s: %d, its shares add up to %d (%v)", k.Short(), u, size, err)
+		}
+	}
+	t.Logf("the usage of %d owners read in %s", len(summed), time.Since(start).Round(time.Microsecond))
+	var shares int64
+	var size, oldest, unchecked sql.NullInt64
+	if err := s.db.QueryRow(`SELECT COUNT(*), SUM(size), MIN(verified), SUM(verified IS NULL) FROM shares WHERE state = 'complete'`).Scan(&shares, &size, &oldest, &unchecked); err != nil {
+		t.Fatal(err)
+	}
+	if n, b, err := s.Totals(); err != nil || n != shares || b != size.Int64 {
+		t.Fatalf("totals %d shares and %d bytes, the shares say %d and %d (%v)", n, b, shares, size.Int64, err)
+	}
+	var since time.Time
+	if oldest.Valid && unchecked.Int64 == 0 {
+		since = time.Unix(oldest.Int64, 0)
+	}
+	if v, err := s.VerifiedSince(); err != nil || !v.Equal(since) {
+		t.Fatalf("every share checked since %v, the shares say %v (%v)", v, since, err)
+	}
+	gen, err := s.Generation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []uint64{0, gen / 2, gen - min(gen, 1)} {
+		start = time.Now()
+		pages := 0
+		got := &CensusDelta{Since: from, Added: []CensusEntry{}, Removed: []CensusKey{}, Tombstones: []TombstoneEntry{}}
+		got.Generation, err = s.CensusPages(from, 400, func(p *CensusDelta) error {
+			pages++
+			got.Added = append(got.Added, p.Added...)
+			got.Removed = append(got.Removed, p.Removed...)
+			got.Tombstones = append(got.Tombstones, p.Tombstones...)
+			return nil
+		})
+		took := time.Since(start)
+		if want := whole(t, s, from); err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("the census since %d in pages: %d added, %d removed, %d tombstones; read whole: %d, %d, %d (%v)", from,
+				len(got.Added), len(got.Removed), len(got.Tombstones), len(want.Added), len(want.Removed), len(want.Tombstones), err)
+		}
+		t.Logf("the census since %d: %d pages, %d added, %d removed, %d tombstones, in %s", from, pages, len(got.Added), len(got.Removed), len(got.Tombstones), took.Round(time.Microsecond))
 	}
 }

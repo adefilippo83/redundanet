@@ -1333,6 +1333,13 @@ func storeMaintenance(ctx context.Context, st *store.Store, active func(identity
 			} else if dropped > 0 {
 				lg.Warn("shares dropped from the index: their files are not on the disk", "checked", checked, "dropped", dropped)
 			}
+			// And what the index keeps of each owner's shares against the
+			// shares themselves: a quota is measured by it.
+			if differed, err := st.CheckHeld(); err != nil {
+				lg.Warn("what each owner holds was not counted again", "err", err)
+			} else if differed {
+				lg.Warn("what the index kept of each owner's shares did not match the shares; it was counted again")
+			}
 		}
 		storeTick(ctx, st, active, grace, listed, lock, closed, lg)
 	}
@@ -1397,31 +1404,32 @@ func storeTick(ctx context.Context, st *store.Store, active func(identity.Key) b
 }
 
 // shareCensus adapts the store's census to the wire for the hub channel.
-func shareCensus(st *store.Store) func(since uint64) (*wire.ShareCensus, error) {
+// The store is read a page at a time and each page goes to the hub before
+// the next is read: a store's whole list, which every new hub channel
+// asks for, is never in memory at once.
+func shareCensus(st *store.Store) func(since uint64, frame func(*wire.ShareCensus) error) (uint64, error) {
 	if st == nil {
 		return nil
 	}
-	return func(since uint64) (*wire.ShareCensus, error) {
+	return func(since uint64, frame func(*wire.ShareCensus) error) (uint64, error) {
 		if since > 0 {
 			if g, err := st.Generation(); err != nil || g == since {
-				return nil, err
+				return since, err
 			}
 		}
-		d, err := st.Census(since)
-		if err != nil {
-			return nil, err
-		}
-		out := &wire.ShareCensus{Since: d.Since, Generation: d.Generation, Added: make([]wire.ShareEntry, 0, len(d.Added)), Removed: make([]wire.ShareKey, 0, len(d.Removed)), Tombstones: make([]wire.TombstoneEntry, 0, len(d.Tombstones))}
-		for _, e := range d.Added {
-			out.Added = append(out.Added, wire.ShareEntry{StorageIndex: e.StorageIndex, Number: e.Number, Owner: e.Owner, Size: e.Size, K: e.K, N: e.N, DescriptorHash: e.DescriptorHash})
-		}
-		for _, k := range d.Removed {
-			out.Removed = append(out.Removed, wire.ShareKey{StorageIndex: k.StorageIndex, Number: k.Number, Owner: k.Owner})
-		}
-		for _, t := range d.Tombstones {
-			out.Tombstones = append(out.Tombstones, wire.TombstoneEntry{StorageIndex: t.StorageIndex, Owner: t.Owner, DescriptorHash: t.DescriptorHash, Purged: t.Purged})
-		}
-		return out, nil
+		return st.CensusPages(since, wire.ShareChunk, func(d *store.CensusDelta) error {
+			out := &wire.ShareCensus{Since: d.Since, Generation: d.Generation, Added: make([]wire.ShareEntry, 0, len(d.Added)), Removed: make([]wire.ShareKey, 0, len(d.Removed)), Tombstones: make([]wire.TombstoneEntry, 0, len(d.Tombstones))}
+			for _, e := range d.Added {
+				out.Added = append(out.Added, wire.ShareEntry{StorageIndex: e.StorageIndex, Number: e.Number, Owner: e.Owner, Size: e.Size, K: e.K, N: e.N, DescriptorHash: e.DescriptorHash})
+			}
+			for _, k := range d.Removed {
+				out.Removed = append(out.Removed, wire.ShareKey{StorageIndex: k.StorageIndex, Number: k.Number, Owner: k.Owner})
+			}
+			for _, t := range d.Tombstones {
+				out.Tombstones = append(out.Tombstones, wire.TombstoneEntry{StorageIndex: t.StorageIndex, Owner: t.Owner, DescriptorHash: t.DescriptorHash, Purged: t.Purged})
+			}
+			return frame(out)
+		})
 	}
 }
 
