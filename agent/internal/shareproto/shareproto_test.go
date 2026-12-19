@@ -304,7 +304,8 @@ func TestPutHasGetAndResume(t *testing.T) {
 	src := func(n int) Source {
 		return Source{Share: n, Client: c, Peer: peer, StorageIndex: si, Geometry: o.sd.Descriptor.Geometry()}
 	}
-	srcs, err := Sources(ctx, []Source{src(1), src(2)})
+	srcs, release, err := Sources(ctx, 30*time.Second, []Source{src(1), src(2)})
+	defer release()
 	if err != nil {
 		t.Fatal(err)
 	}

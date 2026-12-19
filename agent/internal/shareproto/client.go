@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
@@ -49,6 +50,19 @@ func done(st wire.Stream) {
 }
 
 func (c *Client) exchange(ctx context.Context, peer identity.Key, req *Request) (wire.Stream, *Response, error) {
+	return c.ask(ctx, peer, req, false)
+}
+
+// read is exchange for a request that reads a share. Its answer is small
+// and a server gives it at once, so the wait for it ends with the
+// context: a stream's read does not end with a context by itself, and a
+// server that took the request and never answered held the reader for as
+// long as the connection lived.
+func (c *Client) read(ctx context.Context, peer identity.Key, req *Request) (wire.Stream, *Response, error) {
+	return c.ask(ctx, peer, req, true)
+}
+
+func (c *Client) ask(ctx context.Context, peer identity.Key, req *Request, within bool) (wire.Stream, *Response, error) {
 	st, _, err := c.open(ctx, peer)
 	if err != nil {
 		return nil, nil, err
@@ -59,7 +73,18 @@ func (c *Client) exchange(ctx context.Context, peer identity.Key, req *Request) 
 		return nil, nil, err
 	}
 	var resp Response
-	if err := readMsg(st, &resp); err != nil {
+	if within {
+		stop := context.AfterFunc(ctx, func() { st.CancelRead(1) })
+		err = readMsg(st, &resp)
+		if !stop() {
+			// The context has cut the stream: nothing more is read
+			// from it, whether the answer had arrived or not.
+			err = ctx.Err()
+		}
+	} else {
+		err = readMsg(st, &resp)
+	}
+	if err != nil {
 		st.CancelRead(1)
 		_ = st.Close()
 		return nil, nil, fmt.Errorf("shareproto: %s: %w", req.Type, err)
@@ -283,7 +308,7 @@ func (c *Client) beginPut(ctx context.Context, peer identity.Key, sd *object.Sig
 // reader checks every block against hashes it took from a descriptor it
 // verified.
 func (c *Client) GetShare(ctx context.Context, peer identity.Key, owner identity.Key, si object.StorageIndex, n uint8, from, to int, geom object.Geometry, sink func(segment int, block []byte) error) ([]object.Hash, error) {
-	st, resp, err := c.exchange(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, From: from, To: to})
+	st, resp, err := c.read(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, From: from, To: to})
 	if err != nil {
 		return nil, err
 	}
@@ -305,11 +330,86 @@ func (c *Client) GetShare(ctx context.Context, peer identity.Key, owner identity
 	return resp.Hashes, nil
 }
 
+// ShareStream is the blocks of a share arriving over one request, in
+// segment order: what a reader of several segments opens once, in place
+// of a request and its round trip for every block.
+type ShareStream struct {
+	// Hashes is the share's block hash list as its holder gives it.
+	Hashes []object.Hash
+	// Idle, when set, is how long Next waits for the server without a
+	// byte arriving before it gives the read up. It bounds a wait, not a
+	// block: a slow link that still delivers is not cut.
+	Idle time.Duration
+
+	st       wire.Stream
+	next, to int
+}
+
+// OpenShare asks for the blocks of segments [from, to) of a share of an
+// owner's object in one request; to of 0 means all. The blocks are read
+// with Next and the stream is released with Close, whether it was read to
+// its end or not. As with GetShare, nothing here says the blocks are that
+// owner's: the reader checks each against a hash list it verified.
+func (c *Client) OpenShare(ctx context.Context, peer identity.Key, owner identity.Key, si object.StorageIndex, n uint8, from, to int) (*ShareStream, error) {
+	st, resp, err := c.read(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, From: from, To: to})
+	if err != nil {
+		return nil, err
+	}
+	if to == 0 {
+		to = resp.Segments
+	}
+	return &ShareStream{Hashes: resp.Hashes, st: st, next: from, to: to}, nil
+}
+
+// Next reads the next block, of size bytes, which the caller knows from
+// the object's geometry. After the last block of the range it returns
+// io.EOF.
+func (s *ShareStream) Next(size int) ([]byte, error) {
+	if s.next >= s.to {
+		return nil, io.EOF
+	}
+	var idle *time.Timer
+	if s.Idle > 0 {
+		idle = time.AfterFunc(s.Idle, s.Cancel)
+		defer idle.Stop()
+	}
+	b := make([]byte, size)
+	for got := 0; got < size; {
+		n, err := s.st.Read(b[got:])
+		got += n
+		if got < size && err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, fmt.Errorf("shareproto: get segment %d: %w", s.next, err)
+		}
+		if n > 0 && idle != nil {
+			idle.Reset(s.Idle)
+		}
+	}
+	s.next++
+	return b, nil
+}
+
+// Cancel makes a Next that waits for the server return with an error. It
+// may be called while Next runs, from another goroutine.
+func (s *ShareStream) Cancel() { s.st.CancelRead(1) }
+
+// Close releases the stream on both ends.
+func (s *ShareStream) Close() {
+	if s.next >= s.to {
+		done(s.st)
+		return
+	}
+	s.st.CancelRead(1)
+	_ = s.st.Close()
+}
+
 // GetInfo fetches the signed descriptor and block hash list of a share of
 // an owner's object without its blocks: what a reader needs before it
 // asks for blocks. The caller verifies the descriptor, its owner included.
 func (c *Client) GetInfo(ctx context.Context, peer identity.Key, owner identity.Key, si object.StorageIndex, n uint8) (*object.SignedDescriptor, []object.Hash, error) {
-	st, resp, err := c.exchange(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, HashesOnly: true})
+	st, resp, err := c.read(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, HashesOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -108,6 +108,12 @@ type Report struct {
 	// one included: a run that did not complete carries it on.
 	LastReachable int    `json:"last_reachable,omitempty"`
 	Error         string `json:"error,omitempty"`
+	// Unanswered says the run ended for want of answers, not for what an
+	// answer said: too few servers answered the roots query or the
+	// listing, or a read failed while a server that was asked kept
+	// silent. That is a device that is asleep or off the network more
+	// often than anything else, so the run is due again sooner.
+	Unanswered bool `json:"unanswered,omitempty"`
 }
 
 // Baseline is the reachable set's size at the last run that completed, as
@@ -151,6 +157,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	rep := &Report{At: cfg.Now(), DryRun: cfg.DryRun, LastReachable: cfg.LastReachable}
 	fail := func(err error) (*Report, error) {
 		rep.Error = err.Error()
+		rep.Unanswered = errors.Is(err, engine.ErrUnreachable) || errors.Is(err, ErrQuorum) || errors.Is(err, ErrNoListing)
 		return rep, err
 	}
 
@@ -216,7 +223,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		}
 		for _, c := range listings {
 			if err := walk(ctx, cfg.Grid, c, reachable, walked); err != nil {
-				return fail(fmt.Errorf("%w: a listing the note in the root of device %s names: %v", ErrUnreadable, v.Device.Short(), err))
+				return fail(fmt.Errorf("%w: a listing the note in the root of device %s names: %w", ErrUnreadable, v.Device.Short(), err))
 			}
 		}
 		noted += len(reachable) - before
@@ -228,11 +235,11 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		}
 		x, err := fetchIndex(ctx, cfg.Grid, v.Root.IndexCap)
 		if err != nil {
-			return fail(fmt.Errorf("%w: index of device %s: %v", ErrUnreadable, v.Device.Short(), err))
+			return fail(fmt.Errorf("%w: index of device %s: %w", ErrUnreadable, v.Device.Short(), err))
 		}
 		for _, snap := range x.Snapshots {
 			if err := walk(ctx, cfg.Grid, snap.Top, reachable, walked); err != nil {
-				return fail(fmt.Errorf("%w: snapshot %s of device %s: %v", ErrUnreadable, snap.ID, v.Device.Short(), err))
+				return fail(fmt.Errorf("%w: snapshot %s of device %s: %w", ErrUnreadable, snap.ID, v.Device.Short(), err))
 			}
 		}
 	}
@@ -376,16 +383,46 @@ func bringBack(ctx context.Context, cfg Config, objs []*engine.ListedObject, lg 
 	return back
 }
 
+// readPauses is how long a read that failed for want of an answer waits
+// before each further try. Most such failures are a laptop that slept or
+// changed network: the connections to the servers come back within a
+// minute, and a walk that ended at the first of them was the whole
+// cleanup lost, since nothing is deleted on a reachable set that is not
+// whole. A read that failed for what the servers said, an object none of
+// them holds, is not tried again: waiting does not bring it back.
+var readPauses = []time.Duration{30 * time.Second, 2 * time.Minute, 5 * time.Minute}
+
+// read reads an object of the reachable set into memory.
+func read(ctx context.Context, g Grid, rc object.ReadCap) ([]byte, error) {
+	for try := 0; ; try++ {
+		var buf bytes.Buffer
+		err := g.Get(ctx, rc, &buf, nil)
+		if err == nil {
+			return buf.Bytes(), nil
+		}
+		if ctx.Err() != nil || try >= len(readPauses) || !errors.Is(err, engine.ErrUnreachable) {
+			return nil, err
+		}
+		t := time.NewTimer(readPauses[try])
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
 func fetchIndex(ctx context.Context, g Grid, capStr string) (*snapshot.Index, error) {
 	rc, err := object.ParseReadCap(capStr)
 	if err != nil {
 		return nil, err
 	}
-	var buf bytes.Buffer
-	if err := g.Get(ctx, rc, &buf, nil); err != nil {
+	b, err := read(ctx, g, rc)
+	if err != nil {
 		return nil, err
 	}
-	return snapshot.DecodeIndex(buf.Bytes())
+	return snapshot.DecodeIndex(b)
 }
 
 // walk adds a directory object and everything below it. A directory
@@ -404,11 +441,11 @@ func walk(ctx context.Context, g Grid, capStr string, reachable, walked map[obje
 	}
 	walked[rc.Key.StorageIndex()] = true
 	reachable[rc.Key.StorageIndex()] = true
-	var buf bytes.Buffer
-	if err := g.Get(ctx, rc, &buf, nil); err != nil {
+	b, err := read(ctx, g, rc)
+	if err != nil {
 		return err
 	}
-	d, err := snapshot.DecodeDirectory(buf.Bytes())
+	d, err := snapshot.DecodeDirectory(b)
 	if err != nil {
 		return err
 	}

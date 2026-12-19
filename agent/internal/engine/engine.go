@@ -29,10 +29,15 @@ var (
 	ErrNoServers        = errors.New("engine: the manifest lists no storage servers")
 	ErrQuorum           = errors.New("engine: the root did not reach a majority of the storage servers")
 	ErrNotReadable      = errors.New("engine: fewer than k shares are reachable")
-	ErrNotImplemented   = errors.New("engine: not in this phase")
-	ErrSize             = errors.New("engine: the reader did not deliver the announced size")
-	ErrRecentlyTouched  = errors.New("engine: a server refused the delete token: the object was touched within the immunity")
-	ErrIncomplete       = errors.New("engine: not every server answered")
+	// ErrUnreachable comes with the error of a read that failed while a
+	// server that was asked did not answer: the object may well be there,
+	// and the same read may pass a moment later. A read is tried once
+	// more before it ends so.
+	ErrUnreachable     = errors.New("a server that was asked did not answer")
+	ErrNotImplemented  = errors.New("engine: not in this phase")
+	ErrSize            = errors.New("engine: the reader did not deliver the announced size")
+	ErrRecentlyTouched = errors.New("engine: a server refused the delete token: the object was touched within the immunity")
+	ErrIncomplete      = errors.New("engine: not every server answered")
 )
 
 // Range is a byte range of an object.

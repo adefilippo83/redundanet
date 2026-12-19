@@ -108,6 +108,10 @@ type presence struct {
 	RTT      map[identity.Key]time.Duration
 	Asked    int
 	Answered int
+	// Lost counts the servers that were asked over the mesh and did not
+	// answer. One the transport has had no path to for a while is not
+	// asked, and is not counted here.
+	Lost int
 }
 
 // noPath says the transport has had no connection to a server for some
@@ -137,6 +141,7 @@ func (e *Native) presence(ctx context.Context, si object.StorageIndex, servers [
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
+				p.Lost++
 				return
 			}
 			p.Answered++

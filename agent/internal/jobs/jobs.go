@@ -61,10 +61,15 @@ const cleanupFile = "cleanup.json"
 // counted from the last one on record, so a restart, which every release
 // is, and a laptop's sleep do not put them off. The scheduler looks every
 // dueEvery; one that did not complete is tried again after retryAfter, or
-// after its own interval when that is shorter.
+// after its own interval when that is shorter. A cleanup that ended for
+// want of answers (cleanup.Report.Unanswered) is tried again after
+// retrySoon: a laptop whose cleanup comes due in its sleep found the
+// servers silent, waited a day, and found them silent again the next
+// night, week after week.
 const (
 	dueEvery   = 10 * time.Minute
 	retryAfter = 24 * time.Hour
+	retrySoon  = time.Hour
 )
 
 // Defaults of the file.
@@ -701,10 +706,10 @@ func (r *Runner) Run(ctx context.Context) {
 // nextRun is when a job is due: its interval after the last one that
 // completed, and not before the pause after an attempt since then. A job
 // that never ran is due at once.
-func nextRun(done, tried time.Time, every time.Duration) time.Time {
+func nextRun(done, tried time.Time, every, pause time.Duration) time.Time {
 	next := done.Add(every)
 	if tried.After(done) {
-		if retry := tried.Add(min(every, retryAfter)); retry.After(next) {
+		if retry := tried.Add(min(every, pause)); retry.After(next) {
 			next = retry
 		}
 	}
@@ -720,24 +725,30 @@ func (r *Runner) verifyDue() bool {
 	if r.lastVerify != nil {
 		done = r.lastVerify.At
 	}
-	return !r.cfg.Now().Before(nextRun(done, r.verifyTried, r.file.VerifyEvery))
+	return !r.cfg.Now().Before(nextRun(done, r.verifyTried, r.file.VerifyEvery, retryAfter))
 }
 
 // cleanupDue says whether the cleanup is due: its interval after the last
-// one that completed. A report with an error is an attempt.
+// one that completed. A report with an error is an attempt, and one that
+// ended for want of answers is tried again sooner.
 func (r *Runner) cleanupDue() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var done time.Time
-	tried := r.cleanupTried
+	tried, pause := r.cleanupTried, retryAfter
 	if rep := r.lastCleanup; rep != nil {
 		if rep.Error == "" {
 			done = rep.At
-		} else if rep.At.After(tried) {
-			tried = rep.At
+		} else {
+			if rep.At.After(tried) {
+				tried = rep.At
+			}
+			if rep.Unanswered {
+				pause = retrySoon
+			}
 		}
 	}
-	return !r.cfg.Now().Before(nextRun(done, tried, r.file.CleanupEvery))
+	return !r.cfg.Now().Before(nextRun(done, tried, r.file.CleanupEvery, pause))
 }
 
 // When a device looks for objects to convert while a transition is

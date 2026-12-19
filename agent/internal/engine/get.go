@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"sync"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
@@ -15,8 +16,10 @@ import (
 )
 
 // locate finds an object's holders and its descriptor, verified against
-// the capability.
-func (e *Native) locate(ctx context.Context, rc object.ReadCap) (*object.Descriptor, *Health, []shareproto.Source, error) {
+// the capability. With whole, the sources of the first shares come with a
+// request for the whole share open: the caller reads the object through
+// shareproto.Sources, whose release closes them.
+func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*object.Descriptor, *Health, []shareproto.Source, error) {
 	servers, p, err := e.servers()
 	if err != nil {
 		return nil, nil, nil, err
@@ -48,45 +51,143 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap) (*object.Descrip
 		}
 	}
 	if len(numbers) < int(p.K) {
-		return nil, hl, nil, fmt.Errorf("%w: %d of %d shares on %d of %d servers", ErrNotReadable, len(numbers), p.K, hl.Answered, hl.Asked)
+		err := fmt.Errorf("%w: %d of %d shares on %d of %d servers", ErrNotReadable, len(numbers), p.K, hl.Answered, hl.Asked)
+		if pres.Lost > 0 {
+			err = fmt.Errorf("%w: %w", err, ErrUnreachable)
+		}
+		return nil, hl, nil, err
 	}
 	var all []uint8
 	for s := range numbers {
 		all = append(all, s)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
-	var desc *object.Descriptor
-	var sources []shareproto.Source
 	for _, s := range all {
 		hs := byShare[s]
 		sort.Slice(hs, func(i, j int) bool { return hs[i].rtt < hs[j].rtt })
-		dev := hs[0].dev
-		if desc == nil {
-			for _, h := range hs {
+	}
+	// The fastest holder of each share number is asked for the share's
+	// hash list, which comes with the descriptor, all of them at once:
+	// asked one after the other, as they were, an object of four shares
+	// was five round trips old before its first block was asked for.
+	//
+	// For a read of the whole object the blocks are asked for in the same
+	// breath: the k shares a healthy object is decoded from, which are
+	// the first in number, are asked for whole, and that request's answer
+	// begins with the hash list. So the blocks of a small object are on
+	// their way while the descriptor is. How many k is, only the
+	// descriptor says; the network's own number is the guess, right
+	// outside a change of encoding and harmless within one: a request
+	// the decoder does not want is released unread.
+	type info struct {
+		sd     *object.SignedDescriptor
+		hashes []object.Hash
+		opened *shareproto.ShareStream
+		err    error
+	}
+	infos := make([]info, len(all))
+	ahead := 0
+	if whole {
+		ahead = min(int(p.K), len(all))
+	}
+	// The descriptor comes with a hash list asked for alone: of the
+	// shares past the first k, or of the first share when there are none.
+	asked := func(i int) bool { return i >= ahead || (ahead == len(all) && i == 0) }
+	var wg sync.WaitGroup
+	for i, s := range all {
+		dev := byShare[s][0].dev
+		if i < ahead {
+			wg.Add(1)
+			go func(i int, s uint8) {
+				defer wg.Done()
 				cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-				sd, _, err := e.cfg.Client.GetInfo(cctx, h.dev, e.cfg.Member, si, s)
-				cancel()
-				if err != nil || sd == nil {
-					continue
+				defer cancel()
+				st, err := e.cfg.Client.OpenShare(cctx, dev, e.cfg.Member, si, s, 0, 0)
+				if err != nil {
+					infos[i].err = err
+					return
 				}
-				if err := sd.Verify(e.cfg.Network); err != nil {
-					continue
+				infos[i].opened, infos[i].hashes = st, st.Hashes
+			}(i, s)
+		}
+		if asked(i) {
+			wg.Add(1)
+			go func(i int, s uint8) {
+				defer wg.Done()
+				cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
+				defer cancel()
+				sd, hashes, err := e.cfg.Client.GetInfo(cctx, dev, e.cfg.Member, si, s)
+				if i < ahead {
+					// Its hash list and its failure are the open
+					// request's; this one is for the descriptor.
+					if err == nil {
+						infos[i].sd = sd
+					}
+					return
 				}
-				if dh, _ := sd.Descriptor.Hash(); dh != rc.DescriptorHash {
-					continue
-				}
-				d := sd.Descriptor
-				desc = &d
+				infos[i].sd, infos[i].hashes, infos[i].err = sd, hashes, err
+			}(i, s)
+		}
+	}
+	wg.Wait()
+	release := func() {
+		for i := range infos {
+			if infos[i].opened != nil {
+				infos[i].opened.Close()
+			}
+		}
+	}
+	described := func(sd *object.SignedDescriptor) *object.Descriptor {
+		if sd == nil || sd.Verify(e.cfg.Network) != nil {
+			return nil
+		}
+		if dh, _ := sd.Descriptor.Hash(); dh != rc.DescriptorHash {
+			return nil
+		}
+		d := sd.Descriptor
+		return &d
+	}
+	var desc *object.Descriptor
+	for i := range all {
+		if desc = described(infos[i].sd); desc != nil {
+			break
+		}
+	}
+	// None of them gave the descriptor the capability names: the holders
+	// that were not asked for it are, one at a time, which is rare enough.
+	for i := 0; desc == nil && i < len(all); i++ {
+		hs := byShare[all[i]]
+		if asked(i) {
+			hs = hs[1:]
+		}
+		for _, h := range hs {
+			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
+			sd, _, err := e.cfg.Client.GetInfo(cctx, h.dev, e.cfg.Member, si, all[i])
+			cancel()
+			if err != nil {
+				continue
+			}
+			if desc = described(sd); desc != nil {
 				break
 			}
 		}
-		if desc == nil {
-			continue
-		}
-		sources = append(sources, shareproto.Source{Share: int(s), Client: e.cfg.Client, Peer: dev, Owner: e.cfg.Member, StorageIndex: si, Geometry: desc.Geometry()})
 	}
 	if desc == nil {
+		release()
 		return nil, hl, nil, errNoDescriptor
+	}
+	var sources []shareproto.Source
+	var lost []error
+	for i, s := range all {
+		if infos[i].err != nil {
+			lost = append(lost, infos[i].err)
+			continue
+		}
+		sources = append(sources, shareproto.Source{Share: int(s), Client: e.cfg.Client, Peer: byShare[s][0].dev, Owner: e.cfg.Member, StorageIndex: si, Geometry: desc.Geometry(), Hashes: infos[i].hashes, Opened: infos[i].opened})
+	}
+	if len(sources) < int(desc.K) && lostPath(lost) {
+		release()
+		return nil, hl, nil, fmt.Errorf("%w: %d of %d holders gave their share's hashes (%v): %w", ErrNotReadable, len(sources), desc.K, lost[len(lost)-1], ErrUnreachable)
 	}
 	return desc, hl, sources, nil
 }
@@ -95,14 +196,22 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap) (*object.Descrip
 // the capability: what rebalance asks when the local database does not
 // know an object's encoding.
 func (e *Native) Describe(ctx context.Context, rc object.ReadCap) (*object.Descriptor, error) {
-	desc, _, _, err := e.locate(ctx, rc)
+	desc, _, _, err := e.locate(ctx, rc, false)
 	return desc, err
 }
 
 // Get reads an object, or a byte range of it, with every block verified.
 // Under WithReadHealth it tells where it found the shares.
 func (e *Native) Get(ctx context.Context, rc object.ReadCap, w io.Writer, rng *Range) error {
-	desc, hl, sources, err := e.locate(ctx, rc)
+	desc, hl, sources, err := e.locate(ctx, rc, rng == nil)
+	if errors.Is(err, ErrUnreachable) && ctx.Err() == nil {
+		// A server that was asked did not answer, and the object cannot
+		// be read without it: most often a connection that went away
+		// unnoticed, which the question has now found out. Asked again,
+		// the transport waits for a new one.
+		e.log.Info("an object's servers did not all answer; asking again", "si", rc.Key.StorageIndex().String()[:8], "err", err)
+		desc, hl, sources, err = e.locate(ctx, rc, rng == nil)
+	}
 	if err != nil {
 		return err
 	}
@@ -115,12 +224,35 @@ func (e *Native) Get(ctx context.Context, rc object.ReadCap, w io.Writer, rng *R
 	return nil
 }
 
-// read decodes the object, or a byte range of it, from its sources.
-func (e *Native) read(ctx context.Context, rc object.ReadCap, desc *object.Descriptor, sources []shareproto.Source, w io.Writer, rng *Range) error {
-	srcs, err := shareproto.Sources(ctx, sources)
+// read decodes the object, or a byte range of it, from its sources: the
+// k shares it starts with come side by side, each over one request for
+// the segments wanted. A segment that cannot be had because a server
+// stopped answering is asked for once more, of new requests, for which
+// the transport waits for the server's connection to come back: a read
+// goes on from where it was over a path that dropped, in place of ending
+// there.
+func (e *Native) read(ctx context.Context, rc object.ReadCap, desc *object.Descriptor, sources []shareproto.Source, w io.Writer, rng *Range) (err error) {
+	srcs, release, err := shareproto.Sources(ctx, e.cfg.Timeout, sources)
+	defer release()
 	if err != nil {
 		return err
 	}
+	tried, lost := -1, false
+	defer func() {
+		if err != nil && lost {
+			err = fmt.Errorf("%w: %w", err, ErrUnreachable)
+		}
+	}()
+	ctx = object.WithRetry(ctx, func(segment int, errs []error) bool {
+		if lost = lostPath(errs); !lost || segment == tried {
+			return false
+		}
+		// Asked again, the segment is lost only if it fails again: what
+		// ends the read later may be something else.
+		tried, lost = segment, false
+		e.log.Info("a read lost its servers; asking again", "si", rc.Key.StorageIndex().String()[:8], "segment", segment, "err", errs[len(errs)-1])
+		return true
+	})
 	if rng == nil {
 		return object.Decode(ctx, w, rc, desc, &e.conv, srcs)
 	}
@@ -141,6 +273,21 @@ func (e *Native) read(ctx context.Context, rc object.ReadCap, desc *object.Descr
 	return err
 }
 
+// lostPath says that among what the sources of a segment answered there
+// is a failure of the way to a server, which asking again may get past:
+// not a server's own answer, such as a share it does not hold, and not a
+// block that is not the share's.
+func lostPath(errs []error) bool {
+	for _, err := range errs {
+		var se *shareproto.StatusError
+		if err == nil || errors.As(err, &se) || errors.Is(err, object.ErrCorrupt) || errors.Is(err, context.Canceled) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // Check reports where an object's shares are.
 func (e *Native) Check(ctx context.Context, rc object.ReadCap) (*Health, error) {
 	servers, p, err := e.servers()
@@ -155,14 +302,15 @@ func (e *Native) Check(ctx context.Context, rc object.ReadCap) (*Health, error) 
 // missing share numbers and place them. Repair without the owner, by hub
 // tasks and workers, comes in M5.
 func (e *Native) Repair(ctx context.Context, rc object.ReadCap) (*Health, error) {
-	desc, hl, sources, err := e.locate(ctx, rc)
+	desc, hl, sources, err := e.locate(ctx, rc, false)
 	if err != nil {
 		return hl, err
 	}
 	if hl.Placed {
 		return hl, nil
 	}
-	srcs, err := shareproto.Sources(ctx, sources)
+	srcs, release, err := shareproto.Sources(ctx, e.cfg.Timeout, sources)
+	defer release()
 	if err != nil {
 		return hl, err
 	}
