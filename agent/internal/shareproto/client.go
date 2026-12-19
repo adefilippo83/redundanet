@@ -124,6 +124,66 @@ func (c *Client) PutShare(ctx context.Context, peer identity.Key, sd *object.Sig
 	return nil
 }
 
+// PutWhole stores share n of an object of one segment in one exchange: the
+// request and the share's one block leave together, without waiting for
+// the server to say where to begin, and its answers are read after. That
+// is a round trip saved for every share of a small object. It rests on
+// what a server does with a put: it answers, reads the blocks from the
+// segment it named, and answers again. Under one segment the segment it
+// names is the first, or none when it holds every block already, so a
+// block sent ahead is the one it reads next or one it never reads; a
+// server that refuses, or holds the share, drops it with the stream. An
+// object of more segments is sent with BeginPut, since a server that
+// resumes one would take a block sent ahead for another.
+func (c *Client) PutWhole(ctx context.Context, peer identity.Key, sd *object.SignedDescriptor, n uint8, block []byte) error {
+	geom := sd.Descriptor.Geometry()
+	if geom.Segments() != 1 {
+		return errors.New("shareproto: only an object of one segment is sent whole")
+	}
+	if len(block) != geom.BlockSize(0) {
+		return fmt.Errorf("shareproto: the block has %d bytes, the geometry says %d", len(block), geom.BlockSize(0))
+	}
+	st, _, err := c.open(ctx, peer)
+	if err != nil {
+		return err
+	}
+	fail := func(err error) error {
+		st.CancelRead(1)
+		_ = st.Close()
+		return err
+	}
+	if err := writeMsg(st, &Request{Type: TypePut, StorageIndex: sd.Descriptor.StorageIndex, Number: n, Descriptor: sd}); err != nil {
+		return fail(err)
+	}
+	// A server that will not read the block stops the stream, and the
+	// write fails: its answer, read next, says why, so the write's own
+	// error counts only where the server went on to read.
+	_, werr := st.Write(block)
+	var first Response
+	if err := readMsg(st, &first); err != nil {
+		return fail(fmt.Errorf("shareproto: put: %w", err))
+	}
+	if first.Status != StatusOK {
+		return fail(&StatusError{Status: first.Status, Message: first.Message})
+	}
+	if first.Complete {
+		done(st)
+		return nil
+	}
+	if werr != nil && first.Resume == 0 {
+		return fail(fmt.Errorf("shareproto: put: %w", werr))
+	}
+	var last Response
+	if err := readMsg(st, &last); err != nil {
+		return fail(fmt.Errorf("shareproto: put: %w", err))
+	}
+	if last.Status != StatusOK {
+		return fail(&StatusError{Status: last.Status, Message: last.Message})
+	}
+	done(st)
+	return nil
+}
+
 // PutStream is a share being sent block by block: what one encoding pass
 // over the spool feeds, one stream per share, all at once.
 type PutStream struct {
