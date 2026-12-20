@@ -27,13 +27,16 @@ func TestASilentServerIsGivenAShortWaitForAWhile(t *testing.T) {
 	t.Cleanup(func() { silentWait = was })
 
 	g, alice, _ := newGrid(t)
-	e, w := g.watchedEngineWithin(t, alice, whole)
+	// The object is stored with the time the other tests give a server,
+	// and the short one is set after it: see storedOnBoth.
+	e, w := g.watchedEngineWithin(t, alice, 30*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	data := pattern(3000, 71)
-	rc := stored(t, e, data)
 	// Each of the two servers holds two shares of the four, which is
 	// what a read needs: it passes with either of them silent.
+	rc := g.storedOnBoth(t, e, data)
+	e.cfg.Timeout = whole
 	var quiet identity.Key
 	for dev := range g.servers {
 		quiet = dev
