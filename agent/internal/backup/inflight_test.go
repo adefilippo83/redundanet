@@ -583,9 +583,6 @@ func TestAFileThatWaitedItsTurnWhenTheRunWasStopped(t *testing.T) {
 			t.Fatalf("a file of a run stopped before it stored any: %+v", e)
 		}
 	}
-	if backup.EntersWhenStopped() {
-		t.Fatal("a stopped run let a file in because there was room for it")
-	}
 }
 
 // A file the servers do not take is listed with the reason, and the

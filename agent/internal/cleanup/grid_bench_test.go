@@ -32,9 +32,12 @@ import (
 //	tc qdisc del dev lo root
 //
 // REDUNDANET_BENCH_FILES and REDUNDANET_BENCH_MB set the number of small
-// files (200) and the size of the large one (32).
+// files (200) and the size of the large one (32), and
+// REDUNDANET_BENCH_PER_FOLDER how many small files a folder holds (100):
+// fewer are more folders, which is what a cleanup's walk reads.
 func BenchmarkGrid(b *testing.B) {
 	files, mb := benchEnv(b, "REDUNDANET_BENCH_FILES", 200), benchEnv(b, "REDUNDANET_BENCH_MB", 32)
+	perFolder := benchEnv(b, "REDUNDANET_BENCH_PER_FOLDER", 100)
 	g, e, laptop, db := newGrid(b)
 	ctx, cancel := context.WithTimeout(g.ctx, 2*time.Hour)
 	defer cancel()
@@ -67,7 +70,7 @@ func BenchmarkGrid(b *testing.B) {
 		// stored again.
 		small, big := filepath.Join(b.TempDir(), "small"), filepath.Join(b.TempDir(), "big")
 		for i := 0; i < files; i++ {
-			dir := filepath.Join(small, fmt.Sprintf("d%03d", i/100))
+			dir := filepath.Join(small, fmt.Sprintf("d%03d", i/perFolder))
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				b.Fatal(err)
 			}
@@ -87,8 +90,13 @@ func BenchmarkGrid(b *testing.B) {
 		g.advance(time.Hour) // a snapshot is named by its second
 		timed(&unchanged, func() { run("small", small) })
 		timed(&storeBig, func() { bigRun = run("big", big) })
-		timed(&restoreSmall, func() { back(smallRun, files) })
-		timed(&restoreBig, func() { back(bigRun, 1) })
+		if os.Getenv("REDUNDANET_BENCH_BIG_FIRST") != "" {
+			timed(&restoreBig, func() { back(bigRun, 1) })
+			timed(&restoreSmall, func() { back(smallRun, files) })
+		} else {
+			timed(&restoreSmall, func() { back(smallRun, files) })
+			timed(&restoreBig, func() { back(bigRun, 1) })
+		}
 		timed(&clean, func() {
 			if _, err := Run(ctx, Config{Grid: e, Member: laptop.key, Now: g.clock, Log: g.log}); err != nil {
 				b.Fatal(err)

@@ -1,9 +1,6 @@
 package backup
 
-import (
-	"context"
-	"time"
-)
+import "time"
 
 // SetClock replaces the clock that paces the reports, and returns the
 // function that puts the real one back.
@@ -37,12 +34,3 @@ func SetAtOnce(files int, bytes int64) (restore func()) {
 
 // AtOnce is the real numbers.
 func AtOnce() (files int, bytes int64) { return filesAtOnce, bytesAtOnce }
-
-// EntersWhenStopped says whether a file is let in, with room for it, once
-// the run has been stopped.
-func EntersWhenStopped() bool {
-	m := room{freed: make(chan struct{})}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	return m.enter(ctx, 1)
-}

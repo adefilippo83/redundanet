@@ -5,8 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sync"
 
+	"github.com/adefilippo83/redundanet/agent/internal/flight"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 )
@@ -27,54 +27,9 @@ import (
 // last thing in it is done with, by whoever did that, so the folders of a
 // tree are stored side by side as well.
 var (
-	filesAtOnce       = 8
-	bytesAtOnce int64 = 32 << 20
+	filesAtOnce = flight.AtOnce
+	bytesAtOnce = flight.Bytes
 )
-
-// room is how much the background holds now.
-type room struct {
-	mu    sync.Mutex
-	files int
-	bytes int64
-	freed chan struct{} // closed when something leaves
-}
-
-// enter waits for room for one more piece of work of the given size and
-// takes it; false when ctx has ended, room or not: a run that was stopped
-// begins no other file. Only the walk enters, so nothing is kept waiting
-// by what came after it.
-func (m *room) enter(ctx context.Context, size int64) bool {
-	size = min(size, bytesAtOnce)
-	for {
-		if ctx.Err() != nil {
-			return false
-		}
-		m.mu.Lock()
-		if m.files < filesAtOnce && (m.files == 0 || m.bytes+size <= bytesAtOnce) {
-			m.files++
-			m.bytes += size
-			m.mu.Unlock()
-			return true
-		}
-		freed := m.freed
-		m.mu.Unlock()
-		select {
-		case <-freed:
-		case <-ctx.Done():
-			return false
-		}
-	}
-}
-
-func (m *room) leave(size int64) {
-	size = min(size, bytesAtOnce)
-	m.mu.Lock()
-	m.files--
-	m.bytes -= size
-	close(m.freed)
-	m.freed = make(chan struct{})
-	m.mu.Unlock()
-}
 
 // folder is a directory whose object is in the making: an entry for each
 // item the walk met, in the walk's order, some of them still to be filled
@@ -165,7 +120,7 @@ func (r *run) walk(ctx context.Context, root, dir string, parent *folder, slot i
 				continue
 			}
 			i := add(snapshot.Entry{Name: name, UTF8: u}, false)
-			if !r.room.enter(ctx, w.fi.Size()) {
+			if !r.room.Enter(ctx, w.fi.Size()) {
 				// The run was stopped while the file waited its turn: it
 				// is listed as the ones the walk did not come to.
 				r.settle(w)
@@ -175,7 +130,7 @@ func (r *run) walk(ctx context.Context, root, dir string, parent *folder, slot i
 			r.working.Add(1)
 			go func() {
 				defer r.working.Done()
-				defer r.room.leave(w.fi.Size())
+				defer r.room.Leave(w.fi.Size())
 				r.fill(d, i, done(r.store(ctx, w)))
 			}()
 		default:
@@ -202,11 +157,11 @@ func (r *run) walk(ctx context.Context, root, dir string, parent *folder, slot i
 	last := d.open == 0
 	r.tree.Unlock()
 	if last {
-		r.room.enter(r.bg, 0)
+		r.room.Enter(r.bg, 0)
 		r.working.Add(1)
 		go func() {
 			defer r.working.Done()
-			defer r.room.leave(0)
+			defer r.room.Leave(0)
 			r.finish(d)
 		}()
 	}

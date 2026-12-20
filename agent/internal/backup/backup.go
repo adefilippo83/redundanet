@@ -25,6 +25,7 @@ import (
 	"github.com/zeebo/blake3"
 
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/flight"
 	"github.com/adefilippo83/redundanet/agent/internal/head"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/localdb"
@@ -131,7 +132,7 @@ type run struct {
 
 	// The work in the background: see inflight.go.
 	bg      context.Context // the run's context without its end: what is stored after a stop, so that the snapshot can be published
-	room    room
+	room    *flight.Room
 	working sync.WaitGroup
 	tree    sync.Mutex               // guards every folder's entries and count
 	storing map[object.Hash]*storing // the objects being stored now, by the hash of their bytes; under mu
@@ -168,7 +169,7 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	began := clock()
 	r := &run{cfg: cfg, log: cfg.Log.With("component", "backup", "set", cfg.Set.Name), start: cfg.Now(), reasons: map[string]int64{},
 		bg: context.WithoutCancel(ctx), storing: map[object.Hash]*storing{}}
-	r.room.freed = make(chan struct{})
+	r.room = flight.NewRoom(filesAtOnce, bytesAtOnce)
 	r.id = r.start.UTC().Format(time.RFC3339)
 	r.excludes = append(append([]string{}, DefaultExcludes...), cfg.Set.Excludes...)
 

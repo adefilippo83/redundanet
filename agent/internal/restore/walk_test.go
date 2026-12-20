@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -280,13 +281,17 @@ func TestWalkAndWhatChanged(t *testing.T) {
 // is told to have lost.
 type counting struct {
 	engine.Engine
+	mu   sync.Mutex // a test reads several files at the same time
 	gets map[string]int
 	lost map[string]bool
 }
 
 func (c *counting) Get(ctx context.Context, rc object.ReadCap, out io.Writer, rng *engine.Range) error {
+	c.mu.Lock()
 	c.gets[rc.String()]++
-	if c.lost[rc.String()] {
+	lost := c.lost[rc.String()]
+	c.mu.Unlock()
+	if lost {
 		return engine.ErrNotReadable
 	}
 	return c.Engine.Get(ctx, rc, out, rng)
