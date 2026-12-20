@@ -61,8 +61,10 @@ type Config struct {
 	Set       Set
 	Retention snapshot.Retention
 	Log       *slog.Logger
-	Now       func() time.Time
-	Progress  func(Progress)
+	// Now and Progress are the caller's, and neither is called by two
+	// goroutines at once, though a run deals with several files at a time.
+	Now      func() time.Time
+	Progress func(Progress)
 	// Head writes this device's root. The agent has one for everything
 	// that changes the device's index; a run given none makes its own.
 	Head *head.Head
@@ -124,14 +126,24 @@ type run struct {
 	confirm      map[string]bool // unchanged files whose objects are asked of the servers in this run
 	askMu        sync.Mutex
 	answers      map[string]*answer // what the servers said of an object asked about ahead of the walk, by capability
-	questions    int64              // the objects of unchanged files the walk took an answer for
-	prog         Progress
-	reasons      map[string]int64
-	lastSnapshot time.Time // when the last published snapshot of this set started, to the second; zero before the first
-	changed      int64     // new and changed files met so far: a directory's object is new when this moved below it
-	owed         int64     // of the file in hand: the weight the count saw ahead for it that is not behind the run yet
-	reported     time.Time // the last report, on the clock that paces them
-	estimate     estimator
+	lastSnapshot time.Time          // when the last published snapshot of this set started, to the second; zero before the first
+	changed      int64              // new and changed files met so far, the walk's own: a directory's object is new when this moved below it
+
+	// The work in the background: see inflight.go.
+	bg      context.Context // the run's context without its end: what is stored after a stop, so that the snapshot can be published
+	room    room
+	working sync.WaitGroup
+	tree    sync.Mutex               // guards every folder's entries and count
+	storing map[object.Hash]*storing // the objects being stored now, by the hash of their bytes; under mu
+
+	// What the run tells of itself, under mu: the files in flight all
+	// move it.
+	mu        sync.Mutex
+	questions int64 // the objects of unchanged files the walk took an answer for
+	prog      Progress
+	reasons   map[string]int64
+	reported  time.Time // the last report, on the clock that paces them
+	estimate  estimator
 }
 
 // Run performs one backup of the set and publishes the root. When ctx
@@ -154,7 +166,9 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 		cfg.Retention = snapshot.DefaultRetention
 	}
 	began := clock()
-	r := &run{cfg: cfg, log: cfg.Log.With("component", "backup", "set", cfg.Set.Name), start: cfg.Now(), reasons: map[string]int64{}}
+	r := &run{cfg: cfg, log: cfg.Log.With("component", "backup", "set", cfg.Set.Name), start: cfg.Now(), reasons: map[string]int64{},
+		bg: context.WithoutCancel(ctx), storing: map[object.Hash]*storing{}}
+	r.room.freed = make(chan struct{})
 	r.id = r.start.UTC().Format(time.RFC3339)
 	r.excludes = append(append([]string{}, DefaultExcludes...), cfg.Set.Excludes...)
 
@@ -208,53 +222,64 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	defer stopAsking()
 
 	// The count first, so the run can say how far it is: see plan.go.
-	r.prog.Phase = "counting"
-	r.report()
+	r.phase("counting")
 	r.count(ctx)
-	r.prog.Phase = "scanning"
-	r.report()
+	r.phase("scanning")
 
-	var tops []snapshot.Entry
-	partial := false
-	for _, folder := range cfg.Set.Folders {
+	// The walk goes through the folders in their order and leaves what
+	// takes the servers or a reading to the background (inflight.go); a
+	// folder's entry is there when everything below it is done with.
+	tops := make([]snapshot.Entry, len(cfg.Set.Folders))
+	walked := make([]*folder, len(cfg.Set.Folders))
+	for i, folder := range cfg.Set.Folders {
 		abs, err := filepath.Abs(folder)
 		if err != nil {
 			abs = folder
 		}
+		name, u := snapshot.MakeName(abs)
+		tops[i] = snapshot.Entry{Name: name, UTF8: u}
 		// The probe first: a folder the system guards is listed with the
 		// setting to change, not scanned into a tree of refusals.
 		if err := ProbeFolder(abs); err != nil {
-			name, u := snapshot.MakeName(abs)
-			tops = append(tops, snapshot.Entry{Name: name, UTF8: u, Kind: snapshot.KindSkipped, Reason: err.Error()})
+			tops[i].Kind, tops[i].Reason = snapshot.KindSkipped, err.Error()
 			r.skip("folder unreadable")
 			r.log.Warn("folder not backed up", "folder", abs, "err", err)
 			continue
 		}
-		e, err := r.scanDir(ctx, abs, abs)
+		d, err := r.walk(ctx, abs, abs, nil, 0)
 		if err != nil {
 			// A folder that cannot be read at all is listed as skipped.
-			name, u := snapshot.MakeName(abs)
-			tops = append(tops, snapshot.Entry{Name: name, UTF8: u, Kind: snapshot.KindSkipped, Reason: err.Error()})
+			tops[i].Kind, tops[i].Reason = snapshot.KindSkipped, err.Error()
 			r.skip("folder unreadable")
 			continue
 		}
-		name, u := snapshot.MakeName(abs)
-		e.Name, e.UTF8 = name, u
-		tops = append(tops, *e)
-		if ctx.Err() != nil {
-			partial = true
+		walked[i] = d
+	}
+	r.working.Wait()
+	for i, d := range walked {
+		switch {
+		case d == nil:
+		case d.err != nil:
+			// So is one whose own object could not be stored.
+			tops[i].Kind, tops[i].Reason = snapshot.KindSkipped, d.err.Error()
+			r.skip("folder unreadable")
+		default:
+			e := *d.entry
+			e.Name, e.UTF8 = tops[i].Name, tops[i].UTF8
+			tops[i] = e
 		}
 	}
 	stopAsking()
 	// The top directory: one entry per configured folder, by its path.
-	r.prog.Phase = "publishing"
-	r.report()
-	topCap, err := r.putDirectory(context.WithoutCancel(ctx), snapshot.NewDirectory(tops))
+	r.phase("publishing")
+	topCap, err := r.putDirectory(r.bg, snapshot.NewDirectory(tops))
 	if err != nil {
 		return nil, err
 	}
+	r.mu.Lock()
 	snap := snapshot.Snapshot{ID: r.id, Started: r.start, Finished: cfg.Now(), Set: cfg.Set.Name, Folders: cfg.Set.Folders, Top: topCap,
-		Files: r.prog.Files, Bytes: r.prog.Bytes, Uploaded: r.prog.Uploaded, Skipped: r.prog.Skipped, Partial: partial || ctx.Err() != nil}
+		Files: r.prog.Files, Bytes: r.prog.Bytes, Uploaded: r.prog.Uploaded, Skipped: r.prog.Skipped, Partial: ctx.Err() != nil}
+	r.mu.Unlock()
 	// The snapshot goes into the index as it is now, which is not always
 	// the one read when the run began: a conversion may have published
 	// since.
@@ -269,13 +294,21 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	if err != nil {
 		return &Result{Snapshot: snap, RootVersion: version, Reasons: r.reasons}, fmt.Errorf("backup: root version %d: %w", version, err)
 	}
-	r.prog.Phase = "done"
-	r.report()
+	r.phase("done")
 	// asked is the objects of unchanged files the servers were asked
 	// about: the files whose turn it was, and the ones that had been away.
 	r.log.Info("backup published", "snapshot", snap.ID, "files", snap.Files, "bytes", snap.Bytes, "uploaded", snap.Uploaded, "skipped", snap.Skipped, "partial", snap.Partial, "root", version,
 		"asked", r.questions, "took", clock().Sub(began).Round(time.Second))
 	return &Result{Snapshot: snap, RootVersion: version, Reasons: r.reasons}, nil
+}
+
+// now reads the caller's clock for a file. The files of a run are dealt
+// with side by side, and the clock, like the progress, was given by a
+// caller who wrote it for one reader: both are under the same lock.
+func (r *run) now() time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.cfg.Now()
 }
 
 // clock paces the reports and the estimate. It is not cfg.Now, which
@@ -288,6 +321,20 @@ var clock = time.Now
 // ahead is never less than what is behind; the percentage never goes back
 // when more work is found, and says 100 only when the run is done.
 func (r *run) report() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reportLocked()
+}
+
+// phase moves the run to its next part and says so.
+func (r *run) phase(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.prog.Phase = name
+	r.reportLocked()
+}
+
+func (r *run) reportLocked() {
 	now := clock()
 	r.reported = now
 	r.prog.SecondsLeft = 0
@@ -310,36 +357,51 @@ func (r *run) report() {
 }
 
 // tick reports when the last report is a second old: the walk and an
-// upload call it as often as they like.
+// upload call it as often as they like. With mu held.
 func (r *run) tick() {
 	if clock().Sub(r.reported) >= time.Second {
-		r.report()
+		r.reportLocked()
 	}
 }
 
-// pay moves the bar by work done on the file in hand, by no more than the
-// file still owes: what a file adds to the weight behind the run is what
-// the count saw ahead for it, and work found on the way is added to both.
-func (r *run) pay(units int64) {
-	units = max(0, min(units, r.owed))
-	r.owed -= units
+// pay moves the bar by work done on a file, by no more than the file
+// still owes: what a file adds to the weight behind the run is what the
+// count saw ahead for it, and work found on the way is added to both.
+func (r *run) pay(w *work, units int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	units = max(0, min(units, w.owed))
+	w.owed -= units
 	r.prog.behind += units
 	r.tick()
 }
 
-// settle puts what the file in hand still owes behind the run: it is
-// done with, stored or given up on.
-func (r *run) settle() {
-	r.prog.behind += r.owed
-	r.owed = 0
+// settle puts what a file still owes behind the run: it is done with,
+// stored or given up on.
+func (r *run) settle(w *work) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.prog.behind += w.owed
+	w.owed = 0
 	r.tick()
 }
 
 // found adds work the count did not see coming to what is ahead, and to
-// what the file in hand owes.
-func (r *run) found(units int64) {
+// what the file owes.
+func (r *run) found(w *work, units int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.prog.ahead += units
-	r.owed += units
+	w.owed += units
+}
+
+// dealt says how many of a file's bytes the run has dealt with so far,
+// of the bytes the count found to send.
+func (r *run) dealt(w *work, bytes int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.prog.Done += bytes - w.done
+	w.done = bytes
 }
 
 // metered tells how many bytes were read through it.
@@ -357,6 +419,8 @@ func (m *metered) Read(p []byte) (int, error) {
 }
 
 func (r *run) skip(reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.prog.Skipped++
 	r.reasons[reason]++
 }
@@ -384,133 +448,69 @@ func (r *run) excluded(root, p string, isDir bool) bool {
 	return false
 }
 
-// scanDir builds the directory object of dir, bottom-up.
-func (r *run) scanDir(ctx context.Context, root, dir string) (*snapshot.Entry, error) {
-	items, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	changed := r.changed
-	var entries []snapshot.Entry
-	var files, bytesBelow int64
-	for _, it := range items {
-		if err := ctx.Err(); err != nil {
-			break
-		}
-		p := filepath.Join(dir, it.Name())
-		name, u := snapshot.MakeName(it.Name())
-		if r.excluded(root, p, it.IsDir()) {
-			continue
-		}
-		mode := it.Type()
-		switch {
-		case mode.IsDir():
-			sub, err := r.scanDir(ctx, root, p)
-			if err != nil {
-				entries = append(entries, snapshot.Entry{Name: name, UTF8: u, Kind: snapshot.KindSkipped, Reason: err.Error()})
-				r.skip("directory unreadable")
-				continue
-			}
-			sub.Name, sub.UTF8 = name, u
-			files += sub.Entries
-			bytesBelow += sub.Bytes
-			entries = append(entries, *sub)
-		case mode&fs.ModeSymlink != 0:
-			target, err := os.Readlink(p)
-			if err != nil {
-				entries = append(entries, snapshot.Entry{Name: name, UTF8: u, Kind: snapshot.KindSkipped, Reason: err.Error()})
-				r.skip("symlink unreadable")
-				continue
-			}
-			entries = append(entries, snapshot.Entry{Name: name, UTF8: u, Kind: snapshot.KindSymlink, Target: target})
-		case mode.IsRegular():
-			e, err := r.scanFile(ctx, p)
-			if err != nil {
-				reason, detail := skipReason(ctx, err)
-				entries = append(entries, snapshot.Entry{Name: name, UTF8: u, Kind: snapshot.KindSkipped, Reason: detail})
-				r.skip(reason)
-				continue
-			}
-			e.Name, e.UTF8 = name, u
-			files++
-			bytesBelow += e.Size
-			entries = append(entries, *e)
-		default:
-			entries = append(entries, snapshot.Entry{Name: name, UTF8: u, Kind: snapshot.KindSkipped, Reason: "not a file, directory or symlink"})
-			r.skip("special file")
-		}
-	}
-	if ctx.Err() != nil {
-		// Whatever the walk did not reach is listed, so the snapshot says
-		// what it holds and what it does not.
-		seen := map[string]bool{}
-		for _, e := range entries {
-			seen[string(e.Name)] = true
-		}
-		for _, it := range items {
-			if !seen[it.Name()] && !r.excluded(root, filepath.Join(dir, it.Name()), it.IsDir()) {
-				name, u := snapshot.MakeName(it.Name())
-				entries = append(entries, snapshot.Entry{Name: name, UTF8: u, Kind: snapshot.KindSkipped, Reason: "interrupted"})
-				r.skip("interrupted")
-			}
-		}
-	}
-	d := snapshot.NewDirectory(entries)
-	capStr, err := r.putDirectory(context.WithoutCancel(ctx), d)
-	// The directory's object is behind the run where the count saw it
-	// ahead: on the first run, and when something below changed.
-	if r.lastSnapshot.IsZero() || r.changed != changed {
-		r.prog.behind += objectWeight
-		r.tick()
-	}
-	if err != nil {
-		return nil, err
-	}
-	e := &snapshot.Entry{Kind: snapshot.KindDir, Cap: capStr, Entries: files, Bytes: bytesBelow}
-	if fi, err := os.Lstat(dir); err == nil {
-		e.Mtime, e.Mode = fi.ModTime().UnixNano(), uint32(fi.Mode().Perm())
-	}
-	return e, nil
+// work is a file the walk has looked at and that is not done with yet:
+// what was told of it without the servers and without reading it, and
+// what it does to the bar.
+type work struct {
+	p    string
+	fi   fs.FileInfo
+	key  string
+	row  *localdb.ScanRow
+	kind fileKind
+	e    *snapshot.Entry
+	owed int64 // the weight the count saw ahead for it that is not behind the run yet
+	done int64 // of its bytes, how many the run has dealt with so far
 }
 
-// scanFile stores one file: by the scan key when nothing changed, by hash
-// otherwise, inline when tiny, as chunks when large.
-func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
+// look takes a file in: what can be told of it from its name, its size
+// and the scan cache. A tiny file is done with here, kept in its
+// directory's object; any other comes back as work, which store ends.
+func (r *run) look(p string) (*snapshot.Entry, *work, error) {
 	fi, err := os.Lstat(p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if cloudPlaceholder(fi) {
-		return nil, errPlaceholder
+		return nil, nil, errPlaceholder
 	}
 	key := scanKey(p, fi)
-	now := r.cfg.Now()
-	r.prog.Current = p
 	e := &snapshot.Entry{Kind: snapshot.KindFile, Size: fi.Size(), Mtime: fi.ModTime().UnixNano(), Mode: uint32(fi.Mode().Perm())}
+	r.mu.Lock()
+	r.prog.Current = p
 	r.prog.Files++
 	r.prog.Bytes += fi.Size()
 	r.prog.behind += fileWeight
 	r.tick()
+	r.mu.Unlock()
 	if fi.Size() < snapshot.InlineMax {
 		b, err := os.ReadFile(p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		e.Inline = b
-		return e, nil
+		return e, nil, nil
 	}
 	row, _ := r.cfg.DB.LookupScan(p)
 	// What the count took this file for, and so what it saw ahead for it
 	// beside the look just taken: that is paid off as the file is asked
 	// about, read and sent, and settled when the file is done with, stored
-	// or given up on. This is for the bar and decides nothing below.
+	// or given up on. This is for the bar, and for whether the file waits
+	// its turn in the walk or is left to the background; it decides
+	// nothing of what is stored.
 	kind := r.kind(p, fi.Size(), key, row, dataless(fi))
 	if kind == kindChanged {
 		r.changed++
 	}
-	r.owed = weight(kind, fi.Size(), row) - fileWeight
-	defer r.settle()
-	if row != nil && row.Key == key && !r.rehash[p] && r.stillStored(ctx, row) {
+	return e, &work{p: p, fi: fi, key: key, row: row, kind: kind, e: e, owed: weight(kind, fi.Size(), row) - fileWeight}, nil
+}
+
+// store ends a file the walk looked at: by the scan key when nothing
+// changed, by hash otherwise, as chunks when large.
+func (r *run) store(ctx context.Context, w *work) (*snapshot.Entry, error) {
+	defer r.settle(w)
+	p, fi, key, row, e := w.p, w.fi, w.key, w.row, w.e
+	now := r.now()
+	if row != nil && row.Key == key && !r.rehash[p] && r.stillStored(ctx, w) {
 		e.Cap, e.Chunks = row.Cap, row.Chunks
 		row.LastSeen = now
 		_ = r.cfg.DB.RememberScan(*row)
@@ -518,9 +518,8 @@ func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
 	}
 	// From here the file is read. The bytes of a new or changed file are
 	// dealt with when it is done with, however that ends.
-	if kind == kindChanged {
-		done := r.prog.Done
-		defer func() { r.prog.Done = done + fi.Size() }()
+	if w.kind == kindChanged {
+		defer r.dealt(w, fi.Size())
 	}
 	f, err := os.Open(p)
 	if err != nil {
@@ -530,7 +529,7 @@ func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
 	// A file is read twice at most, here and section by section when it is
 	// chunked: each reading pays half of what reading it weighs.
 	h := blake3.New()
-	if _, err := io.Copy(h, &metered{r: f, read: func(n int64) { r.pay(n / (2 * hashShare)) }}); err != nil {
+	if _, err := io.Copy(h, &metered{r: f, read: func(n int64) { r.pay(w, n/(2*hashShare)) }}); err != nil {
 		return nil, err
 	}
 	var hash object.Hash
@@ -540,7 +539,7 @@ func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
 	}
 	newRow := localdb.ScanRow{Path: p, Key: key, Hash: hash, Size: fi.Size(), LastSeen: now, LastHashed: now, LastConfirmed: now}
 	if fi.Size() <= snapshot.ChunkSize {
-		capStr, err := r.storeSection(ctx, f, 0, fi.Size(), row, hash, kind == kindChanged)
+		capStr, err := r.storeSection(ctx, w, f, 0, fi.Size(), hash)
 		if err != nil {
 			return nil, err
 		}
@@ -548,7 +547,7 @@ func (r *run) scanFile(ctx context.Context, p string) (*snapshot.Entry, error) {
 	} else {
 		for off := int64(0); off < fi.Size(); off += snapshot.ChunkSize {
 			n := min(int64(snapshot.ChunkSize), fi.Size()-off)
-			capStr, err := r.storeSection(ctx, f, off, n, nil, object.Hash{}, kind == kindChanged)
+			capStr, err := r.storeSection(ctx, w, f, off, n, object.Hash{})
 			if err != nil {
 				return nil, err
 			}
@@ -581,7 +580,8 @@ const (
 // An object that is gone or tombstoned makes the file a miss, hashed and
 // stored again. In the rolling confirmation an object is gone only when
 // enough servers answered and fewer than k shares are left: see settled.
-func (r *run) stillStored(ctx context.Context, row *localdb.ScanRow) bool {
+func (r *run) stillStored(ctx context.Context, w *work) bool {
+	row := w.row
 	away := r.lastSnapshot.IsZero() || row.LastSeen.Before(r.lastSnapshot)
 	if !away && !r.confirm[row.Path] {
 		return true
@@ -596,8 +596,10 @@ func (r *run) stillStored(ctx context.Context, row *localdb.ScanRow) bool {
 			return false
 		}
 		h, err := r.check(ctx, c, rc)
+		r.mu.Lock()
 		r.questions++
-		r.pay(probeWeight) // the count saw one question ahead for each object
+		r.mu.Unlock()
+		r.pay(w, probeWeight) // the count saw one question ahead for each object
 		answered := err == nil && h != nil && settled(h)
 		if !away && !answered {
 			// Too few servers answered: the file keeps its turn.
@@ -615,7 +617,7 @@ func (r *run) stillStored(ctx context.Context, row *localdb.ScanRow) bool {
 			return false
 		}
 	}
-	row.LastConfirmed = r.cfg.Now()
+	row.LastConfirmed = r.now()
 	return true
 }
 
@@ -785,11 +787,12 @@ func settled(h *engine.Health) bool {
 }
 
 // storeSection stores a file's bytes, or a chunk, as one object: asked
-// of the engine by hash first, uploaded only when missing. foreseen says
-// the count took the file for new or changed, so the section's bytes and
-// its object are in what it found ahead; a section of a file it took for
-// unchanged is added to that when it has to be sent after all.
-func (r *run) storeSection(ctx context.Context, f *os.File, off, n int64, prev *localdb.ScanRow, known object.Hash, foreseen bool) (string, error) {
+// of the engine by hash first, uploaded only when missing. The count took
+// a new or changed file's bytes and objects for work ahead; a section of
+// a file it took for unchanged is added to that when it has to be sent
+// after all.
+func (r *run) storeSection(ctx context.Context, w *work, f *os.File, off, n int64, known object.Hash) (string, error) {
+	foreseen := w.kind == kindChanged
 	sec := io.NewSectionReader(f, off, n)
 	hash := known
 	if hash == (object.Hash{}) {
@@ -799,41 +802,56 @@ func (r *run) storeSection(ctx context.Context, f *os.File, off, n int64, prev *
 		}
 		copy(hash[:], h.Sum(nil))
 	}
-	done := r.prog.Done
+	// One file at a time stores these bytes: a second one with the same
+	// finds them stored, as it did when files came one after the other.
+	free, err := r.alone(ctx, hash)
+	if err != nil {
+		return "", err
+	}
+	defer free()
+	done := w.done
 	if rc, ok, err := r.cfg.Engine.Has(ctx, hash, n); err == nil && ok {
 		// Already stored: read, and dealt with without being sent.
-		r.pay(n / (2 * hashShare))
+		r.pay(w, n/(2*hashShare))
 		if foreseen {
-			r.prog.Done = done + n
-			r.pay(n + objectWeight)
+			r.dealt(w, done+n)
+			r.pay(w, n+objectWeight)
 		}
 		return rc.String(), nil
 	}
 	if _, err := sec.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	if !foreseen && r.prog.Counted {
-		r.found(n + objectWeight)
-		r.prog.Work += n
+	if !foreseen {
+		r.mu.Lock()
+		counted := r.prog.Counted
+		if counted {
+			r.prog.Work += n
+		}
+		r.mu.Unlock()
+		if counted {
+			r.found(w, n+objectWeight)
+		}
 	}
 	// The bar moves while the object is sent, not only once it is stored;
 	// stored or refused, the section is behind the run afterwards.
 	told := int64(0)
 	rc, err := r.cfg.Engine.Put(engine.WithSendProgress(ctx, func(sent, _ int64) {
 		if sent = min(sent, n); sent > told {
-			r.prog.Done = done + sent
-			r.pay(sent - told)
+			r.dealt(w, done+sent)
+			r.pay(w, sent-told)
 			told = sent
 		}
 	}), sec, n)
-	r.prog.Done = done + n
-	r.pay(n - told + objectWeight + n/(2*hashShare))
+	r.dealt(w, done+n)
+	r.pay(w, n-told+objectWeight+n/(2*hashShare))
 	if err != nil {
 		return "", err
 	}
+	r.mu.Lock()
 	r.prog.Uploaded += n
-	r.report()
-	_ = prev
+	r.reportLocked()
+	r.mu.Unlock()
 	return rc.String(), nil
 }
 
@@ -848,6 +866,13 @@ func (r *run) putDirectory(ctx context.Context, d *snapshot.Directory) (string, 
 
 func (r *run) putBytes(ctx context.Context, b []byte) (string, error) {
 	hash := object.Sum(b)
+	// Two folders with the same listing, empty ones for a start, are one
+	// object.
+	free, err := r.alone(ctx, hash)
+	if err != nil {
+		return "", err
+	}
+	defer free()
 	if rc, ok, err := r.cfg.Engine.Has(ctx, hash, int64(len(b))); err == nil && ok {
 		return rc.String(), nil
 	}
@@ -855,7 +880,9 @@ func (r *run) putBytes(ctx context.Context, b []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	r.mu.Lock()
 	r.prog.Uploaded += int64(len(b))
+	r.mu.Unlock()
 	return rc.String(), nil
 }
 

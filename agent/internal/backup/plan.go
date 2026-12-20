@@ -156,8 +156,10 @@ func (r *run) count(ctx context.Context) {
 				files++
 				bytes += fi.Size()
 				ahead += weight(kind, fi.Size(), row)
+				r.mu.Lock()
 				r.prog.TotalFiles, r.prog.TotalBytes = files, bytes
 				r.tick()
+				r.mu.Unlock()
 			}
 		}
 		// The directory's own object: stored on the first run, and after
@@ -176,12 +178,16 @@ func (r *run) count(ctx context.Context) {
 			continue
 		}
 		if !walk(abs, abs) {
+			r.mu.Lock()
 			r.prog.TotalFiles, r.prog.TotalBytes = 0, 0
+			r.mu.Unlock()
 			r.log.Info("the files were not counted; the run shows no totals", "interrupted", ctx.Err() != nil)
 			return
 		}
 	}
+	r.mu.Lock()
 	r.prog.TotalFiles, r.prog.TotalBytes, r.prog.Work, r.prog.ahead, r.prog.Counted = files, bytes, work, ahead, true
+	r.mu.Unlock()
 }
 
 // estimator says how long the rest of a run takes, from how fast the work
