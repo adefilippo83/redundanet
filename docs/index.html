@@ -597,8 +597,18 @@
         table.see tr:last-child th, table.see tr:last-child td, table.cmp tr:last-child th, table.cmp tr:last-child td { border-bottom: none; }
         table.cmp tr.us th, table.cmp tr.us td { color: var(--text); background: rgba(34, 197, 94, 0.08); }
         table.cmp { min-width: 760px; }
-        #see p.center { margin-top: 24px; }
-        #see p.center a { color: #a5b4fc; }
+        #see p.center, #s3 p.center, #many p.center { margin-top: 24px; }
+        #see p.center a, #s3 p.center a, #many p.center a { color: #a5b4fc; }
+
+        .s3-flow { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-bottom: 48px; }
+        .s3-machine { position: relative; max-width: 100%; border: 2px dashed rgba(99, 102, 241, 0.6); border-radius: 16px; padding: 34px 24px 24px; }
+        .s3-label { position: absolute; top: -11px; left: 24px; padding: 0 10px; background: var(--bg-dark); color: #a5b4fc; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+        .s3-flow code { font-size: 0.75rem; }
+        #s3 pre { max-width: 860px; margin: 32px auto 0; }
+        @media (max-width: 640px) {
+            .s3-machine .flow-row { flex-direction: column; }
+            .s3-machine .flow-arrow { transform: rotate(90deg); }
+        }
 
         ul.limits { list-style: none; display: grid; gap: 14px; }
         ul.limits li { position: relative; padding: 16px 20px 16px 52px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; color: var(--text); }
@@ -650,13 +660,13 @@
         <div class="container">
             <span class="hero-badge" data-i18n="hero.badge">Community encrypted backup, open source</span>
             <h1 data-i18n="hero.title">Give disk. Get backup.</h1>
-            <p data-i18n="hero.subtitle">Members give each other disk space. Every file is encrypted on its owner's device and split into four pieces kept on other members' machines; any two of them rebuild it. No company holds your files. No subscription. Nothing collected.</p>
+            <p data-i18n="hero.subtitle">Members give each other disk space. Every file is encrypted on its owner's device and split into pieces kept on other members' machines: four on today's network, any two of which rebuild it. No company holds your files. No subscription. Nothing collected.</p>
             <div class="hero-buttons">
                 <a href="#join" class="btn btn-primary" data-i18n="hero.installBtn">Install in one line</a>
                 <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="hero.statusBtn">See the live network</a>
                 <a href="#how-it-works" class="btn btn-secondary" data-i18n="hero.howBtn">How it works</a>
             </div>
-            <p class="hero-meta" data-i18n="hero.meta">GPL-3.0 &middot; Linux, macOS, Windows, Raspberry Pi &middot; one program that updates itself</p>
+            <p class="hero-meta" data-i18n="hero.meta">GPL-3.0 &middot; Linux, macOS, Windows, Raspberry Pi &middot; S3 for restic and rclone &middot; one program that updates itself</p>
         </div>
     </section>
 
@@ -814,7 +824,7 @@
                         </div>
                     </div>
                     <p class="flow-note" data-i18n="how.flow.note">
-                        <strong>Any 2 of the 4 shares rebuild the object.</strong> Storage servers hold ciphertext only; file names and folder structure are inside encrypted objects too.
+                        <strong>On the live network any 2 of the 4 shares rebuild the object</strong>; the two numbers are a setting of each network. Storage servers hold ciphertext only; file names and folder structure are inside encrypted objects too.
                     </p>
                 </div>
             </div>
@@ -828,11 +838,11 @@
                     </div>
                     <div class="process-step">
                         <h4 data-i18n="how.step2.title">A signed manifest</h4>
-                        <p data-i18n="how.step2.desc">Member and storage lists live in a manifest in the GitHub repository, signed offline by the maintainer's operator key. Agents fetch it every five minutes and apply a newer signed revision at once.</p>
+                        <p data-i18n="how.step2.desc">Member and storage lists live in a manifest in the GitHub repository, signed offline with the maintainers' operator keys: as many as the network's quorum asks for, one on the live network today. Agents fetch it every five minutes and apply a newer signed revision at once.</p>
                     </div>
                     <div class="process-step">
-                        <h4 data-i18n="how.step3.title">A hub for rendezvous and relay</h4>
-                        <p data-i18n="how.step3.desc">The agent reaches the hub outbound. Devices connect to each other directly through hole punching when they can, otherwise through the hub's relay. No inbound firewall rule needed.</p>
+                        <h4 data-i18n="how.step3.title">Hubs for rendezvous and relay</h4>
+                        <p data-i18n="how.step3.desc">The agent reaches every hub the manifest lists, outbound. Devices connect to each other directly through hole punching when they can, otherwise through a hub's relay. No inbound firewall rule needed.</p>
                     </div>
                     <div class="process-step">
                         <h4 data-i18n="how.step4.title">QUIC with TLS 1.3</h4>
@@ -840,11 +850,93 @@
                     </div>
                     <div class="process-step">
                         <h4 data-i18n="how.step5.title">Self-update with probation and rollback</h4>
-                        <p data-i18n="how.step5.desc">The agent checks the signed index hourly, downloads, verifies the hash, runs the new version in probation for up to two minutes, keeps the old binary as <code>redundanet.old</code>, and rolls back by itself if the new one does not reconnect.</p>
+                        <p data-i18n="how.step5.desc">The agent checks the release index hourly, takes it only with the signatures of as many release keys as its own source asks for, downloads, verifies the hash, runs the new version in probation for up to two minutes, keeps the old binary as <code>redundanet.old</code>, and rolls back by itself if the new one does not reconnect.</p>
                     </div>
                 </div>
                 <p class="hood-link"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/architecture.md" data-i18n="how.archLink">The architecture, in detail</a></p>
             </details>
+        </div>
+    </section>
+
+    <section class="band" id="s3">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="s3.title">It speaks S3, with no gateway</h2>
+                <p data-i18n="s3.subtitle">restic, rclone and other S3 tools store straight into the network</p>
+            </div>
+            <div class="s3-flow">
+                <div class="s3-machine">
+                    <span class="s3-label" data-i18n="s3.flow.machine">Your machine</span>
+                    <div class="flow-row">
+                        <div class="flow-box">
+                            <h5 data-i18n="s3.flow.tool">Your tool</h5>
+                            <p>restic, rclone</p>
+                        </div>
+                        <span class="flow-arrow">&#8594;</span>
+                        <div class="flow-box">
+                            <h5 data-i18n="s3.flow.agent">The agent answers S3</h5>
+                            <p><code>127.0.0.1:4471</code></p>
+                        </div>
+                        <span class="flow-arrow">&#8594;</span>
+                        <div class="flow-box highlight">
+                            <h5 data-i18n="s3.flow.encrypt">Encrypt and split</h5>
+                            <p data-i18n="s3.flow.encryptDesc">Before anything leaves</p>
+                        </div>
+                    </div>
+                </div>
+                <span class="flow-arrow">&#8595;</span>
+                <div class="flow-box">
+                    <h5 data-i18n="s3.flow.grid">Other members' storage servers</h5>
+                    <p data-i18n="s3.flow.gridDesc">Encrypted pieces only</p>
+                </div>
+            </div>
+            <div class="grid-3">
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+                    <h3 data-i18n="s3.none.title">No gateway</h3>
+                    <p data-i18n="s3.none.desc">No server in the middle speaks S3 for you. The endpoint is the agent itself, listening on your own machine only, so every object is encrypted with your keys before it leaves.</p>
+                </div>
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
+                    <h3 data-i18n="s3.same.title">A bucket is a backup</h3>
+                    <p data-i18n="s3.same.desc">What a tool stores is split, repaired and restore-tested like any backup, counts against the same allocation, and can be restored on any of your devices.</p>
+                </div>
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="5"/><circle cx="16" cy="12" r="2.5"/></svg></div>
+                    <h3 data-i18n="s3.on.title">On in one step</h3>
+                    <p data-i18n="s3.on.desc">It is off until you turn it on, with one command or on the agent's page, which shows the lines for restic and rclone already filled in.</p>
+                </div>
+            </div>
+<pre><code>redundanet s3 on    # prints the address and the key pair for your tool
+restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
+            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/s3.md" data-i18n="s3.link">The S3 interface, in detail</a></p>
+        </div>
+    </section>
+
+    <section class="band alt" id="many">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="many.title">Room for more than one</h2>
+                <p data-i18n="many.subtitle">The pieces, the hubs and the maintainers are numbers, and they can grow</p>
+            </div>
+            <div class="grid-3">
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
+                    <h3 data-i18n="many.code.title">Any k of n pieces</h3>
+                    <p data-i18n="many.code.desc">How many pieces a file is split into, and how many rebuild it, is one line of the network's signed member list. The live network is 2-of-4 today, because it is still small. The aim as it grows is 3-of-10: any three of ten pieces rebuild a file, so seven of the ten machines that hold them can be lost at once, at the price of more disk for each gigabyte backed up. When the numbers change, every device converts its own data by itself.</p>
+                </div>
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.5 6h7M7.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"/></svg></div>
+                    <h3 data-i18n="many.hubs.title">Several hubs</h3>
+                    <p data-i18n="many.hubs.desc">A hub helps devices find each other and relays for those that cannot connect directly. It never holds your files or a key to them. The member list can name several: every device keeps a channel to each, and when one is down they meet through another. The live network has one today.</p>
+                </div>
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M5 16c2-5 3.5-9 5-9s1.5 7 3 7 1.5-4 3-4 2 3 3 6"/></svg></div>
+                    <h3 data-i18n="many.sign.title">Several maintainers, one quorum</h3>
+                    <p data-i18n="many.sign.desc">The member list and the release index are signed offline, and each can ask for several signatures: two of three maintainers, or any number. For the member list the number is in the list, and a revision cannot lower it for itself. For releases the keys and the number are in the program's source. A device applies nothing that carries fewer. The live network has one key for each today.</p>
+                </div>
+            </div>
+            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/configuration.md" data-i18n="many.link">Where a network sets them</a></p>
         </div>
     </section>
 
@@ -862,7 +954,7 @@
                     <tbody>
                         <tr><th data-i18n="see.device.part">Your devices</th><td data-i18n="see.device.can">Everything you back up, and your phrase only when you type it</td><td data-i18n="see.device.cannot">Another member's files</td></tr>
                         <tr><th data-i18n="see.servers.part">Other members' storage servers</th><td data-i18n="see.servers.can">Encrypted pieces, their sizes, your member key, when you store</td><td data-i18n="see.servers.cannot">File names, folders or contents; change a piece without it being noticed</td></tr>
-                        <tr><th data-i18n="see.hub.part">The hub</th><td data-i18n="see.hub.can">Device keys, IP addresses, which devices are online, sizes and timing</td><td data-i18n="see.hub.cannot">Your files, their names, or any key that opens them</td></tr>
+                        <tr><th data-i18n="see.hub.part">A hub</th><td data-i18n="see.hub.can">Device keys, IP addresses, which devices are online, sizes and timing</td><td data-i18n="see.hub.cannot">Your files, their names, or any key that opens them</td></tr>
                         <tr><th data-i18n="see.maint.part">The maintainer</th><td data-i18n="see.maint.can">The public list of members and storage servers, and the signature that admits them</td><td data-i18n="see.maint.cannot">Read your data, install software on your devices, or delete anything within the grace period</td></tr>
                     </tbody>
                 </table>
@@ -998,7 +1090,7 @@ irm https://redundanet.com/install.ps1 | iex</code></pre>
                 </div>
                 <div class="info-item">
                     <h4><svg class="ico" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/></svg> <span data-i18n="info.docs.title">Documentation</span></h4>
-                    <p data-i18n="info.docs.desc">Install, join, backups, configuration, operators, security, architecture, every command and the FAQ, as Markdown in the repository.</p>
+                    <p data-i18n="info.docs.desc">Install, join, backups, the S3 interface, configuration, operators, security, architecture, every command and the FAQ, as Markdown in the repository.</p>
                     <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" class="btn btn-secondary" data-i18n="info.docs.btn">Docs index &#8594;</a>
                 </div>
                 <div class="info-item">
