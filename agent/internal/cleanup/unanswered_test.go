@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,15 +18,21 @@ import (
 // says the object is not there.
 type silent struct {
 	*engine.Fake
+	mu    sync.Mutex // a walk reads several listings at the same time
 	fails int
 	with  error
 	reads int
 }
 
 func (s *silent) Get(ctx context.Context, rc object.ReadCap, w io.Writer, rng *engine.Range) error {
+	s.mu.Lock()
 	s.reads++
-	if s.fails > 0 {
+	fail := s.fails > 0
+	if fail {
 		s.fails--
+	}
+	s.mu.Unlock()
+	if fail {
 		return s.with
 	}
 	return s.Fake.Get(ctx, rc, w, rng)

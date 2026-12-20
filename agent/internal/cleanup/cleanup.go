@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/flight"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
@@ -57,7 +58,7 @@ type Config struct {
 	// would delete more than the bound goes on when the set is still what
 	// it was.
 	LastReachable int
-	Parallel      int // tokens in flight at once; default 8
+	Parallel      int // listings read at once, and tokens in flight at once; default flight.AtOnce
 	Now           func() time.Time
 	Log           *slog.Logger
 }
@@ -151,7 +152,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		cfg.Log = slog.Default()
 	}
 	if cfg.Parallel <= 0 {
-		cfg.Parallel = 8
+		cfg.Parallel = flight.AtOnce
 	}
 	lg := cfg.Log.With("component", "cleanup")
 	rep := &Report{At: cfg.Now(), DryRun: cfg.DryRun, LastReachable: cfg.LastReachable}
@@ -189,7 +190,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	// index, the snapshots, the directories, the files and their chunks,
 	// and through the root's note.
 	reachable := map[object.StorageIndex]bool{}
-	walked := map[object.StorageIndex]bool{}
+	listings := &walker{g: cfg.Grid, room: flight.NewRoom(cfg.Parallel, listingBytes), reachable: reachable, walked: map[object.StorageIndex]bool{}}
 	noted := 0
 	add := func(capStr string) error {
 		rc, err := object.ParseReadCap(capStr)
@@ -211,7 +212,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		// What the note names, whichever device of the member wrote the
 		// root: the objects of changes that wait for a fold, and listings
 		// that are walked as a snapshot's top is.
-		objects, listings, err := tail.Names(v.Root.Note)
+		objects, named, err := tail.Names(v.Root.Note)
 		if err != nil {
 			return fail(fmt.Errorf("%w: the note in the root of device %s: %v", ErrUnreadable, v.Device.Short(), err))
 		}
@@ -221,8 +222,8 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 				return fail(fmt.Errorf("%w: the note in the root of device %s: %v", ErrUnreadable, v.Device.Short(), err))
 			}
 		}
-		for _, c := range listings {
-			if err := walk(ctx, cfg.Grid, c, reachable, walked); err != nil {
+		for _, c := range named {
+			if err := listings.walk(ctx, c); err != nil {
 				return fail(fmt.Errorf("%w: a listing the note in the root of device %s names: %w", ErrUnreadable, v.Device.Short(), err))
 			}
 		}
@@ -238,7 +239,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 			return fail(fmt.Errorf("%w: index of device %s: %w", ErrUnreadable, v.Device.Short(), err))
 		}
 		for _, snap := range x.Snapshots {
-			if err := walk(ctx, cfg.Grid, snap.Top, reachable, walked); err != nil {
+			if err := listings.walk(ctx, snap.Top); err != nil {
 				return fail(fmt.Errorf("%w: snapshot %s of device %s: %w", ErrUnreadable, snap.ID, v.Device.Short(), err))
 			}
 		}
@@ -425,23 +426,59 @@ func fetchIndex(ctx context.Context, g Grid, capStr string) (*snapshot.Index, er
 	return snapshot.DecodeIndex(b)
 }
 
+// listingBytes is how many bytes of listings a walk reads at the same
+// time: what a backup has in flight.
+var listingBytes = flight.Bytes
+
+// walker reads the listings of the reachable set. A snapshot of a large
+// folder is thousands of listings, and one after the other each was a
+// few exchanges with the servers: they are read several at once, as many
+// as the cleanup does anything at once and no more than listingBytes of
+// them together, so a listing larger than that is read alone.
+type walker struct {
+	g    Grid
+	room *flight.Room
+	// Under mu while a walk goes on; the cleanup's own between walks.
+	mu        sync.Mutex
+	reachable map[object.StorageIndex]bool
+	walked    map[object.StorageIndex]bool
+}
+
 // walk adds a directory object and everything below it. A directory
 // already walked is not read again: unchanged folders share their
 // objects across snapshots, which is what keeps the walk small. What was
 // walked is kept apart from what was reached: an object reached as a
 // file's bytes, or as one a note names, is still read when a listing
-// names it as a folder.
-func walk(ctx context.Context, g Grid, capStr string, reachable, walked map[object.StorageIndex]bool) error {
+// names it as a folder. It returns when everything below is read, or
+// with the first listing that did not read, after which no other is
+// begun: a reachable set that is not whole is one nothing is deleted on.
+func (w *walker) walk(ctx context.Context, capStr string) error {
+	size := func(capStr string) int64 {
+		rc, err := object.ParseReadCap(capStr)
+		if err != nil {
+			return 0 // said when the listing is come to
+		}
+		return int64(rc.Size)
+	}
+	return flight.Run(ctx, w.room, size, []string{capStr}, w.listing)
+}
+
+// listing reads one directory object, adds what it names and pushes the
+// directories in it.
+func (w *walker) listing(ctx context.Context, capStr string, push func(...string)) error {
 	rc, err := object.ParseReadCap(capStr)
 	if err != nil {
 		return err
 	}
-	if walked[rc.Key.StorageIndex()] {
+	si := rc.Key.StorageIndex()
+	w.mu.Lock()
+	seen := w.walked[si]
+	w.walked[si], w.reachable[si] = true, true
+	w.mu.Unlock()
+	if seen {
 		return nil
 	}
-	walked[rc.Key.StorageIndex()] = true
-	reachable[rc.Key.StorageIndex()] = true
-	b, err := read(ctx, g, rc)
+	b, err := read(ctx, w.g, rc)
 	if err != nil {
 		return err
 	}
@@ -449,29 +486,35 @@ func walk(ctx context.Context, g Grid, capStr string, reachable, walked map[obje
 	if err != nil {
 		return err
 	}
+	var below []string
+	var named []object.StorageIndex
 	for _, en := range d.Entries {
 		switch en.Kind {
 		case snapshot.KindDir:
-			if err := walk(ctx, g, en.Cap, reachable, walked); err != nil {
-				return err
-			}
+			below = append(below, en.Cap)
 		case snapshot.KindFile:
 			if en.Cap != "" {
 				c, err := object.ParseReadCap(en.Cap)
 				if err != nil {
 					return err
 				}
-				reachable[c.Key.StorageIndex()] = true
+				named = append(named, c.Key.StorageIndex())
 			}
 			for _, ch := range en.Chunks {
 				c, err := object.ParseReadCap(ch)
 				if err != nil {
 					return err
 				}
-				reachable[c.Key.StorageIndex()] = true
+				named = append(named, c.Key.StorageIndex())
 			}
 		}
 	}
+	w.mu.Lock()
+	for _, si := range named {
+		w.reachable[si] = true
+	}
+	w.mu.Unlock()
+	push(below...)
 	return nil
 }
 

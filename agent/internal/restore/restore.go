@@ -14,11 +14,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
+	"github.com/adefilippo83/redundanet/agent/internal/flight"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
@@ -232,6 +235,11 @@ type Report struct {
 type dest struct {
 	root *os.Root
 	base string // the folder's path, for messages
+
+	// The files being written now, each under the name it has until it
+	// is whole. See take.
+	mu      sync.Mutex
+	writing []os.FileInfo
 }
 
 func (d *dest) path(rel string) string { return filepath.Join(d.base, rel) }
@@ -285,10 +293,7 @@ func Restore(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, elem
 			return nil, err
 		}
 		defer root.Close()
-		if err := restoreDir(ctx, e, dir, &dest{root: root, base: target}, "", len(elems) == 0, opts, rep); err != nil {
-			return rep, err
-		}
-		return rep, nil
+		return restoreTree(ctx, e, dir, &dest{root: root, base: target}, len(elems) == 0, opts, rep)
 	}
 	root, err := os.OpenRoot(filepath.Dir(target))
 	if err != nil {
@@ -298,146 +303,178 @@ func Restore(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, elem
 	return rep, restoreEntry(ctx, e, entry, &dest{root: root, base: filepath.Dir(target)}, filepath.Base(target), opts, rep)
 }
 
-// restoreDir recreates a directory's entries under rel, a path inside the
-// destination. top says the directory is the snapshot's top, whose names
-// are whole folder paths.
-func restoreDir(ctx context.Context, e engine.Engine, d *snapshot.Directory, dst *dest, rel string, top bool, opts Options, rep *Report) error {
-	// Names that collide on a case-insensitive or normalizing target are
-	// detected before any write; one gets a suffix and is listed.
-	seen := map[string]bool{}
-	for i := range d.Entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		en := &d.Entries[i]
-		name, mapped := safeName(en)
-		name, ok := localName(name, top)
-		if !ok {
-			rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s: not a name a restore writes", en.NameString()))
-			continue
-		}
-		if seen[strings.ToLower(name)] {
-			name += ".restored-duplicate"
-			mapped = true
-		}
-		seen[strings.ToLower(name)] = true
-		if mapped {
-			rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s: restored as %s", en.NameString(), name))
-		}
-		p := filepath.Join(rel, name)
-		switch en.Kind {
-		case snapshot.KindDir:
-			if err := dst.root.MkdirAll(p, 0o755); err != nil {
-				rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s: %v", dst.path(p), err))
-				continue
-			}
-			sub, err := Directory(ctx, e, en.Cap)
-			if err != nil {
-				rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s: %v", dst.path(p), err))
-				continue
-			}
-			if err := restoreDir(ctx, e, sub, dst, p, false, opts, rep); err != nil {
-				return err
-			}
-			if en.Mtime != 0 {
-				t := time.Unix(0, en.Mtime)
-				_ = dst.root.Chtimes(p, t, t)
-			}
-			rep.Dirs++
-		case snapshot.KindSkipped:
-			rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s: not in the snapshot (%s)", en.NameString(), en.Reason))
-		default:
-			if err := restoreEntry(ctx, e, en, dst, p, opts, rep); err != nil {
-				if ctx.Err() != nil {
-					return err
-				}
-				rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s: %v", dst.path(p), err))
-			}
-		}
-	}
-	return nil
-}
+// restoring ends the name a file is written under until it is whole.
+const restoring = ".rn3-restoring"
 
 // restoreEntry writes one file or symlink at p, a path inside the
 // destination.
 func restoreEntry(ctx context.Context, e engine.Engine, en *snapshot.Entry, dst *dest, p string, opts Options, rep *Report) error {
-	if _, err := dst.root.Lstat(p); err == nil && !opts.Overwrite {
-		p += ".restored"
-		rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s exists: written as %s", en.NameString(), filepath.Base(p)))
+	wrote, n, err := writeEntry(ctx, e, en, dst, p, opts)
+	if wrote != p {
+		rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s exists: written as %s", en.NameString(), filepath.Base(wrote)))
 	}
-	switch en.Kind {
-	case snapshot.KindSymlink:
-		_ = dst.root.Remove(p)
-		if err := dst.root.Symlink(en.Target, p); err != nil {
-			if runtime.GOOS == "windows" {
-				return fmt.Errorf("symlink not created on this account: %w", err)
-			}
-			return err
-		}
-		rep.Symlinks++
-		return nil
-	case snapshot.KindFile:
-	default:
-		return fmt.Errorf("cannot restore a %s", en.Kind)
-	}
-	tmp := p + ".rn3-restoring"
-	// A symlink left under the temporary name is removed, never written
-	// through, even when it points inside the destination.
-	if fi, err := dst.root.Lstat(tmp); err == nil && !fi.Mode().IsRegular() {
-		if err := dst.root.Remove(tmp); err != nil {
-			return err
-		}
-	}
-	f, err := dst.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	ok := false
-	defer func() {
-		if !ok {
+	if en.Kind == snapshot.KindSymlink {
+		rep.Symlinks++
+		return nil
+	}
+	rep.Files++
+	rep.Bytes += n
+	return nil
+}
+
+// A restore writes several files at the same time, and two names of a
+// snapshot can be one file to the target: names that differ in case, or
+// in how an accent is written, on a disk that tells neither apart, and
+// the names of two folders that are one there. One file after the other,
+// the second found the first and was written beside it. Side by side the
+// second would be written into the first while that is half written. So
+// whatever is written holds its name for as long: the file it is written
+// to until it is whole is known by what the disk says it is, not by its
+// name, and what comes to a name that is held is written beside it, as
+// what comes to a name that exists is.
+
+// held is the file an entry is written to until it is whole, and what the
+// disk says that file is.
+type held struct {
+	f  *os.File
+	is os.FileInfo
+}
+
+// take settles where an entry that asks for p is written, and holds that
+// name: p; or p with ".restored" after it, when p exists and the restore
+// does not overwrite, or when another entry of this restore is being
+// written there. It answers the name, and the open and empty file the
+// entry is written to until it is whole. Whoever takes a name gives it
+// back with done or with drop.
+func (d *dest) take(p string, overwrite bool) (string, *held, error) {
+	for asked := p; ; p += ".restored" {
+		h, err := d.hold(p + restoring)
+		if err != nil {
+			return p, nil, err
+		}
+		if h == nil {
+			continue // another entry is being written there
+		}
+		// Looked at with the name held: an entry that was written there
+		// a moment ago is seen, and none is written there from now on.
+		if _, err := d.root.Lstat(p); err != nil || overwrite || p != asked {
+			return p, h, nil
+		}
+		d.drop(p, h)
+	}
+}
+
+// hold opens the file an entry is written to until it is whole, and
+// answers nil when another entry of this restore is being written to that
+// same file. A file left there by a restore that did not end is written
+// over.
+func (d *dest) hold(tmp string) (*held, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// A symlink left under the temporary name is removed, never written
+	// through, even when it points inside the destination.
+	if fi, err := d.root.Lstat(tmp); err == nil && !fi.Mode().IsRegular() {
+		if err := d.root.Remove(tmp); err != nil {
+			return nil, err
+		}
+	}
+	// Not emptied by the opening: it may be the one another entry is
+	// writing.
+	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	is, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	for _, other := range d.writing {
+		if os.SameFile(other, is) {
 			_ = f.Close()
-			_ = dst.root.Remove(tmp)
-		}
-	}()
-	var n int64
-	switch {
-	case en.Inline != nil || (en.Cap == "" && len(en.Chunks) == 0):
-		m, err := f.Write(en.Inline)
-		if err != nil {
-			return err
-		}
-		n = int64(m)
-	case en.Cap != "":
-		rc, err := object.ParseReadCap(en.Cap)
-		if err != nil {
-			return err
-		}
-		if err := get(ctx, e, rc, f, opts); err != nil {
-			return err
-		}
-		n = int64(rc.Size)
-	default:
-		for _, c := range en.Chunks {
-			rc, err := object.ParseReadCap(c)
-			if err != nil {
-				return err
-			}
-			if err := get(ctx, e, rc, f, opts); err != nil {
-				return err
-			}
-			n += int64(rc.Size)
+			return nil, nil
 		}
 	}
-	if n != en.Size {
-		return fmt.Errorf("restored %d bytes, the snapshot says %d", n, en.Size)
+	if err := f.Truncate(0); err != nil {
+		_ = f.Close()
+		return nil, err
 	}
-	if err := f.Close(); err != nil {
-		return err
+	d.writing = append(d.writing, is)
+	return &held{f, is}, nil
+}
+
+// leave closes a file and takes it out of those being written, after
+// change did what ends its writing: under the same lock as hold, so that
+// no other entry opens the file between the two.
+func (d *dest) leave(h *held, change func(closed error) error) error {
+	closed := h.f.Close()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	err := change(closed)
+	d.writing = slices.DeleteFunc(d.writing, func(other os.FileInfo) bool { return other == h.is })
+	return err
+}
+
+// done gives the file its name: the entry at p is whole.
+func (d *dest) done(p string, h *held) error {
+	return d.leave(h, func(closed error) error {
+		if closed == nil {
+			closed = d.root.Rename(p+restoring, p)
+		}
+		if closed != nil {
+			_ = d.root.Remove(p + restoring)
+		}
+		return closed
+	})
+}
+
+// drop removes the file: nothing was written at p, or not all of it.
+func (d *dest) drop(p string, h *held) {
+	_ = d.leave(h, func(error) error { return d.root.Remove(p + restoring) })
+}
+
+// writeEntry writes a file or a symlink at p, or beside it (see take),
+// and says where and how many bytes the file has. The file is written
+// under another name until it is whole.
+func writeEntry(ctx context.Context, e engine.Engine, en *snapshot.Entry, dst *dest, p string, opts Options) (string, int64, error) {
+	if en.Kind != snapshot.KindFile && en.Kind != snapshot.KindSymlink {
+		return p, 0, fmt.Errorf("cannot restore a %s", en.Kind)
 	}
-	if err := dst.root.Rename(tmp, p); err != nil {
-		return err
+	asked := p
+	p, h, err := dst.take(p, opts.Overwrite)
+	if err != nil && en.Kind == snapshot.KindSymlink {
+		// A name is held by a file beside it, and none could be made:
+		// most often the link's name is too long to have anything after
+		// it. The link is written without its name held, as it was.
+		p = asked
+		if _, err := dst.root.Lstat(p); err == nil && !opts.Overwrite {
+			p += ".restored"
+		}
+		return p, 0, symlink(dst, en.Target, p)
 	}
-	ok = true
+	if err != nil {
+		return p, 0, err
+	}
+	if en.Kind == snapshot.KindSymlink {
+		// The name is held for a link as for a file; the file that held
+		// it goes.
+		defer dst.drop(p, h)
+		return p, 0, symlink(dst, en.Target, p)
+	}
+	n, err := fill(ctx, e, en, h.f, opts)
+	if err == nil && n != en.Size {
+		err = fmt.Errorf("restored %d bytes, the snapshot says %d", n, en.Size)
+	}
+	if err != nil {
+		dst.drop(p, h)
+		return p, 0, err
+	}
+	if err := dst.done(p, h); err != nil {
+		return p, 0, err
+	}
 	if en.Mode != 0 {
 		_ = dst.root.Chmod(p, os.FileMode(en.Mode).Perm())
 	}
@@ -445,9 +482,46 @@ func restoreEntry(ctx context.Context, e engine.Engine, en *snapshot.Entry, dst 
 		t := time.Unix(0, en.Mtime)
 		_ = dst.root.Chtimes(p, t, t)
 	}
-	rep.Files++
-	rep.Bytes += n
+	return p, n, nil
+}
+
+// symlink writes a link at p, in the place of what is there.
+func symlink(dst *dest, target, p string) error {
+	_ = dst.root.Remove(p)
+	if err := dst.root.Symlink(target, p); err != nil {
+		if runtime.GOOS == "windows" {
+			return fmt.Errorf("symlink not created on this account: %w", err)
+		}
+		return err
+	}
 	return nil
+}
+
+// fill writes a file's bytes to w and says how many.
+func fill(ctx context.Context, e engine.Engine, en *snapshot.Entry, w io.Writer, opts Options) (int64, error) {
+	switch {
+	case en.Inline != nil || (en.Cap == "" && len(en.Chunks) == 0):
+		n, err := w.Write(en.Inline)
+		return int64(n), err
+	case en.Cap != "":
+		rc, err := object.ParseReadCap(en.Cap)
+		if err != nil {
+			return 0, err
+		}
+		return int64(rc.Size), get(ctx, e, rc, w, opts)
+	}
+	var n int64
+	for _, c := range en.Chunks {
+		rc, err := object.ParseReadCap(c)
+		if err != nil {
+			return n, err
+		}
+		if err := get(ctx, e, rc, w, opts); err != nil {
+			return n, err
+		}
+		n += int64(rc.Size)
+	}
+	return n, nil
 }
 
 // safeName maps a name the target cannot hold to an escaped form and says
@@ -529,27 +603,43 @@ func Verify(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, sampl
 	}
 	defer root.Close()
 	scratch := &dest{root: root, base: tmp}
-	var found []marked
-	opts := Options{Overwrite: true, Log: slog.Default(), Marked: func(rc object.ReadCap, h *engine.Health) { found = append(found, marked{rc, h}) }}
-	for i := 0; i < len(files) && v.Sampled < sample; i += step {
-		f := files[i]
+	// The sample is read back several files at the same time, as a
+	// restore reads them (see restoreTree), and told of in its order.
+	var picked []int
+	for i := 0; i < len(files) && len(picked) < sample; i += step {
+		picked = append(picked, i)
+	}
+	backs := make([]back, len(picked))
+	room := flight.NewRoom(filesAtOnce, bytesAtOnce)
+	var reading sync.WaitGroup
+	for k, i := range picked {
+		f := &files[i]
+		if !room.Enter(ctx, f.entry.Size) {
+			backs[k].err = ctx.Err()
+			continue
+		}
+		reading.Add(1)
+		go func() {
+			defer reading.Done()
+			defer room.Leave(f.entry.Size)
+			backs[k] = readBack(ctx, e, &f.entry, scratch, fmt.Sprintf("f%d", i), f.source)
+		}()
+	}
+	reading.Wait()
+	for k, i := range picked {
+		f, b := &files[i], backs[k]
 		v.Sampled++
-		name := fmt.Sprintf("f%d", i)
-		dst := filepath.Join(tmp, name)
-		rep := &Report{}
-		found = found[:0]
-		err := restoreEntry(ctx, e, &f.entry, scratch, name, opts, rep)
-		bringBack(ctx, e, v, found)
-		if err != nil {
-			v.Failed = append(v.Failed, f.path+": "+err.Error())
+		v.UnderToken += b.underToken
+		v.BroughtBack += b.broughtBack
+		if b.err != nil {
+			v.Failed = append(v.Failed, f.path+": "+b.err.Error())
 			continue
 		}
 		v.Verified++
 		v.Bytes += f.entry.Size
-		// The source, when it still looks like the snapshot's file.
-		if fi, err := os.Lstat(f.source); err == nil && fi.Mode().IsRegular() && fi.Size() == f.entry.Size && fi.ModTime().UnixNano() == f.entry.Mtime {
+		if b.unchanged {
 			v.Unchanged++
-			if same, err := sameContent(f.source, dst); err == nil && same {
+			if b.same {
 				v.Compared++
 			} else {
 				v.Failed = append(v.Failed, f.path+": differs from the unchanged source")
@@ -557,6 +647,38 @@ func Verify(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, sampl
 		}
 	}
 	return v, nil
+}
+
+// back is how reading one file back went.
+type back struct {
+	err                     error // it did not come back
+	unchanged               bool  // its source still looks like the snapshot's file
+	same                    bool  // and has the bytes that came back
+	underToken, broughtBack int   // see bringBack
+}
+
+// readBack is one file of a restore test: it restores the file into the
+// scratch directory under a name of its own, compares what came back with
+// the source when the source still looks like the snapshot's file, and
+// removes it.
+func readBack(ctx context.Context, e engine.Engine, en *snapshot.Entry, scratch *dest, name, source string) back {
+	var b back
+	var found []marked
+	opts := Options{Overwrite: true, Log: slog.Default(), Marked: func(rc object.ReadCap, h *engine.Health) { found = append(found, marked{rc, h}) }}
+	b.err = restoreEntry(ctx, e, en, scratch, name, opts, &Report{})
+	var tokens Verification
+	bringBack(ctx, e, &tokens, found)
+	b.underToken, b.broughtBack = tokens.UnderToken, tokens.BroughtBack
+	if b.err != nil {
+		return b
+	}
+	defer func() { _ = scratch.root.Remove(name) }()
+	if fi, err := os.Lstat(source); err == nil && fi.Mode().IsRegular() && fi.Size() == en.Size && fi.ModTime().UnixNano() == en.Mtime {
+		b.unchanged = true
+		same, err := sameContent(source, scratch.path(name))
+		b.same = err == nil && same
+	}
+	return b
 }
 
 type sampled struct {
