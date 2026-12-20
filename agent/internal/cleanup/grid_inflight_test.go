@@ -74,8 +74,17 @@ func TestSeveralFilesInFlightOnTheGrid(t *testing.T) {
 	if sent := res.Snapshot.Uploaded; sent < size-15*int64(len(twin)) || sent >= size-14*int64(len(twin)) {
 		t.Fatalf("%d bytes sent for files of %d with sixteen twins of %d", sent, size, len(twin))
 	}
+	// The set's folder is restored by its name, which is its path, so
+	// what is in it comes directly under the target. A restore of the
+	// whole snapshot makes a folder of that name instead, and where a path
+	// is not a name a folder can have, as on Windows, it writes another
+	// and lists that as an exception.
+	top, err := filepath.Abs(src)
+	if err != nil {
+		t.Fatal(err)
+	}
 	target := filepath.Join(t.TempDir(), "restored")
-	rep, err := restore.Restore(ctx, e, &res.Snapshot, nil, target, restore.Options{})
+	rep, err := restore.Restore(ctx, e, &res.Snapshot, []string{top}, target, restore.Options{})
 	if err != nil || rep.Files != int64(len(files)) || len(rep.Exceptions) != 0 {
 		t.Fatalf("the restore: %+v %v", rep, err)
 	}
@@ -84,21 +93,22 @@ func TestSeveralFilesInFlightOnTheGrid(t *testing.T) {
 		if err != nil || !fi.Mode().IsRegular() {
 			return err
 		}
+		rel, err := filepath.Rel(target, p)
+		if err != nil {
+			return err
+		}
 		got, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		// A restore of a snapshot puts the set's folder under its own
-		// path: the file is told by what follows the folder's name.
-		rel := filepath.ToSlash(p)
-		for name, want := range files {
-			if len(rel) > len(name) && rel[len(rel)-len(name)-1:] == "/"+name {
-				if !bytes.Equal(got, want) {
-					return fmt.Errorf("%s was restored with other bytes", name)
-				}
-				restored++
-			}
+		want, known := files[filepath.ToSlash(rel)]
+		switch {
+		case !known:
+			return fmt.Errorf("%s was restored and was not in the folder", rel)
+		case !bytes.Equal(got, want):
+			return fmt.Errorf("%s was restored with other bytes", rel)
 		}
+		restored++
 		return nil
 	})
 	if err != nil || restored != len(files) {
