@@ -134,10 +134,10 @@ func (e *Native) presence(ctx context.Context, si object.StorageIndex, servers [
 		wg.Add(1)
 		go func(s server) {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-			defer cancel()
+			cctx, end := e.within(ctx, s.Device)
 			start := time.Now()
 			pr, err := e.cfg.Client.Has(cctx, s.Device, e.cfg.Member, si)
+			end(err)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {

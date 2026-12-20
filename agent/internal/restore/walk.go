@@ -56,6 +56,7 @@ type WalkOptions struct {
 // changed, as Verify does. Among files equally long unread, the set this
 // test read least from goes first, so every set is read from.
 func Walk(ctx context.Context, e engine.Engine, db Records, snaps []*snapshot.Snapshot, o WalkOptions) (*Verification, error) {
+	ctx = withPatience(ctx, nil)
 	if o.Now == nil {
 		o.Now = time.Now
 	}

@@ -86,15 +86,90 @@ func (c *Collector) RecordTaskReport(peer identity.Peer, r *wire.TaskReport) {
 }
 
 // Schedule runs one tick: election, bookkeeping, new tasks, surplus hints.
+//
+// The table is read in the middle of it without the collector's lock
+// (placed), so what the tick decides on is the table as it was when the
+// reading began, while the tasks are as they are when it decides. One
+// thing follows from the two not being of one moment: a task that was
+// running when the reading began and is reported done before the tick
+// decides has an object that still looks short of shares, since the
+// census that shows them, if it is in, came after the reading began. The
+// tick does not offer that object again: a task that ended while the
+// table was read counts as running until the tick is over, and the next
+// tick sees the object as the census has it by then. One tick runs at a
+// time.
 func (c *Collector) Schedule(ctx context.Context) {
 	now := c.cfg.Now()
 	m := c.cfg.Manifest()
 	scheduler := c.electScheduler(ctx, m, now)
+	c.tick.Lock()
+	defer c.tick.Unlock()
+	settled, ranBefore, ok := c.beforeTheReading(now, m, scheduler)
+	if !ok {
+		return
+	}
+	comp, err := c.placed(now, m)
+	if err != nil {
+		c.log.Warn("placement not computed", "err", err)
+		return
+	}
+	objects, servers := comp.objects, comp.servers
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	running, err := c.runningTasks()
+	if err != nil {
+		c.log.Warn("tasks not read", "err", err)
+		return
+	}
+	if len(running) > 0 {
+		// The objects of the running tasks, found in one pass over the
+		// list: a table of every object, made for the few that have a
+		// task, cost every tick more than all the rest of it.
+		of := make(map[objectKey]*Object, len(running))
+		for _, t := range running {
+			of[t.key()] = nil
+		}
+		for i := range objects {
+			if _, has := of[objects[i].key()]; has {
+				of[objects[i].key()] = &objects[i]
+			}
+		}
+		for _, t := range running {
+			if o := of[t.key()]; o == nil || o.Placed || o.Tombstoned {
+				_, _ = c.pl.db.Exec(`UPDATE tasks SET state = 'done', outcome = 'the census shows the object placed', ended = ? WHERE id = ? AND state = 'running'`, now.Unix(), t.ID)
+			}
+		}
+	}
+	if scheduler != c.hubName(m) {
+		return
+	}
+	in := c.planInput(now, m, objects, servers)
+	in.settled = settled
+	still := make(map[uint64]bool, len(running))
+	for _, t := range running {
+		still[t.ID] = true
+	}
+	for _, t := range ranBefore {
+		if !still[t.ID] {
+			in.running[t.key()] = true
+		}
+	}
+	out := plan(in)
+	c.issue(now, m, out)
+	c.hintSurplus(now, objects, in)
+}
+
+// beforeTheReading is the part of a tick that comes before the table is
+// read: who schedules, the storage servers' days on the list, and the
+// tasks that have run out of time or lost their worker. It answers the
+// servers that are settled and the tasks running now, and false when
+// there is no manifest and so nothing to schedule.
+func (c *Collector) beforeTheReading(now time.Time, m *manifest.Manifest, scheduler string) (settled map[identity.Key]bool, running []runningTask, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.rep.scheduler = scheduler
 	if m == nil {
-		return
+		return nil, nil, false
 	}
 	// Noted on every tick, by a hub that is not scheduling too: the hub
 	// that takes over then knows the days as well.
@@ -110,34 +185,19 @@ func (c *Collector) Schedule(ctx context.Context) {
 		c.log.Warn("tasks not expired", "err", err)
 	}
 	c.closeLostTasks(now)
-	alive, servers := c.aliveServers(now, m)
-	enc, conv := encodingOfManifest(m)
-	objects, _, err := c.pl.compute(now, alive, servers, enc, conv)
-	if err != nil {
-		c.log.Warn("placement not computed", "err", err)
-		return
-	}
-	running, err := c.runningTasks()
+	// The tasks running now: the ones among them that end before the
+	// tick decides are the ones it leaves alone.
+	running, err = c.runningTasks()
 	if err != nil {
 		c.log.Warn("tasks not read", "err", err)
-		return
+		return nil, nil, false
 	}
-	byKey := map[objectKey]Object{}
-	for _, o := range objects {
-		byKey[o.key()] = o
-	}
-	for _, t := range running {
-		o, ok := byKey[t.key()]
-		if !ok || o.Placed || o.Tombstoned {
-			_, _ = c.pl.db.Exec(`UPDATE tasks SET state = 'done', outcome = 'the census shows the object placed', ended = ? WHERE id = ?`, now.Unix(), t.ID)
-		}
-	}
-	if scheduler != c.hubName(m) {
-		return
-	}
-	in := c.planInput(now, m, objects, servers)
-	in.settled = settled
-	out := plan(in)
+	return settled, running, true
+}
+
+// issue hands out the tasks of a plan, as many as a tick may. The caller
+// holds c.mu.
+func (c *Collector) issue(now time.Time, m *manifest.Manifest, out planOutput) {
 	issued := 0
 	for _, p := range out.tasks {
 		if issued == tasksPerTick {
@@ -179,7 +239,6 @@ func (c *Collector) Schedule(ctx context.Context) {
 		issued++
 		c.log.Info("repair task issued", "task", id, "si", short(objectID(t.StorageIndex)), "worker", t.Worker.Short(), "shares", len(t.Shares), "expires", t.Expires.UTC().Format(time.RFC3339))
 	}
-	c.hintSurplus(now, objects, in)
 }
 
 func objectID(si [16]byte) string {

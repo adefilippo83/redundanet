@@ -22,14 +22,23 @@ func largeTable(tb testing.TB, objects int) (*placement, map[identity.Key]bool) 
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() { _ = p.close() })
+	alive := map[identity.Key]bool{}
+	for _, d := range fillLargeTable(tb, p, objects) {
+		alive[d] = true
+	}
+	return p, alive
+}
+
+// fillLargeTable writes largeTable's rows into a table, and answers its
+// ten servers.
+func fillLargeTable(tb testing.TB, p *placement, objects int) []identity.Key {
+	tb.Helper()
 	key := func(label string, i int) identity.Key {
 		return identity.Key(sha256.Sum256([]byte(fmt.Sprint(label, i))))
 	}
-	alive := map[identity.Key]bool{}
 	var devices, owners []identity.Key
 	for i := 0; i < 10; i++ {
 		devices = append(devices, key("device", i))
-		alive[devices[i]] = true
 	}
 	for i := 0; i < 9; i++ {
 		owners = append(owners, key("owner", i))
@@ -67,7 +76,7 @@ func largeTable(tb testing.TB, objects int) (*placement, map[identity.Key]bool) 
 	if err := tx.Commit(); err != nil {
 		tb.Fatal(err)
 	}
-	return p, alive
+	return devices
 }
 
 // BenchmarkPlacement measures what a status costs the hub on a table of

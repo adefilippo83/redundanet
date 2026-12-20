@@ -831,6 +831,10 @@ func runAgent(args []string) error {
 			NoPath: func(peer identity.Key) bool {
 				e := current()
 				return e != nil && e.NoPath(peer)
+			},
+			Connected: func(peer identity.Key) bool {
+				e := current()
+				return e != nil && e.Connected(peer)
 			}})
 		if err != nil {
 			return err

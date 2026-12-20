@@ -153,6 +153,8 @@ type watched struct {
 	kind   string
 	req    shareproto.Request
 	writes int
+	blocks int // a put's blocks written whole
+	sent   int // bytes written of the block that is being written
 	turns  int
 	wrote  bool
 	got    int // bytes read so far
@@ -161,8 +163,10 @@ type watched struct {
 	gone              chan struct{} // closed when the read half is cancelled
 }
 
-// The first write of a stream is its request. Every write after it is a
-// block, and a read after a write waits for an answer.
+// The first write of a stream is its request. What is written after it is
+// a block, in pieces when it is a share's (see send in shareproto): the
+// step is the block's first piece. A read after a write waits for an
+// answer.
 func (s *watched) Write(p []byte) (int, error) {
 	if s.writes == 0 {
 		if len(p) > 4 && identity.UnmarshalLenient(p[4:], &s.req) == nil {
@@ -171,6 +175,13 @@ func (s *watched) Write(p []byte) (int, error) {
 				s.kind = kindHashes
 			}
 			s.w.saw(s.peer, s.kind)
+		}
+	} else if d := s.req.Descriptor; d != nil && s.blocks < d.Descriptor.Geometry().Segments() {
+		if s.sent == 0 {
+			s.w.meet(s.kind, fmt.Sprintf("block %d", s.blocks+1))
+		}
+		if s.sent += len(p); s.sent >= d.Descriptor.Geometry().BlockSize(s.blocks) {
+			s.blocks, s.sent = s.blocks+1, 0
 		}
 	} else {
 		s.w.meet(s.kind, fmt.Sprintf("block %d", s.writes))

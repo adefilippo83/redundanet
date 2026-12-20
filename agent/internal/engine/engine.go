@@ -33,7 +33,12 @@ var (
 	// server that was asked did not answer: the object may well be there,
 	// and the same read may pass a moment later. A read is tried once
 	// more before it ends so.
-	ErrUnreachable     = errors.New("a server that was asked did not answer")
+	ErrUnreachable = errors.New("a server that was asked did not answer")
+	// ErrOutOfReach comes with the error of a read that failed while a
+	// server was not asked, having been out of reach for a while: the
+	// object may well be there, on that server, and the same read may
+	// pass when the server, or this device's own network, is back.
+	ErrOutOfReach      = errors.New("a server has been out of reach")
 	ErrNotImplemented  = errors.New("engine: not in this phase")
 	ErrSize            = errors.New("engine: the reader did not deliver the announced size")
 	ErrRecentlyTouched = errors.New("engine: a server refused the delete token: the object was touched within the immunity")
@@ -163,8 +168,12 @@ type Config struct {
 	// not offered a share: each would wait for it and get nothing. It is
 	// asked again as soon as it has a connection. Optional.
 	NoPath func(identity.Key) bool
-	Log    *slog.Logger
-	Now    func() time.Time
+	// Connected says the transport has a connection to a server now.
+	// Only a connected server is held to be silent (see silent).
+	// Optional: without it every server counts as connected.
+	Connected func(identity.Key) bool
+	Log       *slog.Logger
+	Now       func() time.Time
 }
 
 // Native is the engine over the storage protocol.
@@ -177,6 +186,7 @@ type Native struct {
 	mu       sync.Mutex
 	refusals map[identity.Key]refusal       // see refused
 	answers  map[object.StorageIndex]answer // see answer
+	silences map[identity.Key]time.Time     // see silent
 }
 
 const labelRootKey = "redundanet/3/root/key"

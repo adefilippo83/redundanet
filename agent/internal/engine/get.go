@@ -55,6 +55,9 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 		if pres.Lost > 0 {
 			err = fmt.Errorf("%w: %w", err, ErrUnreachable)
 		}
+		if pres.Asked > pres.Answered+pres.Lost {
+			err = fmt.Errorf("%w: %w", err, ErrOutOfReach)
+		}
 		return nil, hl, nil, err
 	}
 	var all []uint8
@@ -100,9 +103,9 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			wg.Add(1)
 			go func(i int, s uint8) {
 				defer wg.Done()
-				cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-				defer cancel()
+				cctx, end := e.within(ctx, dev)
 				st, err := e.cfg.Client.OpenShare(cctx, dev, e.cfg.Member, si, s, 0, 0)
+				end(err)
 				if err != nil {
 					infos[i].err = err
 					return
@@ -114,9 +117,9 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			wg.Add(1)
 			go func(i int, s uint8) {
 				defer wg.Done()
-				cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-				defer cancel()
+				cctx, end := e.within(ctx, dev)
 				sd, hashes, err := e.cfg.Client.GetInfo(cctx, dev, e.cfg.Member, si, s)
+				end(err)
 				if i < ahead {
 					// Its hash list and its failure are the open
 					// request's; this one is for the descriptor.
@@ -161,9 +164,9 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			hs = hs[1:]
 		}
 		for _, h := range hs {
-			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
+			cctx, end := e.within(ctx, h.dev)
 			sd, _, err := e.cfg.Client.GetInfo(cctx, h.dev, e.cfg.Member, si, all[i])
-			cancel()
+			end(err)
 			if err != nil {
 				continue
 			}

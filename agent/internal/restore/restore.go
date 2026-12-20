@@ -7,6 +7,8 @@ package restore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/engine"
@@ -89,7 +92,7 @@ func Directory(ctx context.Context, e engine.Engine, capStr string) (*snapshot.D
 		return nil, err
 	}
 	var buf bytes.Buffer
-	if err := e.Get(ctx, rc, &buf, nil); err != nil {
+	if err := read(ctx, e, rc, &buf); err != nil {
 		return nil, err
 	}
 	return snapshot.DecodeDirectory(buf.Bytes())
@@ -186,7 +189,122 @@ func get(ctx context.Context, e engine.Engine, rc object.ReadCap, w io.Writer, o
 			}
 		})
 	}
-	return e.Get(ctx, rc, w, nil)
+	return read(ctx, e, rc, w)
+}
+
+// A restore that reads for an hour meets a network that is away for a
+// moment: the laptop slept, the Wi-Fi dropped. A read that failed then
+// says nothing of the object, and listed as an exception it was a file
+// the member had to restore again by hand. So a read that failed for
+// want of an answer is tried again after a pause, up to readPauses, and
+// only then is what it read an exception.
+//
+// The pauses are for a network that comes back. Where it does not, or
+// where an object's servers are gone for good, waiting again for every
+// file would stretch a restore by hours: once a read has used every pause
+// and still was not answered, nothing else of that restore is waited for.
+
+// readPauses is how long a read that failed for want of an answer waits
+// before each further try. A variable for the tests.
+var readPauses = []time.Duration{30 * time.Second, 2 * time.Minute, 5 * time.Minute}
+
+// patience is what one restore, or one restore test, has of it.
+type patience struct {
+	log *slog.Logger
+
+	mu   sync.Mutex
+	gone bool // a read used every pause and was not answered
+}
+
+type patienceKey struct{}
+
+// withPatience makes the reads under ctx wait for servers that give no
+// answer. Without it a read is tried once, as a listing for the page is.
+func withPatience(ctx context.Context, log *slog.Logger) context.Context {
+	if log == nil {
+		log = slog.Default()
+	}
+	return context.WithValue(ctx, patienceKey{}, &patience{log: log})
+}
+
+// again says whether a read that failed for want of an answer, try times
+// so far, is to be tried once more, after waiting its pause.
+func (p *patience) again(ctx context.Context, try int) bool {
+	p.mu.Lock()
+	if !p.gone && try >= len(readPauses) {
+		p.gone = true
+		p.log.Warn("the storage servers gave no answer after every wait; what they do not answer from here on is not waited for")
+	}
+	gone := p.gone
+	p.mu.Unlock()
+	if gone {
+		return false
+	}
+	p.log.Info("a read was not answered by the storage servers; trying again", "in", readPauses[try].String())
+	t := time.NewTimer(readPauses[try])
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// unanswered says a read failed while a server gave no answer, or was not
+// asked for being out of reach: the object may well be there.
+func unanswered(err error) bool {
+	return errors.Is(err, engine.ErrUnreachable) || errors.Is(err, engine.ErrOutOfReach)
+}
+
+// read reads an object into w, with the patience of ctx. A try that
+// failed part of the way leaves w as it was before it: w is a file or a
+// buffer, and anything else is read into once.
+func read(ctx context.Context, e engine.Engine, rc object.ReadCap, w io.Writer) error {
+	p, _ := ctx.Value(patienceKey{}).(*patience)
+	back := rewinder(w)
+	for try := 0; ; try++ {
+		err := e.Get(ctx, rc, w, nil)
+		if err == nil || p == nil || back == nil || !unanswered(err) || ctx.Err() != nil {
+			return err
+		}
+		if !p.again(ctx, try) {
+			if stopped := ctx.Err(); stopped != nil {
+				// Stopped while it waited: that is how it ended.
+				return stopped
+			}
+			return err
+		}
+		if back() != nil {
+			return err
+		}
+	}
+}
+
+// rewinder is what takes w back to where it is now, or nil when w is not
+// something that can be taken back.
+func rewinder(w io.Writer) func() error {
+	switch w := w.(type) {
+	case *os.File:
+		at, err := w.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return nil
+		}
+		return func() error {
+			if err := w.Truncate(at); err != nil {
+				return err
+			}
+			_, err := w.Seek(at, io.SeekStart)
+			return err
+		}
+	case *bytes.Buffer:
+		at := w.Len()
+		return func() error {
+			w.Truncate(at)
+			return nil
+		}
+	}
+	return nil
 }
 
 // marked is an object a restore test read back from the newest snapshot
@@ -276,6 +394,7 @@ func localName(name string, top bool) (string, bool) {
 // children; ownership and the set-user-ID, set-group-ID and sticky bits
 // are not restored.
 func Restore(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, elems []string, target string, opts Options) (*Report, error) {
+	ctx = withPatience(ctx, opts.Log)
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
@@ -310,11 +429,11 @@ const restoring = ".rn3-restoring"
 // destination.
 func restoreEntry(ctx context.Context, e engine.Engine, en *snapshot.Entry, dst *dest, p string, opts Options, rep *Report) error {
 	wrote, n, err := writeEntry(ctx, e, en, dst, p, opts)
-	if wrote != p {
-		rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s exists: written as %s", en.NameString(), filepath.Base(wrote)))
-	}
 	if err != nil {
 		return err
+	}
+	if wrote != p {
+		rep.Exceptions = append(rep.Exceptions, fmt.Sprintf("%s exists: written as %s", en.NameString(), filepath.Base(wrote)))
 	}
 	if en.Kind == snapshot.KindSymlink {
 		rep.Symlinks++
@@ -339,8 +458,12 @@ func restoreEntry(ctx context.Context, e engine.Engine, en *snapshot.Entry, dst 
 // held is the file an entry is written to until it is whole, and what the
 // disk says that file is.
 type held struct {
-	f  *os.File
-	is os.FileInfo
+	f   *os.File
+	is  os.FileInfo
+	tmp string // the name the file has until it is whole
+	// was is what the entry's own name was when it was taken: nil for
+	// nothing there. See settle.
+	was os.FileInfo
 }
 
 // take settles where an entry that asks for p is written, and holds that
@@ -348,23 +471,50 @@ type held struct {
 // does not overwrite, or when another entry of this restore is being
 // written there. It answers the name, and the open and empty file the
 // entry is written to until it is whole. Whoever takes a name gives it
-// back with done or with drop.
+// back with done, with link or with drop.
 func (d *dest) take(p string, overwrite bool) (string, *held, error) {
 	for asked := p; ; p += ".restored" {
 		h, err := d.hold(p + restoring)
 		if err != nil {
-			return p, nil, err
+			// The name with restoring after it is not one this disk
+			// takes: most often p is as long as a name may be. The file
+			// is written under a short name of its own in the same
+			// folder. Up to 3.0.73 such a file was not restored.
+			var second error
+			if h, second = d.hold(beside(p)); second != nil {
+				return p, nil, err
+			}
 		}
 		if h == nil {
 			continue // another entry is being written there
 		}
 		// Looked at with the name held: an entry that was written there
 		// a moment ago is seen, and none is written there from now on.
-		if _, err := d.root.Lstat(p); err != nil || overwrite || p != asked {
+		was, err := d.root.Lstat(p)
+		if errors.Is(err, syscall.ENAMETOOLONG) {
+			// A name the disk does not take at all, which is how a name
+			// with ".restored" after it can come out: said now, and
+			// not after the whole file was read for it.
+			d.drop(h)
+			return p, nil, err
+		}
+		if err != nil || overwrite || p != asked {
+			if err == nil {
+				h.was = was
+			}
 			return p, h, nil
 		}
-		d.drop(p, h)
+		d.drop(h)
 	}
+}
+
+// beside is the name a file is written under until it is whole when its
+// own name with restoring after it is not a name the disk takes: short,
+// in the same folder, and the same for the same name, so that a restore
+// of the same file writes over what a restore that did not end left.
+func beside(p string) string {
+	sum := sha256.Sum256([]byte(filepath.Base(p)))
+	return filepath.Join(filepath.Dir(p), ".rn3-"+hex.EncodeToString(sum[:12])+restoring)
 }
 
 // hold opens the file an entry is written to until it is whole, and
@@ -403,7 +553,7 @@ func (d *dest) hold(tmp string) (*held, error) {
 		return nil, err
 	}
 	d.writing = append(d.writing, is)
-	return &held{f, is}, nil
+	return &held{f: f, is: is, tmp: tmp}, nil
 }
 
 // leave closes a file and takes it out of those being written, after
@@ -418,22 +568,61 @@ func (d *dest) leave(h *held, change func(closed error) error) error {
 	return err
 }
 
-// done gives the file its name: the entry at p is whole.
-func (d *dest) done(p string, h *held) error {
-	return d.leave(h, func(closed error) error {
+// settle is where an entry that took p is written now that it is whole:
+// p, unless what is at p is no longer what was there when the name was
+// taken. Then something was written there meanwhile, and the entry goes
+// beside it, as one that comes to a name that exists does.
+//
+// The file an entry is written to holds its name against the other
+// entries of the restore only where the two would be written to the same
+// file. That is so for two names that are one to the disk, and not for a
+// name written under a short name of its own (see beside), whose other
+// spelling would be written to another file and then given the same
+// name, the one over the other. So the name is looked at again, here,
+// under the lock every entry of the restore is given its name under. The
+// caller holds that lock.
+func (d *dest) settle(p string, h *held) string {
+	for {
+		now, err := d.root.Lstat(p)
+		if err != nil || (h.was != nil && os.SameFile(h.was, now)) {
+			return p
+		}
+		// From here on it is a name of its own, to be free.
+		p, h = p+".restored", &held{}
+	}
+}
+
+// done gives the file its name, and says which: the entry at p is whole.
+func (d *dest) done(p string, h *held) (string, error) {
+	err := d.leave(h, func(closed error) error {
 		if closed == nil {
-			closed = d.root.Rename(p+restoring, p)
+			p = d.settle(p, h)
+			closed = d.root.Rename(h.tmp, p)
 		}
 		if closed != nil {
-			_ = d.root.Remove(p + restoring)
+			_ = d.root.Remove(h.tmp)
 		}
 		return closed
 	})
+	return p, err
 }
 
-// drop removes the file: nothing was written at p, or not all of it.
-func (d *dest) drop(p string, h *held) {
-	_ = d.leave(h, func(error) error { return d.root.Remove(p + restoring) })
+// link writes a symlink where a file would be given its name, and says
+// where: the name is held for a link as for a file, and the file that
+// held it goes.
+func (d *dest) link(p string, h *held, target string) (string, error) {
+	err := d.leave(h, func(error) error {
+		_ = d.root.Remove(h.tmp)
+		p = d.settle(p, h)
+		return symlink(d, target, p)
+	})
+	return p, err
+}
+
+// drop removes the file: nothing was written at its entry's name, or not
+// all of it.
+func (d *dest) drop(h *held) {
+	_ = d.leave(h, func(error) error { return d.root.Remove(h.tmp) })
 }
 
 // writeEntry writes a file or a symlink at p, or beside it (see take),
@@ -443,36 +632,23 @@ func writeEntry(ctx context.Context, e engine.Engine, en *snapshot.Entry, dst *d
 	if en.Kind != snapshot.KindFile && en.Kind != snapshot.KindSymlink {
 		return p, 0, fmt.Errorf("cannot restore a %s", en.Kind)
 	}
-	asked := p
 	p, h, err := dst.take(p, opts.Overwrite)
-	if err != nil && en.Kind == snapshot.KindSymlink {
-		// A name is held by a file beside it, and none could be made:
-		// most often the link's name is too long to have anything after
-		// it. The link is written without its name held, as it was.
-		p = asked
-		if _, err := dst.root.Lstat(p); err == nil && !opts.Overwrite {
-			p += ".restored"
-		}
-		return p, 0, symlink(dst, en.Target, p)
-	}
 	if err != nil {
 		return p, 0, err
 	}
 	if en.Kind == snapshot.KindSymlink {
-		// The name is held for a link as for a file; the file that held
-		// it goes.
-		defer dst.drop(p, h)
-		return p, 0, symlink(dst, en.Target, p)
+		p, err := dst.link(p, h, en.Target)
+		return p, 0, err
 	}
 	n, err := fill(ctx, e, en, h.f, opts)
 	if err == nil && n != en.Size {
 		err = fmt.Errorf("restored %d bytes, the snapshot says %d", n, en.Size)
 	}
 	if err != nil {
-		dst.drop(p, h)
+		dst.drop(h)
 		return p, 0, err
 	}
-	if err := dst.done(p, h); err != nil {
+	if p, err = dst.done(p, h); err != nil {
 		return p, 0, err
 	}
 	if en.Mode != 0 {
@@ -579,6 +755,7 @@ type Verification struct {
 // directory and compares each with its source when the source is
 // unchanged. Every read verifies against the capability's key on its own.
 func Verify(ctx context.Context, e engine.Engine, snap *snapshot.Snapshot, sample int, now time.Time) (*Verification, error) {
+	ctx = withPatience(ctx, nil)
 	v := &Verification{At: now, Snapshot: snap.ID, SnapshotAt: snap.Started, Tested: 1}
 	var files []sampled
 	if err := collect(ctx, e, snap.Top, "", &files, sample*8); err != nil {

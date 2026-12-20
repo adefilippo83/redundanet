@@ -89,6 +89,15 @@ type Collector struct {
 	log  *slog.Logger
 	tmpl *template.Template
 
+	// tick is held for a whole scheduling tick, and pass while the table
+	// is read for a computation: see placed. Where more than one is
+	// held they are taken in this order: tick, pass, mu.
+	tick sync.Mutex
+	pass sync.Mutex
+	// reads, when set, is called while the table is read off the lock,
+	// before the first row is: for the tests.
+	reads func()
+
 	mu      sync.Mutex
 	entries map[identity.Key]*entry
 	pl      *placement // the placement table, from the share census
@@ -156,6 +165,11 @@ func (c *Collector) Close() error {
 	if next != nil {
 		<-next
 	}
+	// So is a tick, and a computation that reads the table off the lock.
+	c.tick.Lock()
+	defer c.tick.Unlock()
+	c.pass.Lock()
+	defer c.pass.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.pl.close()
@@ -203,13 +217,81 @@ func (c *Collector) RecordShares(peer identity.Peer, sc *wire.ShareCensus) {
 // nothing changed, and not the caller's to change; the summary is the
 // caller's own.
 func (c *Collector) Objects() ([]Object, *Grid, error) {
-	now := c.cfg.Now()
-	m := c.cfg.Manifest()
+	comp, err := c.placed(c.cfg.Now(), c.cfg.Manifest())
+	if err != nil {
+		return nil, nil, err
+	}
+	return comp.objects, comp.grid.copyOf(), nil
+}
+
+// placed answers the computation that stands for now, and makes one when
+// none does. The caller holds none of the collector's locks.
+//
+// Making one reads every share the table holds, which is seconds on a
+// large network, and under the collector's lock those were seconds in
+// which no heartbeat, no census and no report of a task was taken: up to
+// 3.0.73 the lock was held throughout. Now the table is read off the
+// lock, by a connection of its own (reading). The lock is held to take
+// the counts of what was written and to begin the reading, both of the
+// same table, and once more to keep what was computed; in between, the
+// table goes on being written and the reading does not see it.
+//
+// So a computation can be of a table a few seconds older than the one in
+// force when it is used. That is what it always was to those who sent
+// what arrived meanwhile, since they waited for the lock; what is new is
+// that the collector's own records are then ahead of it, and Schedule
+// says what it does about that. A computation read while something was
+// written is kept under the counts it was read at: whoever asks next
+// reads the table again.
+//
+// One computation is made at a time. Whoever asks meanwhile waits for it,
+// and has it if nothing was written since.
+//
+// A table kept in memory has one connection and is read under the lock.
+func (c *Collector) placed(now time.Time, m *manifest.Manifest) (*computed, error) {
+	c.pass.Lock()
+	defer c.pass.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	p := c.pl
 	alive, servers := c.aliveServers(now, m)
 	enc, conv := encodingOfManifest(m)
-	return c.pl.compute(now, alive, servers, enc, conv)
+	want, err := p.wanted(now, alive, servers, enc, conv)
+	if err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
+	if kept := p.kept(want, now); kept != nil {
+		c.mu.Unlock()
+		return kept, nil
+	}
+	// The one before is let go before the next is made: both at once
+	// are twice the memory.
+	p.last = nil
+	p.passes++
+	if p.rd == nil {
+		defer c.mu.Unlock()
+		reached, err := p.read(p.db, want, now, alive, servers, enc, conv)
+		if err != nil {
+			return nil, err
+		}
+		return want, p.keep(want, reached)
+	}
+	tx, err := p.reading()
+	c.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if c.reads != nil {
+		c.reads()
+	}
+	reached, err := p.read(tx, want, now, alive, servers, enc, conv)
+	_ = tx.Rollback()
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return want, p.keep(want, reached)
 }
 
 // encodingOfManifest is the manifest's encoding and transition, zero
@@ -504,13 +586,19 @@ type Member struct {
 func (c *Collector) Status() Status {
 	now := c.cfg.Now()
 	m := c.cfg.Manifest()
+	// Before the lock: the table is read without it.
+	comp, err := c.placed(now, m)
+	if err != nil {
+		c.log.Warn("placement not computed", "err", err)
+		comp = nil
+	}
 	c.mu.Lock()
 	live := c.cfg.Live
 	entries := make(map[identity.Key]entry, len(c.entries))
 	for k, e := range c.entries {
 		entries[k] = *e
 	}
-	enc, conv := encodingOfManifest(m)
+	_, conv := encodingOfManifest(m)
 	var old *manifest.Encoding
 	counting := false
 	if conv != nil {
@@ -520,14 +608,15 @@ func (c *Collector) Status() Status {
 			counting = true
 		}
 	}
-	alive, servers := c.aliveServers(now, m)
-	objects, grid, err := c.pl.compute(now, alive, servers, enc, conv)
-	if err != nil {
-		c.log.Warn("placement not computed", "err", err)
+	var objects []Object
+	var grid *Grid
+	servers := 0
+	if comp != nil {
+		objects, grid, servers = comp.objects, comp.grid.copyOf(), comp.servers
 	}
-	// After the placement: the usage is then summed in the same reading
-	// of the table.
-	usedBytes, oldBytes, usedObjects, oldObjects, usedData, err := c.pl.usageWithData(old, counting)
+	// The usage is the computation's own: summed in the same reading of
+	// the table as its objects.
+	usedBytes, oldBytes, usedObjects, oldObjects, usedData, err := c.pl.usageWithData(comp, old, counting)
 	if err != nil {
 		c.log.Warn("usage not computed", "err", err)
 	}

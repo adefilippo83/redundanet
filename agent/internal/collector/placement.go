@@ -2,6 +2,7 @@ package collector
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"fmt"
 	"sort"
@@ -31,6 +32,11 @@ const (
 
 type placement struct {
 	db *sql.DB
+	// rd is a second connection to the same file, which only reads: a
+	// computation reads the table through it without the collector's
+	// lock, see reading. Nil for a table kept in memory, which has one
+	// connection.
+	rd *sql.DB
 	// writes counts what this program wrote into the tables a computation
 	// reads, and last is the last computation with what it was made for:
 	// see computed. Both are the collector's, under its lock.
@@ -115,7 +121,24 @@ func openPlacement(path string) (*placement, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("collector: placement table: %w", err)
 	}
-	return &placement{db: db, arriving: map[identity.Key]*arrivingTombstones{}}, nil
+	p := &placement{db: db, arriving: map[identity.Key]*arrivingTombstones{}}
+	if path != "" {
+		// The file is in WAL mode by now, which is what lets this
+		// connection read the table as it was while the other writes.
+		rd, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+		if err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("collector: placement table: the reading connection: %w", err)
+		}
+		rd.SetMaxOpenConns(1)
+		if err := rd.Ping(); err != nil {
+			_ = rd.Close()
+			_ = db.Close()
+			return nil, fmt.Errorf("collector: placement table: the reading connection: %w", err)
+		}
+		p.rd = rd
+	}
+	return p, nil
 }
 
 // widenPlacement brings a table file from before objects were keyed by
@@ -201,7 +224,34 @@ func widenPlacement(db *sql.DB) error {
 	return tx.Commit()
 }
 
-func (p *placement) close() error { return p.db.Close() }
+func (p *placement) close() error {
+	if p.rd != nil {
+		_ = p.rd.Close()
+	}
+	return p.db.Close()
+}
+
+// reading begins a reading of the table as it is at this moment, on the
+// connection that only reads: what is written to the table from here on
+// is not in it, however long the reading takes. It is called with the
+// collector's lock, right after the counts of what was written were
+// taken (wanted), so that the reading is of the table those counts are
+// of; what reads through it needs no lock. The caller ends it.
+func (p *placement) reading() (*sql.Tx, error) {
+	tx, err := p.rd.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	// The database fixes what a reading sees at its first statement
+	// that reads, not where it begins: one is made here, of the smallest
+	// table.
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM listed`).Scan(&n); err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
 
 // apply records a chunk of a storage node's share census. A chunk since
 // generation zero under a new generation replaces what the table held for
@@ -644,7 +694,30 @@ func (g *Grid) copyOf() *Grid {
 // stands: see computed. The objects it answers are not the caller's to
 // change.
 func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers int, enc manifest.Encoding, conv *manifest.Transition) ([]Object, *Grid, error) {
-	want := computed{alive: counts(alive), servers: servers, enc: enc}
+	want, err := p.wanted(now, alive, servers, enc, conv)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c := p.kept(want, now); c != nil {
+		return c.objects, c.grid.copyOf(), nil
+	}
+	p.last = nil
+	p.passes++
+	reached, err := p.read(p.db, want, now, alive, servers, enc, conv)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := p.keep(want, reached); err != nil {
+		return nil, nil, err
+	}
+	return want.objects, want.grid.copyOf(), nil
+}
+
+// wanted is what a computation would be made for now: the servers that
+// count, the encoding, and the three counts of what was written to the
+// table. Called with the collector's lock.
+func (p *placement) wanted(now time.Time, alive map[identity.Key]bool, servers int, enc manifest.Encoding, conv *manifest.Transition) (*computed, error) {
+	want := &computed{alive: counts(alive), servers: servers, enc: enc}
 	if conv != nil {
 		want.conv, want.hasConv = *conv, true
 		if d, err := conv.DeadlineTime(); err == nil && !now.Before(d) {
@@ -653,22 +726,41 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 	}
 	var err error
 	if want.written, err = p.stamp(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	return want, nil
+}
+
+// kept is the last computation when it stands for what is wanted now,
+// nil otherwise: see computed. Called with the collector's lock.
+func (p *placement) kept(want *computed, now time.Time) *computed {
 	if c := p.last; c != nil && c.written == want.written && c.alive == want.alive && c.servers == want.servers &&
 		c.enc == want.enc && c.hasConv == want.hasConv && c.conv == want.conv && c.counting == want.counting &&
 		!now.Before(c.at) && (c.until.IsZero() || now.Before(c.until)) {
-		return c.objects, c.grid.copyOf(), nil
+		return c
 	}
-	p.last = nil
-	p.passes++
+	return nil
+}
+
+// querier is what a computation reads the tables through: the table's own
+// connection, or a reading of its own that began when want was made.
+type querier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+// read reads the tables through q and classifies every object into want.
+// It writes nothing and touches nothing of the placement but the tables,
+// so it needs the collector's lock only where q is the table's own
+// connection. It answers the objects that reached their placement and are
+// not noted as having: keep notes them.
+func (p *placement) read(q querier, want *computed, now time.Time, alive map[identity.Key]bool, servers int, enc manifest.Encoding, conv *manifest.Transition) ([]objectKey, error) {
 
 	// Every share, in the order the table has them, which costs the
 	// database no sorting: the objects are put in order here. A row of a
 	// server that does not count is kept for the usage and marked.
-	rows, err := p.db.Query(`SELECT device, si, n, owner, size, k, nn, dhash FROM shares`)
+	rows, err := q.Query(`SELECT device, si, n, owner, size, k, nn, dhash FROM shares`)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	type row struct {
 		device identity.Key
@@ -687,7 +779,7 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		var n int
 		if err := rows.Scan(&dev, &si, &n, &owner, &r.size, &r.k, &r.nn, &dhash); err != nil {
 			rows.Close()
-			return nil, nil, err
+			return nil, err
 		}
 		copy(r.device[:], dev)
 		copy(r.owner[:], owner)
@@ -703,7 +795,7 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	// The objects by storage index and owner, and each one's shares by
 	// number and server: the order the database gave them in when it was
@@ -754,15 +846,15 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		dhash  [32]byte
 	}
 	tomb := map[objectKey][]tombRow{}
-	rows, err = p.db.Query(`SELECT device, si, owner, dhash FROM tombstones`)
+	rows, err = q.Query(`SELECT device, si, owner, dhash FROM tombstones`)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for rows.Next() {
 		var dev, si, owner, dhash sql.RawBytes
 		if err := rows.Scan(&dev, &si, &owner, &dhash); err != nil {
 			rows.Close()
-			return nil, nil, err
+			return nil, err
 		}
 		var t tombRow
 		copy(t.device[:], dev)
@@ -782,15 +874,15 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	history := map[objectKey]struct {
 		lastChange int64
 		reached    bool
 	}{}
-	rows, err = p.db.Query(`SELECT owner, si, last_change, reached FROM objects_owned`)
+	rows, err = q.Query(`SELECT owner, si, last_change, reached FROM objects_owned`)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for rows.Next() {
 		var owner, si sql.RawBytes
@@ -800,7 +892,7 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 		}
 		if err := rows.Scan(&owner, &si, &h.lastChange, &h.reached); err != nil {
 			rows.Close()
-			return nil, nil, err
+			return nil, err
 		}
 		var key objectKey
 		copy(key.Owner[:], owner)
@@ -809,7 +901,7 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	g := &Grid{Servers: servers, Copies: map[string]int{}}
@@ -960,29 +1052,49 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 			}
 		}
 	}
+	want.at, want.until, want.objects, want.grid, want.usage = now, until, objects, *g, usage
+	return reachedNow, nil
+}
+
+// keep notes the objects a computation found placed for the first time,
+// and keeps the computation as the last one. Called with the collector's
+// lock.
+//
+// A computation made through a reading of its own was read while the
+// table went on being written: it is kept under the counts it was read
+// at, so it stands only if nothing was written since, and the next
+// asking reads the table again otherwise.
+func (p *placement) keep(c *computed, reachedNow []objectKey) error {
+	current, err := p.stamp()
+	if err != nil {
+		return err
+	}
 	if len(reachedNow) > 0 {
 		tx, err := p.db.Begin()
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		for _, key := range reachedNow {
 			if _, err := tx.Exec(`UPDATE objects_owned SET reached = 1 WHERE owner = ? AND si = ?`, key.Owner[:], key.StorageIndex[:]); err != nil {
 				_ = tx.Rollback()
-				return nil, nil, err
+				return err
 			}
 		}
 		if err := tx.Commit(); err != nil {
-			return nil, nil, err
+			return err
 		}
 		// What was just written is in the objects already: the count is
-		// taken after it, so that this computation stands.
-		if want.written, err = p.stamp(); err != nil {
-			return nil, nil, err
+		// taken after it, so that this computation stands. Not so when
+		// something else was written while it was read: the count it
+		// was read at is the one it is kept under.
+		if current == c.written {
+			if c.written, err = p.stamp(); err != nil {
+				return err
+			}
 		}
 	}
-	want.at, want.until, want.objects, want.grid, want.usage = now, until, objects, *g, usage
-	p.last = &want
-	return objects, g.copyOf(), nil
+	p.last = c
+	return nil
 }
 
 // usage sums what every storage node accounts to each owner, and the
@@ -995,14 +1107,15 @@ func (p *placement) compute(now time.Time, alive map[identity.Key]bool, servers 
 // The sums are the last computation's while the table is as it was then,
 // and asked of the database otherwise.
 func (p *placement) usage(old *manifest.Encoding, counting bool) (bytes, oldBytes map[identity.Key]int64, objects, oldObjects map[identity.Key]int, err error) {
-	bytes, oldBytes, objects, oldObjects, _, err = p.usageWithData(old, counting)
+	bytes, oldBytes, objects, oldObjects, _, err = p.usageWithData(nil, old, counting)
 	return bytes, oldBytes, objects, oldObjects, err
 }
 
 // usageWithData is usage, in the same reading, and the data those bytes
 // hold per owner: each encoding's share bytes times its k over its n, the
-// measure an allocation is in.
-func (p *placement) usageWithData(old *manifest.Encoding, counting bool) (bytes, oldBytes map[identity.Key]int64, objects, oldObjects map[identity.Key]int, data map[identity.Key]int64, err error) {
+// measure an allocation is in. With a computation, of, the sums are that
+// computation's: of the reading of the table its objects are of.
+func (p *placement) usageWithData(of *computed, old *manifest.Encoding, counting bool) (bytes, oldBytes map[identity.Key]int64, objects, oldObjects map[identity.Key]int, data map[identity.Key]int64, err error) {
 	bytes, oldBytes, objects, oldObjects, data = map[identity.Key]int64{}, map[identity.Key]int64{}, map[identity.Key]int{}, map[identity.Key]int{}, map[identity.Key]int64{}
 	add := func(key identity.Key, k, nn int, b int64, n int) {
 		objects[key] += n
@@ -1017,6 +1130,12 @@ func (p *placement) usageWithData(old *manifest.Encoding, counting bool) (bytes,
 		if nn > 0 {
 			data[key] += b * int64(k) / int64(nn)
 		}
+	}
+	if of != nil {
+		for u, sum := range of.usage {
+			add(u.owner, u.k, u.nn, sum.bytes, sum.objects)
+		}
+		return bytes, oldBytes, objects, oldObjects, data, nil
 	}
 	if c := p.last; c != nil {
 		if now, err := p.stamp(); err == nil && c.written == now {

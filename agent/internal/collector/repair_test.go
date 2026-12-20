@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -53,8 +54,10 @@ func newSchedulerWorld(t *testing.T, hubs []manifest.Hub, fetch func(ctx context
 		Storage: []manifest.StorageDevice{{Member: "alice", Device: falcon, Name: "falcon"}, {Member: "alice", Device: spare, Name: "spare"}, {Member: "bob", Device: third, Name: "third"}}}
 	w := &world{now: time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)}
 	sw := &schedulerWorld{world: w, signer: signer, m: m}
+	// The table is on a file, as a hub's is: see newWorldWith.
 	c, err := New(Config{Device: signer.ID(), Signer: signer, Manifest: func() *manifest.Manifest { return m }, Fetch: fetch,
-		Started: w.now.Add(-time.Hour), Now: func() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.now }})
+		Placement: filepath.Join(t.TempDir(), "placement.sqlite"),
+		Started:   w.now.Add(-time.Hour), Now: func() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.now }})
 	if err != nil {
 		t.Fatal(err)
 	}
