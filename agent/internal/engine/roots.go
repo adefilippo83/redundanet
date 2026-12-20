@@ -89,9 +89,10 @@ func (e *Native) PutRoot(ctx context.Context, root Root) (uint64, error) {
 		wg.Add(1)
 		go func(s server) {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-			defer cancel()
-			if err := e.cfg.Client.PutRoot(cctx, s.Device, env); err != nil {
+			cctx, end := e.within(ctx, s.Device)
+			err := e.cfg.Client.PutRoot(cctx, s.Device, env)
+			end(err)
+			if err != nil {
 				e.log.Info("root not stored", "server", s.Device.Short(), "version", v, "err", err)
 				return
 			}
@@ -127,9 +128,9 @@ func (e *Native) GetRoots(ctx context.Context, member identity.Key) (*Roots, err
 		wg.Add(1)
 		go func(s server) {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-			defer cancel()
+			cctx, end := e.within(ctx, s.Device)
 			envs, err := e.cfg.Client.GetRoots(cctx, s.Device, member)
+			end(err)
 			if err != nil {
 				return
 			}
@@ -190,9 +191,9 @@ func (e *Native) Usage(ctx context.Context) (Usage, error) {
 		wg.Add(1)
 		go func(s server) {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-			defer cancel()
+			cctx, end := e.within(ctx, s.Device)
 			n, err := e.cfg.Client.Usage(cctx, s.Device)
+			end(err)
 			if err != nil {
 				e.log.Info("usage not answered", "server", s.Device.Short(), "err", err)
 				return

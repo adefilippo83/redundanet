@@ -55,6 +55,9 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 		if pres.Lost > 0 {
 			err = fmt.Errorf("%w: %w", err, ErrUnreachable)
 		}
+		if pres.Asked > pres.Answered+pres.Lost {
+			err = fmt.Errorf("%w: %w", err, ErrOutOfReach)
+		}
 		return nil, hl, nil, err
 	}
 	var all []uint8
@@ -84,6 +87,9 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 		hashes []object.Hash
 		opened *shareproto.ShareStream
 		err    error
+		// asked is the failure of a request for the descriptor alone,
+		// beside one that opened the share.
+		asked error
 	}
 	infos := make([]info, len(all))
 	ahead := 0
@@ -100,9 +106,9 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			wg.Add(1)
 			go func(i int, s uint8) {
 				defer wg.Done()
-				cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-				defer cancel()
+				cctx, end := e.within(ctx, dev)
 				st, err := e.cfg.Client.OpenShare(cctx, dev, e.cfg.Member, si, s, 0, 0)
+				end(err)
 				if err != nil {
 					infos[i].err = err
 					return
@@ -114,15 +120,16 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			wg.Add(1)
 			go func(i int, s uint8) {
 				defer wg.Done()
-				cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-				defer cancel()
+				cctx, end := e.within(ctx, dev)
 				sd, hashes, err := e.cfg.Client.GetInfo(cctx, dev, e.cfg.Member, si, s)
+				end(err)
 				if i < ahead {
 					// Its hash list and its failure are the open
 					// request's; this one is for the descriptor.
 					if err == nil {
 						infos[i].sd = sd
 					}
+					infos[i].asked = err
 					return
 				}
 				infos[i].sd, infos[i].hashes, infos[i].err = sd, hashes, err
@@ -153,6 +160,12 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			break
 		}
 	}
+	// failed is what the requests that could have brought the descriptor
+	// failed with.
+	var failed []error
+	for i := range infos {
+		failed = append(failed, infos[i].err, infos[i].asked)
+	}
 	// None of them gave the descriptor the capability names: the holders
 	// that were not asked for it are, one at a time, which is rare enough.
 	for i := 0; desc == nil && i < len(all); i++ {
@@ -161,10 +174,11 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			hs = hs[1:]
 		}
 		for _, h := range hs {
-			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
+			cctx, end := e.within(ctx, h.dev)
 			sd, _, err := e.cfg.Client.GetInfo(cctx, h.dev, e.cfg.Member, si, all[i])
-			cancel()
+			end(err)
 			if err != nil {
+				failed = append(failed, err)
 				continue
 			}
 			if desc = described(sd); desc != nil {
@@ -174,6 +188,13 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 	}
 	if desc == nil {
 		release()
+		// The servers said what they hold and the way to one of them
+		// failed before the descriptor came, as it does when the network
+		// goes between the two: asked again it may come. A descriptor
+		// that every server answered without is not there.
+		if lostPath(failed) {
+			return nil, hl, nil, fmt.Errorf("%w: %w", errNoDescriptor, ErrUnreachable)
+		}
 		return nil, hl, nil, errNoDescriptor
 	}
 	var sources []shareproto.Source

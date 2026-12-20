@@ -308,6 +308,22 @@ func (e *Endpoint) NoPath(peer identity.Key) bool {
 	return s.noPath()
 }
 
+// Connected reports whether this endpoint has a connection to the peer
+// now. A caller that found a server silent holds it so only while it is
+// connected: without a connection the server is being reached again, and
+// OpenStream's wait for that is the one to have.
+func (e *Endpoint) Connected(peer identity.Key) bool {
+	if peer == e.cfg.Device {
+		return true
+	}
+	s := e.session(peer, false)
+	if s == nil {
+		return false
+	}
+	conn, _ := s.best()
+	return conn != nil
+}
+
 // OpenStream opens a stream to peer on the best live path, waiting for a
 // connection first: up to the context's deadline for a peer that was
 // connected until a moment ago or was only just asked for, and a short

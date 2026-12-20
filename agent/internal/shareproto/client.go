@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
@@ -16,10 +17,28 @@ import (
 type Opener func(ctx context.Context, peer identity.Key) (wire.Stream, string, error)
 
 // Client speaks the protocol to storage servers.
-type Client struct{ open Opener }
+type Client struct {
+	open Opener
+	// Stall is how long a share being stored waits for a server that
+	// takes none of its bytes, or says nothing of them once they are
+	// sent, before the share is given up. It bounds a wait, not a share:
+	// a slow link that still delivers is not cut. Zero waits without end.
+	Stall time.Duration
+}
+
+// stall is what a new client waits: long, since all it is for is to end a
+// wait that had no end, on a server whose connection lives while it does
+// nothing.
+const stall = 2 * time.Minute
 
 // NewClient wraps an opener.
-func NewClient(open Opener) *Client { return &Client{open: open} }
+func NewClient(open Opener) *Client { return &Client{open: open, Stall: stall} }
+
+// ErrSilent comes with the error of a request that a server took and did
+// not answer in its time, or of a share whose bytes a server stopped
+// taking: the server is connected and says nothing. A request that found
+// no connection to its server does not end so.
+var ErrSilent = errors.New("the server took the request and did not answer")
 
 // PathLocal is the path to this device's own server: in process.
 const PathLocal = "local"
@@ -49,20 +68,14 @@ func done(st wire.Stream) {
 	_ = st.Close()
 }
 
+// exchange sends a request and reads its answer. The answer to every
+// request is small and a server gives it at once, so the wait for it ends
+// with the context: a stream's read does not end with a context by
+// itself, and a server that took a request and never answered held
+// whoever asked for as long as the connection lived. Up to 3.0.73 that
+// was so for every request but a read's, the question of what a server
+// holds among them, which every read and every store begins with.
 func (c *Client) exchange(ctx context.Context, peer identity.Key, req *Request) (wire.Stream, *Response, error) {
-	return c.ask(ctx, peer, req, false)
-}
-
-// read is exchange for a request that reads a share. Its answer is small
-// and a server gives it at once, so the wait for it ends with the
-// context: a stream's read does not end with a context by itself, and a
-// server that took the request and never answered held the reader for as
-// long as the connection lived.
-func (c *Client) read(ctx context.Context, peer identity.Key, req *Request) (wire.Stream, *Response, error) {
-	return c.ask(ctx, peer, req, true)
-}
-
-func (c *Client) ask(ctx context.Context, peer identity.Key, req *Request, within bool) (wire.Stream, *Response, error) {
 	st, _, err := c.open(ctx, peer)
 	if err != nil {
 		return nil, nil, err
@@ -73,16 +86,15 @@ func (c *Client) ask(ctx context.Context, peer identity.Key, req *Request, withi
 		return nil, nil, err
 	}
 	var resp Response
-	if within {
-		stop := context.AfterFunc(ctx, func() { st.CancelRead(1) })
-		err = readMsg(st, &resp)
-		if !stop() {
-			// The context has cut the stream: nothing more is read
-			// from it, whether the answer had arrived or not.
-			err = ctx.Err()
+	stop := context.AfterFunc(ctx, func() { st.CancelRead(1) })
+	err = readMsg(st, &resp)
+	if !stop() {
+		// The context has cut the stream: nothing more is read from it,
+		// whether the answer had arrived or not. When it is the
+		// request's time that ran out, the server was silent.
+		if err = ctx.Err(); errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: %w", ErrSilent, err)
 		}
-	} else {
-		err = readMsg(st, &resp)
 	}
 	if err != nil {
 		st.CancelRead(1)
@@ -95,6 +107,67 @@ func (c *Client) ask(ctx context.Context, peer identity.Key, req *Request, withi
 		return nil, nil, &StatusError{Status: resp.Status, Message: resp.Message}
 	}
 	return st, &resp, nil
+}
+
+// piece is how much of a block is written to a stream in one go when the
+// wait for the server is bounded: the bound is on a piece, so that it is
+// a bound on the server taking nothing, not on a block, which a slow link
+// carries in its own time.
+const piece = 16 << 10
+
+// send writes b to a stream and gives up, with ErrSilent, when the far
+// side takes no piece of it for stall. A stream's write waits for the far
+// side to read once its window is full, with no end of its own: a server
+// that took a share's request and then read nothing held the store for
+// as long as the connection lived.
+func send(st wire.Stream, b []byte, stall time.Duration) error {
+	if stall <= 0 {
+		_, err := st.Write(b)
+		return err
+	}
+	var cut atomic.Bool
+	t := time.AfterFunc(stall, func() {
+		cut.Store(true)
+		st.CancelWrite(1)
+	})
+	for len(b) > 0 {
+		n := min(len(b), piece)
+		if _, err := st.Write(b[:n]); err != nil {
+			t.Stop()
+			if cut.Load() {
+				return fmt.Errorf("%w: it took none of a share's bytes for %s", ErrSilent, stall)
+			}
+			return err
+		}
+		b = b[n:]
+		t.Reset(stall)
+	}
+	if !t.Stop() && cut.Load() {
+		// The stream was given up as the last piece went: what the
+		// server has of it is not the share.
+		return fmt.Errorf("%w: it took none of a share's bytes for %s", ErrSilent, stall)
+	}
+	return nil
+}
+
+// await reads a server's answer on a stream that has no context to end
+// with, a share's first answer after its block or its verdict, and gives
+// up, with ErrSilent, when none comes for stall.
+func await(st wire.Stream, resp *Response, stall time.Duration) error {
+	if stall <= 0 {
+		return readMsg(st, resp)
+	}
+	var cut atomic.Bool
+	t := time.AfterFunc(stall, func() {
+		cut.Store(true)
+		st.CancelRead(1)
+	})
+	err := readMsg(st, resp)
+	t.Stop()
+	if err != nil && cut.Load() {
+		return fmt.Errorf("%w: nothing about a share for %s", ErrSilent, stall)
+	}
+	return err
 }
 
 // Has asks what a server holds of an owner's object; nil when nothing. A
@@ -135,12 +208,12 @@ func (c *Client) PutShare(ctx context.Context, peer identity.Key, sd *object.Sig
 			st.CancelRead(1)
 			return fmt.Errorf("shareproto: block %d has %d bytes, the geometry says %d", seg, len(b), geom.BlockSize(seg))
 		}
-		if _, err := st.Write(b); err != nil {
+		if err := send(st, b, c.Stall); err != nil {
 			return err
 		}
 	}
 	var done Response
-	if err := readMsg(st, &done); err != nil {
+	if err := await(st, &done, c.Stall); err != nil {
 		return fmt.Errorf("shareproto: put: %w", err)
 	}
 	if done.Status != StatusOK {
@@ -182,10 +255,18 @@ func (c *Client) PutWhole(ctx context.Context, peer identity.Key, sd *object.Sig
 	}
 	// A server that will not read the block stops the stream, and the
 	// write fails: its answer, read next, says why, so the write's own
-	// error counts only where the server went on to read.
-	_, werr := st.Write(block)
+	// error counts only where the server went on to read. One that took
+	// none of the block for a long while has no answer to wait for.
+	//
+	// The context bounds the way to the server, not the share: its bytes
+	// go as fast as the link carries them, and the waits for the server
+	// are bounded each by itself.
+	werr := send(st, block, c.Stall)
+	if errors.Is(werr, ErrSilent) {
+		return fail(fmt.Errorf("shareproto: put: %w", werr))
+	}
 	var first Response
-	if err := readMsg(st, &first); err != nil {
+	if err := await(st, &first, c.Stall); err != nil {
 		return fail(fmt.Errorf("shareproto: put: %w", err))
 	}
 	if first.Status != StatusOK {
@@ -199,7 +280,7 @@ func (c *Client) PutWhole(ctx context.Context, peer identity.Key, sd *object.Sig
 		return fail(fmt.Errorf("shareproto: put: %w", werr))
 	}
 	var last Response
-	if err := readMsg(st, &last); err != nil {
+	if err := await(st, &last, c.Stall); err != nil {
 		return fail(fmt.Errorf("shareproto: put: %w", err))
 	}
 	if last.Status != StatusOK {
@@ -218,6 +299,7 @@ type PutStream struct {
 	complete bool
 	next     int
 	err      error
+	stall    time.Duration // see Client.Stall
 }
 
 // Resume is the segment the server wants first; blocks before it are
@@ -243,7 +325,7 @@ func (p *PutStream) Write(segment int, b []byte) error {
 		p.err = fmt.Errorf("shareproto: block %d has %d bytes, the geometry says %d", segment, len(b), p.geom.BlockSize(segment))
 		return p.err
 	}
-	if _, err := p.st.Write(b); err != nil {
+	if err := send(p.st, b, p.stall); err != nil {
 		p.err = err
 		return err
 	}
@@ -266,7 +348,7 @@ func (p *PutStream) Finish() error {
 		return fmt.Errorf("shareproto: only %d of %d segments were written", p.next, p.geom.Segments())
 	}
 	var done Response
-	if err := readMsg(p.st, &done); err != nil {
+	if err := await(p.st, &done, p.stall); err != nil {
 		return fmt.Errorf("shareproto: put: %w", err)
 	}
 	if done.Status != StatusOK {
@@ -298,7 +380,7 @@ func (c *Client) beginPut(ctx context.Context, peer identity.Key, sd *object.Sig
 	if err != nil {
 		return nil, err
 	}
-	p := &PutStream{st: st, geom: sd.Descriptor.Geometry(), resume: resp.Resume, complete: resp.Complete, next: resp.Resume}
+	p := &PutStream{st: st, geom: sd.Descriptor.Geometry(), resume: resp.Resume, complete: resp.Complete, next: resp.Resume, stall: c.Stall}
 	return p, nil
 }
 
@@ -308,7 +390,7 @@ func (c *Client) beginPut(ctx context.Context, peer identity.Key, sd *object.Sig
 // reader checks every block against hashes it took from a descriptor it
 // verified.
 func (c *Client) GetShare(ctx context.Context, peer identity.Key, owner identity.Key, si object.StorageIndex, n uint8, from, to int, geom object.Geometry, sink func(segment int, block []byte) error) ([]object.Hash, error) {
-	st, resp, err := c.read(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, From: from, To: to})
+	st, resp, err := c.exchange(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, From: from, To: to})
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +433,7 @@ type ShareStream struct {
 // its end or not. As with GetShare, nothing here says the blocks are that
 // owner's: the reader checks each against a hash list it verified.
 func (c *Client) OpenShare(ctx context.Context, peer identity.Key, owner identity.Key, si object.StorageIndex, n uint8, from, to int) (*ShareStream, error) {
-	st, resp, err := c.read(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, From: from, To: to})
+	st, resp, err := c.exchange(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, From: from, To: to})
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +491,7 @@ func (s *ShareStream) Close() {
 // an owner's object without its blocks: what a reader needs before it
 // asks for blocks. The caller verifies the descriptor, its owner included.
 func (c *Client) GetInfo(ctx context.Context, peer identity.Key, owner identity.Key, si object.StorageIndex, n uint8) (*object.SignedDescriptor, []object.Hash, error) {
-	st, resp, err := c.read(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, HashesOnly: true})
+	st, resp, err := c.exchange(ctx, peer, &Request{Type: TypeGet, StorageIndex: si, Owner: owner, Number: n, HashesOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -10,14 +10,17 @@ import (
 // Stream is what the protocols need of a QUIC stream: a read half and a
 // write half, released separately. Close ends the write half, so the far
 // side reads to EOF after the bytes written so far; CancelRead discards
-// the read half, so the far side's writes fail. A *quic.Stream is one. So
-// is each end of a Loopback, which is how a device reaches its own server
-// without the network.
+// the read half, so the far side's writes fail; CancelWrite gives the
+// write half up, so a Write that waits for the far side returns and the
+// far side's reads fail. A *quic.Stream is one. So is each end of a
+// Loopback, which is how a device reaches its own server without the
+// network.
 type Stream interface {
 	io.Reader
 	io.Writer
 	Close() error
 	CancelRead(quic.StreamErrorCode)
+	CancelWrite(quic.StreamErrorCode)
 }
 
 // loopbackWindow bounds what one direction of a loopback buffers before
@@ -46,6 +49,11 @@ func (h *loopbackHalf) Close() error { h.write.closeWrite(); return nil }
 // CancelRead discards the read half with a code: the far side's writes
 // fail with a stream error carrying it, as they would over QUIC.
 func (h *loopbackHalf) CancelRead(code quic.StreamErrorCode) { h.read.cancelRead(code) }
+
+// CancelWrite gives the write half up with a code: a Write that waits for
+// room returns, and the far side's reads fail with a stream error
+// carrying it, as they would over QUIC. After a Close it does nothing.
+func (h *loopbackHalf) CancelWrite(code quic.StreamErrorCode) { h.write.cancelWrite(code) }
 
 // pipe is one direction: a bounded byte queue with QUIC's closing rules.
 type pipe struct {
@@ -111,6 +119,16 @@ func (p *pipe) read(b []byte) (int, error) {
 func (p *pipe) closeWrite() {
 	p.mu.Lock()
 	p.closed = true
+	p.cond.Broadcast()
+	p.mu.Unlock()
+}
+
+func (p *pipe) cancelWrite(code quic.StreamErrorCode) {
+	p.mu.Lock()
+	if p.err == nil && !p.closed {
+		p.err = &quic.StreamError{ErrorCode: code}
+		p.buf = nil
+	}
 	p.cond.Broadcast()
 	p.mu.Unlock()
 }

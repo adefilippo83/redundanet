@@ -190,7 +190,9 @@ func (t *tree) write(ctx context.Context, w work) error {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if wrote != w.p {
+	// Said of what was written: an entry that was to go beside another
+	// and failed is an exception for its failure alone.
+	if wrote != w.p && err == nil {
 		t.notes = append(t.notes, note{w.in.entry(w.i), fmt.Sprintf("%s exists: written as %s", w.en.NameString(), filepath.Base(wrote))})
 	}
 	switch {

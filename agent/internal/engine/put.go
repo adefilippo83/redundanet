@@ -114,10 +114,12 @@ func (e *Native) send(ctx context.Context, enc *object.Encoded, sd *object.Signe
 	// A server out of reach for a while is not offered a share: the offer
 	// would wait for it, be refused, and cost a second pass. Nor is one
 	// that has just refused a share no larger than these for a reason
-	// that holds for the next object too.
+	// that holds for the next object too, nor one that has just let a
+	// request run out and did not answer the question this store began
+	// with: a share's bytes would wait for it far longer than a question.
 	size := object.ShareSize(enc.Geometry(), 0)
 	for _, s := range servers {
-		if e.noPath(s.Device) || e.refusing(s.Device, size) {
+		if e.noPath(s.Device) || e.refusing(s.Device, size) || e.silent(s.Device) {
 			bad[s.Device] = true
 		}
 	}
@@ -142,9 +144,9 @@ func (e *Native) send(ctx context.Context, enc *object.Encoded, sd *object.Signe
 			// in shareproto), the four of them at once.
 			if err := enc.Segments(ctx, func(_ int, blocks [][]byte) error {
 				sideBySide(shares, func(share int) {
-					bctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-					defer cancel()
+					bctx, end := e.within(ctx, assignment[share])
 					errs[share] = e.cfg.Client.PutWhole(bctx, assignment[share], sd, uint8(share), blocks[share])
+					end(errs[share])
 				})
 				return nil
 			}); err != nil {
@@ -166,6 +168,10 @@ func (e *Native) send(ctx context.Context, enc *object.Encoded, sd *object.Signe
 				e.log.Info(msg, "server", dev.Short(), "share", share, "err", err)
 				bad[dev] = true
 				e.refused(dev, size, err)
+				// A share that a server stopped taking, or gave no
+				// verdict on, says the server is silent as a question
+				// without an answer does.
+				e.heard(dev, err, false)
 				continue
 			}
 			have[uint8(share)] = true
@@ -196,9 +202,9 @@ func (e *Native) stream(ctx context.Context, enc *object.Encoded, sd *object.Sig
 	// share before a byte of the object left.
 	streams := make([]*shareproto.PutStream, len(errs))
 	sideBySide(shares, func(share int) {
-		bctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-		defer cancel()
+		bctx, end := e.within(ctx, assignment[share])
 		streams[share], errs[share] = e.cfg.Client.BeginPut(bctx, assignment[share], sd, uint8(share))
+		end(errs[share])
 	})
 	var open []int
 	for _, share := range shares {
@@ -431,9 +437,9 @@ func (e *Native) described(ctx context.Context, rc object.ReadCap, p object.Para
 		if len(shares) == 0 {
 			continue
 		}
-		cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
+		cctx, end := e.within(ctx, dev)
 		sd, _, err := e.cfg.Client.GetInfo(cctx, dev, e.cfg.Member, si, shares[0])
-		cancel()
+		end(err)
 		if err != nil || sd == nil || sd.Verify(e.cfg.Network) != nil {
 			continue
 		}

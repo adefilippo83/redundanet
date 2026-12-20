@@ -116,8 +116,9 @@ type slow struct {
 	once   sync.Once
 }
 
-func (s *slow) Write(p []byte) (int, error) { return len(p), nil }
-func (s *slow) Close() error                { return nil }
+func (s *slow) Write(p []byte) (int, error)      { return len(p), nil }
+func (s *slow) Close() error                     { return nil }
+func (s *slow) CancelWrite(quic.StreamErrorCode) {}
 func (s *slow) CancelRead(quic.StreamErrorCode) {
 	s.once.Do(func() { close(s.cancel) })
 }
@@ -139,9 +140,13 @@ func (s *slow) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// A server that takes a request for a share and never answers it holds
-// the reader until the reader's context ends, and no longer: a stream's
-// read does not end with a context by itself.
+// A server that takes a request and never answers it holds whoever asked
+// until the request's context ends, and no longer: a stream's read does
+// not end with a context by itself. That is so for every request: up to
+// 3.0.73 only for a read's, and the question of what a server holds,
+// which every read and every store begins with, was waited for without
+// end. A request whose time ran out says the server was silent; one that
+// was stopped does not.
 func TestARequestForAShareIsNotWaitedForWithoutEnd(t *testing.T) {
 	var opened []*slow
 	c := NewClient(func(context.Context, identity.Key) (wire.Stream, string, error) {
@@ -163,6 +168,36 @@ func TestARequestForAShareIsNotWaitedForWithoutEnd(t *testing.T) {
 			_, _, err := c.GetInfo(ctx, peer, owner, si, 0)
 			return err
 		},
+		"what a server holds of an object": func(ctx context.Context) error {
+			_, err := c.Has(ctx, peer, owner, si)
+			return err
+		},
+		"the beginning of a share": func(ctx context.Context) error {
+			_, err := c.BeginPut(ctx, peer, &object.SignedDescriptor{}, 0)
+			return err
+		},
+		"a share by the older call": func(ctx context.Context) error {
+			return c.PutShare(ctx, peer, &object.SignedDescriptor{}, 0, func(int) ([]byte, error) { return nil, nil })
+		},
+		"a root": func(ctx context.Context) error { return c.PutRoot(ctx, peer, &RootEnvelope{}) },
+		"the roots of a member": func(ctx context.Context) error {
+			_, err := c.GetRoots(ctx, peer, owner)
+			return err
+		},
+		"a member's usage": func(ctx context.Context) error {
+			_, err := c.Usage(ctx, peer)
+			return err
+		},
+		"a revocation": func(ctx context.Context) error { return c.Revoke(ctx, peer, &identity.SignedRevocation{}) },
+		"a delete token": func(ctx context.Context) error {
+			_, err := c.Delete(ctx, peer, &DeleteToken{})
+			return err
+		},
+		"a tombstone taken away": func(ctx context.Context) error { return c.Undelete(ctx, peer, si) },
+		"the list of a member's objects": func(ctx context.Context) error {
+			_, err := c.List(ctx, peer)
+			return err
+		},
 	}
 	for what, ask := range asks {
 		for _, want := range []error{context.DeadlineExceeded, context.Canceled} {
@@ -177,6 +212,9 @@ func TestARequestForAShareIsNotWaitedForWithoutEnd(t *testing.T) {
 			case err := <-ended:
 				if !errors.Is(err, want) {
 					t.Fatalf("%s, from a server that never answers: %v, want %v", what, err, want)
+				}
+				if silent := errors.Is(err, ErrSilent); silent != (want == context.DeadlineExceeded) {
+					t.Fatalf("%s, from a server that never answers, ended with %v: silent is %v", what, err, silent)
 				}
 				if waited := time.Since(start); waited < 90*time.Millisecond {
 					t.Fatalf("%s was given up after %v", what, waited)

@@ -54,9 +54,9 @@ func (e *Native) DeleteByIndex(ctx context.Context, si object.StorageIndex, dhas
 		wg.Add(1)
 		go func(s server) {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-			defer cancel()
+			cctx, end := e.within(ctx, s.Device)
 			p, err := e.cfg.Client.Delete(cctx, s.Device, token)
+			end(err)
 			mu.Lock()
 			defer mu.Unlock()
 			var se *shareproto.StatusError
@@ -110,9 +110,9 @@ func (e *Native) UndeleteByIndex(ctx context.Context, si object.StorageIndex, ho
 		wg.Add(1)
 		go func(dev identity.Key) {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, e.cfg.Timeout)
-			defer cancel()
+			cctx, end := e.within(ctx, dev)
 			err := e.cfg.Client.Undelete(cctx, dev, si)
+			end(err)
 			mu.Lock()
 			defer mu.Unlock()
 			var se *shareproto.StatusError
@@ -165,9 +165,9 @@ func (e *Native) ListObjects(ctx context.Context) (*Listing, error) {
 		wg.Add(1)
 		go func(s server) {
 			defer wg.Done()
-			cctx, cancel := context.WithTimeout(ctx, 10*e.cfg.Timeout)
-			defer cancel()
+			cctx, end := e.withinFor(ctx, s.Device, 10*e.cfg.Timeout)
 			list, err := e.cfg.Client.List(cctx, s.Device)
+			end(err)
 			if err != nil {
 				e.log.Info("objects not listed", "server", s.Device.Short(), "err", err)
 				return

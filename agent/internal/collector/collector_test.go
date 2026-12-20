@@ -64,6 +64,11 @@ func newWorld(t *testing.T, path string) *world {
 func newWorldWith(t *testing.T, m *manifest.Manifest, path, placement string) *world {
 	t.Helper()
 	w := &world{now: time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)}
+	if placement == "" {
+		// On a file, as a hub's table is: a table kept in memory is
+		// read under the collector's lock, and a hub's is not.
+		placement = filepath.Join(t.TempDir(), "placement.sqlite")
+	}
 	c, err := New(Config{Device: hubKey, Manifest: func() *manifest.Manifest { return m }, Path: path, Placement: placement,
 		Started: w.now.Add(-time.Hour), Now: func() time.Time { w.mu.Lock(); defer w.mu.Unlock(); return w.now }})
 	if err != nil {

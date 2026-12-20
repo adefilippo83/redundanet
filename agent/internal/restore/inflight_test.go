@@ -415,15 +415,15 @@ func TestANameIsHeldWhileItIsWritten(t *testing.T) {
 		if _, err := y.f.WriteString("second"); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.done("y.restored", y); err != nil {
+		if _, err := d.done("y.restored", y); err != nil {
 			t.Fatal(err)
 		}
 		if read("y.restored") != "second" {
 			t.Fatalf("y.restored is %q", read("y.restored"))
 		}
 	}
-	d.drop("x.restored", again)
-	if err := d.done("x", x); err != nil {
+	d.drop(again)
+	if _, err := d.done("x", x); err != nil {
 		t.Fatal(err)
 	}
 	if read("x") != "first" {
@@ -438,8 +438,8 @@ func TestANameIsHeldWhileItIsWritten(t *testing.T) {
 	}
 	// What is whole is found by the one that comes after it, and written
 	// over only by a restore that overwrites.
-	d.drop("x.restored", take("x", false, "x.restored"))
-	d.drop("x", take("x", true, "x"))
+	d.drop(take("x", false, "x.restored"))
+	d.drop(take("x", true, "x"))
 	// A file left by a restore that did not end is written over.
 	if err := os.WriteFile(filepath.Join(folder, "z"+restoring), []byte("half of an older restore"), 0o600); err != nil {
 		t.Fatal(err)
@@ -448,7 +448,7 @@ func TestANameIsHeldWhileItIsWritten(t *testing.T) {
 	if _, err := z.f.WriteString("whole"); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.done("z", z); err != nil {
+	if _, err := d.done("z", z); err != nil {
 		t.Fatal(err)
 	}
 	if read("x") != "first" || read("z") != "whole" {
