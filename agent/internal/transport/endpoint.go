@@ -106,6 +106,11 @@ type Config struct {
 	// seekAfter replaces how long ordinary punching gets before a port
 	// search (seek.go), in tests.
 	seekAfter time.Duration
+	// udpAgain replaces how long a hub channel on TCP waits before it
+	// tries UDP again, and greetWait how long a hub has to welcome the
+	// device on a carrier dialled for that (hubclient.go), in tests.
+	udpAgain  time.Duration
+	greetWait time.Duration
 }
 
 // Endpoint is one device's presence on the mesh.
@@ -212,7 +217,7 @@ func (e *Endpoint) Close() error {
 
 func (e *Endpoint) newHub(h HubAddr) *hubClient {
 	ctx, cancel := context.WithCancel(e.ctx)
-	return &hubClient{ep: e, hub: h, ctx: ctx, cancel: cancel}
+	return &hubClient{ep: e, hub: h, ctx: ctx, cancel: cancel, againIn: e.udpAgain()}
 }
 
 // SetHubs makes the hub channels those of a newly signed manifest, in its

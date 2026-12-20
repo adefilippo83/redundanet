@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"strings"
 	"sync"
@@ -53,6 +54,57 @@ type hubClient struct {
 	relay      *relayConn
 	relayTr    *quic.Transport
 	relayLn    *quic.Listener
+	// move is what comes of a try over UDP that is under way while the
+	// channel is on TCP: the channel the hub welcomed the device on, or
+	// nil. run waits for it when the channel ends meanwhile.
+	move chan *channel
+	// againIn is how long the next channel on TCP waits before it tries
+	// UDP the first time, and wasTCP says the channel before this one was
+	// on TCP.
+	againIn time.Duration
+	wasTCP  bool
+}
+
+// A channel that came up over TCP is not left there. A hub sees no public
+// address of a device it has over TCP: it gives the device's peers none,
+// and passes none of the device's port searches on. Behind a router that
+// only a search gets through, such a device has the relay and no direct
+// path for as long as that channel lasts, which was until it broke or
+// the agent started again. And TCP is where a channel lands whenever the
+// network comes back in the seconds a dial spends on it, UDP having been
+// tried first and found down.
+//
+// So while the channel is on TCP the hub is tried over UDP again: after
+// udpAgain, then at twice the wait each time, up to udpAgainMost. When
+// the hub welcomes the device there, that is the channel. A channel the
+// device moved to that did not hold for udpLasted doubles the first wait
+// of the next time on TCP, up to udpAgainSlowest, so a network whose UDP
+// comes and goes settles on TCP; one over UDP that held puts it back.
+const (
+	udpAgain        = 15 * time.Second
+	udpAgainMost    = 5 * time.Minute
+	udpLasted       = 5 * time.Minute
+	udpAgainSlowest = time.Hour
+	// greetWait is how long the hub has to welcome the device on a
+	// carrier dialled for a move.
+	greetWait = 10 * time.Second
+)
+
+// udpAgain is the first wait of a channel on TCP before it tries UDP.
+func (e *Endpoint) udpAgain() time.Duration {
+	if e.cfg.udpAgain > 0 {
+		return e.cfg.udpAgain
+	}
+	return udpAgain
+}
+
+// greetWait is how long a hub has to welcome the device on a carrier
+// dialled for a move.
+func (e *Endpoint) greetWait() time.Duration {
+	if e.cfg.greetWait > 0 {
+		return e.cfg.greetWait
+	}
+	return greetWait
 }
 
 // relayQueue bounds packets waiting for the hub.
@@ -177,10 +229,29 @@ func (c *hubClient) run() {
 	}()
 
 	backoff := time.Second
+	var ch *channel // the one a move handed over; nil, and the hub is dialled
 	for {
-		err := c.session(ctx)
+		var err error
+		if ch == nil {
+			ch, err = c.open(ctx)
+		}
+		if err == nil {
+			began := time.Now()
+			err = c.serve(ctx, ch)
+			c.lasted(ch, time.Since(began))
+		}
+		// A try over UDP that was under way when the channel ended is
+		// waited for. When the hub welcomed the device there, that is the
+		// channel now, and none was down in between.
+		ch = c.moved(ctx)
 		if ctx.Err() != nil {
+			if ch != nil {
+				ch.car.stop()
+			}
 			return
+		}
+		if ch != nil {
+			continue
 		}
 		c.mu.Lock()
 		c.up = false
@@ -206,6 +277,19 @@ type carrier struct {
 	rw   io.ReadWriter
 	conn *quic.Conn
 	stop func()
+}
+
+// channel is a carrier the hub has welcomed this device on.
+type channel struct {
+	car     *carrier
+	w       *wire.Writer
+	welcome wire.Welcome
+	// early is the frames that came before the welcome, kept for after
+	// the channel is up.
+	early [][2][]byte
+	// moved says the device came to this channel from one on TCP that
+	// was up.
+	moved bool
 }
 
 // ErrHubRefused is why a hub channel failed when the hub said that it
@@ -238,19 +322,29 @@ func hubWords(msg string) string {
 	return string(out)
 }
 
-func (c *hubClient) session(ctx context.Context) error {
+// open dials the hub and greets it.
+func (c *hubClient) open(ctx context.Context) (*channel, error) {
 	car, err := c.dial(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer car.stop()
-	// The carrier closes when the client ends, wherever the session is: a
+	// The carrier closes when the client ends, wherever the greeting is: a
 	// read does not look at the context, and a hub that was left while its
 	// welcome was awaited would be kept for as long as it kept the carrier.
 	defer context.AfterFunc(ctx, car.stop)()
+	ch, err := c.greet(car)
+	if err != nil {
+		car.stop()
+		return nil, err
+	}
+	return ch, nil
+}
+
+// greet says hello on a carrier and reads up to the hub's welcome.
+func (c *hubClient) greet(car *carrier) (*channel, error) {
 	w := wire.NewWriter(car.rw)
 	if err := w.Message(wire.FrameHello, wire.Hello{Locals: c.ep.localCandidates()}); err != nil {
-		return fmt.Errorf("hello: %w", err)
+		return nil, fmt.Errorf("hello: %w", err)
 	}
 	// The Welcome is the first frame from a hub of this version; anything
 	// else before it is kept for after the channel is up.
@@ -268,13 +362,13 @@ func (c *hubClient) session(ctx context.Context) error {
 		typ, payload, err := wire.ReadFrame(car.rw)
 		if err != nil {
 			if refused != "" {
-				return fmt.Errorf("%w: %s", ErrHubRefused, refused)
+				return nil, fmt.Errorf("%w: %s", ErrHubRefused, refused)
 			}
-			return fmt.Errorf("welcome: %w", err)
+			return nil, fmt.Errorf("welcome: %w", err)
 		}
 		if typ == wire.FrameWelcome {
 			if err := identity.UnmarshalLenient(payload, &welcome); err != nil {
-				return err
+				return nil, err
 			}
 			break
 		}
@@ -285,10 +379,20 @@ func (c *hubClient) session(ctx context.Context) error {
 			}
 		}
 		if len(early) > 64 {
-			return errors.New("welcome: too many frames before it")
+			return nil, errors.New("welcome: too many frames before it")
 		}
 		early = append(early, [2][]byte{{typ}, payload})
 	}
+	return &channel{car: car, w: w, welcome: welcome, early: early}, nil
+}
+
+// serve is the channel from the hub's welcome to its end.
+func (c *hubClient) serve(ctx context.Context, ch *channel) error {
+	car, w, welcome, early := ch.car, ch.w, ch.welcome, ch.early
+	defer car.stop()
+	// The carrier closes when the client ends: a read does not look at
+	// the context.
+	defer context.AfterFunc(ctx, car.stop)()
 	out := make(chan []byte, relayQueue)
 	done := make(chan struct{})
 	defer close(done)
@@ -296,6 +400,8 @@ func (c *hubClient) session(ctx context.Context) error {
 	c.w, c.conn, c.out, c.stop = w, car.conn, out, car.stop
 	c.up, c.carrier, c.observed, c.since = true, car.name, welcome.Observed, time.Now()
 	c.statements = welcome.Statements
+	wasTCP := c.wasTCP
+	c.wasTCP = car.name == "tcp"
 	c.mu.Unlock()
 	if car.conn != nil && welcome.Probe != 0 {
 		c.ep.startProbe(ctx, car.conn.RemoteAddr(), welcome)
@@ -322,6 +428,12 @@ func (c *hubClient) session(ctx context.Context) error {
 	}
 	c.ep.log.Info("hub channel up", "hub", c.hub.Key.Short(), "carrier", car.name, "observed", welcome.Observed)
 	c.ep.onHubUp(c)
+	if car.name == "udp" && wasTCP {
+		c.ep.searchAfresh()
+	}
+	if car.name == "tcp" && c.hub.UDP != "" && !c.ep.cfg.TCPOnly {
+		go c.again(ctx, ch, done)
+	}
 	for _, f := range early {
 		c.handleFrame(w, f[0][0], f[1])
 	}
@@ -359,6 +471,111 @@ func (c *hubClient) session(ctx context.Context) error {
 			return err
 		}
 		c.handleFrame(w, typ, payload)
+	}
+}
+
+// again tries the hub over UDP while the channel on is up over TCP, and
+// has the device move to the channel the hub welcomes it on there. A hub
+// closes the channel it had to a device when it welcomes the device on
+// another, so a try is announced before it is made: run, which sees the
+// channel on TCP end, waits for what comes of the try.
+func (c *hubClient) again(ctx context.Context, on *channel, done <-chan struct{}) {
+	c.mu.Lock()
+	wait := c.againIn
+	c.mu.Unlock()
+	most := max(wait, udpAgainMost)
+	for {
+		t := time.NewTimer(wait + rand.N(wait/4+1))
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-done:
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		mv := make(chan *channel, 1)
+		c.mu.Lock()
+		if c.w != on.w {
+			c.mu.Unlock()
+			return // the channel on TCP is over, and run is past it
+		}
+		c.move = mv
+		c.mu.Unlock()
+		ch := c.overUDP(ctx)
+		if ch == nil {
+			c.mu.Lock()
+			if c.move == mv {
+				c.move = nil
+			}
+			c.mu.Unlock()
+			mv <- nil
+			wait = min(2*wait, most)
+			continue
+		}
+		c.ep.log.Info("the hub answers over udp again; the channel moves to it", "hub", c.hub.Key.Short())
+		mv <- ch
+		on.car.stop()
+		return
+	}
+}
+
+// overUDP dials the hub over UDP and greets it, in the time a dial and a
+// welcome get: the channel, or nil.
+func (c *hubClient) overUDP(ctx context.Context) *channel {
+	car, err := c.dialQUIC(ctx)
+	if err != nil {
+		return nil
+	}
+	late := time.AfterFunc(c.ep.greetWait(), car.stop)
+	left := context.AfterFunc(ctx, car.stop)
+	ch, err := c.greet(car)
+	left()
+	if !late.Stop() || err != nil || ctx.Err() != nil {
+		car.stop()
+		return nil
+	}
+	ch.moved = true
+	return ch
+}
+
+// moved waits for the try over UDP that was under way when the channel
+// ended, when one was, and gives the channel it came to, or nil.
+func (c *hubClient) moved(ctx context.Context) *channel {
+	c.mu.Lock()
+	mv := c.move
+	c.move = nil
+	c.mu.Unlock()
+	if mv == nil {
+		return nil
+	}
+	select {
+	case ch := <-mv:
+		return ch
+	case <-ctx.Done():
+		// The try ends with the client, and what it came to is closed.
+		go func() {
+			if ch := <-mv; ch != nil {
+				ch.car.stop()
+			}
+		}()
+		return nil
+	}
+}
+
+// lasted notes how long a channel was up, for the next time on TCP.
+func (c *hubClient) lasted(ch *channel, d time.Duration) {
+	if ch.car.name != "udp" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case d >= udpLasted:
+		c.againIn = c.ep.udpAgain()
+	case ch.moved:
+		c.againIn = min(2*c.againIn, udpAgainSlowest)
 	}
 }
 

@@ -26,6 +26,29 @@ func stored(t *testing.T, e *Native, data []byte) object.ReadCap {
 	return rc
 }
 
+// storedOnBoth is stored for a test that reads with one of the grid's
+// two servers silent: it fails unless each server holds two of the four
+// shares, which is what such a read needs. A test that gives a server a
+// short time stores first, with the time the other tests give, and sets
+// the short one after: with two seconds from the start, a server that a
+// busy machine kept from answering the store's first question in time
+// was offered no share, the other held all four, and a read with that
+// one silent had nothing to read. It failed so once on a Linux runner.
+func (g *grid) storedOnBoth(t *testing.T, e *Native, data []byte) object.ReadCap {
+	t.Helper()
+	rc := stored(t, e, data)
+	h, err := e.Check(context.Background(), rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dev := range g.servers {
+		if len(h.Holders[dev]) != 2 {
+			t.Fatalf("an object was stored with %d shares on a server, want two on each of the two: %v", len(h.Holders[dev]), h.Holders)
+		}
+	}
+	return rc
+}
+
 // An object is read in two breaths, whatever its size: the servers are
 // asked what they hold; then, at once, the two shares it is decoded from
 // are asked for whole and the other two for their hash lists, with which
@@ -454,11 +477,14 @@ func TestTheDescriptorIsAskedAgainWhenTheWayWent(t *testing.T) {
 // never ended.
 func TestAServerThatNeverAnswersDoesNotHoldARead(t *testing.T) {
 	g, alice, _ := newGrid(t)
-	e, w := g.watchedEngineWithin(t, alice, 3*time.Second)
+	// Stored with the time the other tests give a server; the three
+	// seconds are set after it: see storedOnBoth.
+	e, w := g.watchedEngineWithin(t, alice, 30*time.Second)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	small, large := pattern(3000, 56), pattern(2*object.DefaultSegmentSize+7, 57)
-	rcSmall, rcLarge := stored(t, e, small), stored(t, e, large)
+	rcSmall, rcLarge := g.storedOnBoth(t, e, small), g.storedOnBoth(t, e, large)
+	e.cfg.Timeout = 3 * time.Second
 	for dev := range g.servers {
 		// This server answers what it holds, and no request for a share.
 		w.mu.Lock()

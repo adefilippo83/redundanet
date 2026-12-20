@@ -111,6 +111,26 @@ func (e *Endpoint) seekAfter() time.Duration {
 	return seekAfter
 }
 
+// searchAfresh starts over the port searches of the sessions that have
+// no direct connection. While a hub has this device over TCP it knows no
+// public address of it and passes none of its searches on: each one
+// failed, and put the next further off, up to an hour. What failed then
+// says nothing of what a search finds once a hub sees the device over
+// UDP again.
+func (e *Endpoint) searchAfresh() {
+	after := e.seekAfter()
+	for _, s := range e.sessionList() {
+		s.mu.Lock()
+		if s.directConn == nil && s.seekTries > 0 {
+			s.seekTries = 0
+			if next := time.Now().Add(after + rand.N(after/2+1)); next.Before(s.seekNext) {
+				s.seekNext = next
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
 // mark notes where the router's port counter stands as this session
 // begins writing to the peer. Only a router that hands ports out in order
 // has one; before the probe has said which kind it is, the reading is
