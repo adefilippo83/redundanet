@@ -30,6 +30,7 @@ type testNet struct {
 	cancel  context.CancelFunc
 	hub     *hub.Server
 	hubKey  identity.Key
+	hubID   *identity.TLSIdentity
 	mu      sync.RWMutex
 	allowed map[identity.Key]bool
 	census  map[identity.Key][]wire.Census
@@ -92,7 +93,7 @@ func newTestNetProbe(t *testing.T, tcp bool, probe string, edit ...func(*hub.Con
 		n.log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	hd, hid := device(t, seed(100), identity.RoleHub)
-	n.hubKey = hd.ID()
+	n.hubKey, n.hubID = hd.ID(), hid
 	n.permit(n.hubKey)
 	tcpAddr := ""
 	if tcp {
