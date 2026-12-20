@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
 )
@@ -313,6 +314,135 @@ func TestTheQuestionIsAskedAgainWhenAServerWasSilent(t *testing.T) {
 	if n := w.count(shareproto.TypeHas); n != servers {
 		t.Fatalf("the servers were asked %d times for an object none holds, want %d", n, servers)
 	}
+	if n := w.unreleased(); n != 0 {
+		t.Fatalf("%d streams were not let go of", n)
+	}
+}
+
+// The servers say what they hold, and the way to them goes before the
+// descriptor comes, as it does when the network drops between the two
+// breaths of a read: that is a read the servers did not answer, which is
+// asked again and says so when it fails again. It ended as an object
+// whose descriptor no server has, which nobody tries again: a restore
+// lost the files it was reading when the network went.
+func TestTheDescriptorIsAskedAgainWhenTheWayWent(t *testing.T) {
+	g, alice, _ := newGrid(t)
+	e, w := g.watchedEngine(t, alice)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	servers := len(g.servers)
+	data := pattern(3000, 58)
+	rc := stored(t, e, data)
+	// Every request for a share fails with why until the servers have
+	// been asked what they hold more than questions times.
+	failing := func(questions int, why error) {
+		w.reset()
+		w.mu.Lock()
+		w.fault = func(s *watched) error {
+			if (s.kind == shareproto.TypeGet || s.kind == kindHashes) && w.count(shareproto.TypeHas) <= questions*servers {
+				return why
+			}
+			return nil
+		}
+		w.mu.Unlock()
+	}
+	for _, rng := range []*Range{nil, {Offset: 5, Length: 100}} {
+		want := data
+		if rng != nil {
+			want = data[rng.Offset : rng.Offset+rng.Length]
+		}
+		// Gone after the first question and back at the second.
+		failing(1, errGone)
+		var out bytes.Buffer
+		if err := e.Get(ctx, rc, &out, rng); err != nil || !bytes.Equal(out.Bytes(), want) {
+			t.Fatalf("a read whose way went after the first question (range %v): %v (%d read)", rng, err, out.Len())
+		}
+		if n := w.count(shareproto.TypeHas); n != 2*servers {
+			t.Fatalf("the servers were asked %d times (range %v), want %d: twice each", n, rng, 2*servers)
+		}
+		// Gone for good: the read ends, and says the servers did not answer.
+		failing(2, errGone)
+		out.Reset()
+		err := e.Get(ctx, rc, &out, rng)
+		if !errors.Is(err, errNoDescriptor) || !errors.Is(err, ErrUnreachable) || out.Len() != 0 {
+			t.Fatalf("a read whose way stayed gone (range %v): %v (%d read)", rng, err, out.Len())
+		}
+		if n := w.count(shareproto.TypeHas); n != 2*servers {
+			t.Fatalf("the servers whose way stayed gone were asked %d times (range %v), want %d", n, rng, 2*servers)
+		}
+		// Servers that answer, and have no descriptor: asked once, and
+		// not a read the servers did not answer.
+		failing(2, &shareproto.StatusError{Status: shareproto.StatusNotFound})
+		out.Reset()
+		err = e.Get(ctx, rc, &out, rng)
+		if !errors.Is(err, errNoDescriptor) || errors.Is(err, ErrUnreachable) || out.Len() != 0 {
+			t.Fatalf("a read whose servers answered without the descriptor (range %v): %v (%d read)", rng, err, out.Len())
+		}
+		if n := w.count(shareproto.TypeHas); n != servers {
+			t.Fatalf("servers that answered without the descriptor were asked %d times (range %v), want %d", n, rng, servers)
+		}
+	}
+	w.mu.Lock()
+	w.fault = nil
+	w.mu.Unlock()
+
+	// With one server away at the question the read has the two shares
+	// of the other and no more. Both are opened, and the descriptor is
+	// asked for beside the first and then of the second: the way going
+	// under either of those two requests alone is the read's as well.
+	hl, err := e.Check(ctx, rc)
+	if err != nil || len(hl.Holders) != 2 {
+		t.Fatalf("the object's holders: %v, %v", hl, err)
+	}
+	var keep, away identity.Key
+	var held []uint8
+	for dev, shares := range hl.Holders {
+		if held == nil {
+			keep, held = dev, append([]uint8(nil), shares...)
+		} else {
+			away = dev
+		}
+	}
+	if len(held) != 2 {
+		t.Fatalf("a server holds %d shares; the test means two", len(held))
+	}
+	if held[0] > held[1] {
+		held[0], held[1] = held[1], held[0]
+	}
+	notThere := &shareproto.StatusError{Status: shareproto.StatusNotFound}
+	for _, c := range []struct {
+		what          string
+		first, second error
+	}{
+		{"beside the share that was opened", errGone, notThere},
+		{"of the holder asked after it", notThere, errGone},
+	} {
+		w.reset()
+		w.mu.Lock()
+		w.fault = func(s *watched) error {
+			switch {
+			case s.kind == shareproto.TypeHas && s.peer == away:
+				return errGone
+			case s.kind == kindHashes && s.peer == keep && s.req.Number == held[0]:
+				return c.first
+			case s.kind == kindHashes && s.peer == keep && s.req.Number == held[1]:
+				return c.second
+			}
+			return nil
+		}
+		w.mu.Unlock()
+		var out bytes.Buffer
+		err := e.Get(ctx, rc, &out, nil)
+		if !errors.Is(err, errNoDescriptor) || !errors.Is(err, ErrUnreachable) || out.Len() != 0 {
+			t.Fatalf("the way went under the request for the descriptor %s: %v (%d read)", c.what, err, out.Len())
+		}
+		if hashes := w.count(kindHashes); hashes != 4 {
+			t.Fatalf("the descriptor was asked for %d times %s; want 4: of both shares, and once more", hashes, c.what)
+		}
+	}
+	w.mu.Lock()
+	w.fault = nil
+	w.mu.Unlock()
 	if n := w.unreleased(); n != 0 {
 		t.Fatalf("%d streams were not let go of", n)
 	}

@@ -21,7 +21,7 @@ func TestSettledStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = p.db.Close() }()
+	defer func() { _ = p.close() }()
 	t0 := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	a, b := key(21), key(22)
 	settled := func(what string, at time.Time, listed []identity.Key, want ...identity.Key) {
@@ -45,7 +45,7 @@ func TestSettledStorage(t *testing.T) {
 	settled("a week on", t0.Add(surplus.Settled), both, a, b)
 
 	// A restart of the hub keeps the days.
-	if err := p.db.Close(); err != nil {
+	if err := p.close(); err != nil {
 		t.Fatal(err)
 	}
 	if p, err = openPlacement(path); err != nil {
