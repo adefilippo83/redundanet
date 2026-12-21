@@ -222,7 +222,11 @@ func runJoinRequest(args []string) error {
 	}
 	devices, _ := loadDevices(d)
 	devices = withSelf(d, st, devices)
-	m, err := membership.Open(membershipConfig(d, *network))
+	// The command prints a link, or what was sent: the member list's own
+	// lines of a first fetch are not part of it.
+	mcfg := membershipConfig(d, *network)
+	mcfg.Log = quietLog()
+	m, err := membership.Open(mcfg)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		m.Refresh(ctx)
@@ -249,6 +253,8 @@ func runJoinRequest(args []string) error {
 			}
 			if !*noBrowser {
 				openInBrowser(link)
+			} else {
+				fmt.Fprintln(os.Stderr, anyBrowser)
 			}
 			return nil
 		}
@@ -263,6 +269,12 @@ func runJoinRequest(args []string) error {
 	fmt.Fprintln(os.Stderr, "the form is filled in from this device; review it, fill the member name and the contribution, then open the issue on GitHub")
 	if !*noBrowser {
 		openInBrowser(link)
+	} else {
+		fmt.Fprintln(os.Stderr, anyBrowser)
 	}
 	return nil
 }
+
+// anyBrowser is said with a link that was only printed: a device without
+// a browser, such as a storage node, has its form opened somewhere else.
+const anyBrowser = "the link opens the form in a browser on any device, a phone included: nothing in it is secret"

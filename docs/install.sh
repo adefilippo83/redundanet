@@ -20,6 +20,13 @@
 #       of the one built in, and once it is paired it sends its request
 #       to that network's hub
 #
+#   curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage --no-pair
+#       a Linux storage node of a member who has no other device to pair
+#       it from: the same layout, and no pairing code. The node's identity
+#       is made on the node itself by the command that comes next, typed
+#       at the prompt, where it has the terminal for the recovery phrase:
+#       sudo redundanet3 node init
+#
 # Without curl the line is the same with wget, which the script then uses
 # for its own downloads too:
 #   wget -qO- https://redundanet.com/install.sh | sh
@@ -66,10 +73,11 @@ BIN=${REDUNDANET_BIN:-/usr/local/bin/redundanet}
 usage() {
   cat <<'TXT'
 usage: install.sh [--channel stable|early] [--version X.Y.Z] [--bin PATH] [--invite INVITE]
-       install.sh --node STORAGE_PATH [--invite INVITE] [--allow-root-disk] [--channel stable|early] [--version X.Y.Z]   (Linux, as root)
+       install.sh --node STORAGE_PATH [--no-pair] [--invite INVITE] [--allow-root-disk] [--channel stable|early] [--version X.Y.Z]   (Linux, as root)
 
   curl -fsSL https://redundanet.com/install.sh | sh
   curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage
+  curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage --no-pair   (no other device of yours; then: sudo redundanet3 node init)
 TXT
 }
 
@@ -168,7 +176,7 @@ sha256() {
 }
 
 main() {
-  channel=stable; want=""; node=""; rootdisk=""; invite=""
+  channel=stable; want=""; node=""; rootdisk=""; invite=""; nopair=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --channel) [ $# -ge 2 ] || die "--channel needs stable or early"; channel=$2; shift 2 ;;
@@ -176,6 +184,7 @@ main() {
       --bin) [ $# -ge 2 ] || die "--bin needs a path"; BIN=$2; shift 2 ;;
       --node) [ $# -ge 2 ] || die "--node needs the storage path, for example --node /mnt/storage"; node=$2; shift 2 ;;
       --allow-root-disk) rootdisk=1; shift ;;
+      --no-pair) nopair=1; shift ;;
       --invite) [ $# -ge 2 ] || die "--invite needs the invite, the text that starts with rn3:inv:"; invite=$2; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; die "unknown argument $1" ;;
@@ -186,6 +195,7 @@ main() {
   command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "curl or wget is needed and neither is installed"
   tgt=$(target)
   [ -z "$rootdisk" ] || [ -n "$node" ] || die "--allow-root-disk goes with --node STORAGE_PATH"
+  [ -z "$nopair" ] || [ -n "$node" ] || die "--no-pair goes with --node STORAGE_PATH"
   case "$invite" in ""|rn3:inv:*) ;; *) die "--invite takes the text that starts with rn3:inv:" ;; esac
   if [ -n "$node" ]; then
     [ "${tgt%%/*}" = linux ] || die "a storage node is a Linux machine; on this computer run the script without --node"
@@ -240,6 +250,11 @@ main() {
       [ "$channel" = stable ] || set -- "$@" --channel "$channel"
       [ -z "$rootdisk" ] || set -- "$@" --allow-root-disk
       [ -z "$invite" ] || set -- "$@" --invite "$invite"
+      [ -z "$nopair" ] || set -- "$@" --no-pair
+      # With --no-pair no code is shown and the install names what comes
+      # next: the identity made on the node, by a command typed at the
+      # prompt. It is not run from here: piped into sudo, this script does
+      # not have the terminal the recovery phrase is shown on.
       "$bin" node install "$@"
       return
     fi

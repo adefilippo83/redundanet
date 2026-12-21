@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # RedundaNet 3 Raspberry Pi image, first boot: this node shows a pairing code
-# until a device of the member pairs it. The code goes to the boot partition
+# until a device of the member pairs it, or until its member, who has no
+# other device, makes its identity on the node itself over SSH (sudo
+# redundanet3 node init). The code goes to the boot partition
 # (redundanet-pairing-code.txt), the console's message of the day and the
 # journal, and it stays the same across reboots: the card can be read on
 # another computer while the Pi is off, then booted again. A device of the
@@ -8,7 +10,8 @@
 # identity and the network, and the node joins at once. The agent is then
 # enabled; it starts once the storage disk is mounted (agent-disk.conf), and
 # status.sh writes how things stand to redundanet-status.txt. Runs at every
-# boot until the node has an identity.
+# boot until the node has an identity. LISTENER_GRACE is how many seconds a
+# listener is left to finish once the identity is there (60).
 set -uo pipefail
 . /etc/redundanet3/agent.env
 DATA=/var/lib/redundanet3
@@ -43,6 +46,14 @@ hand, on this network or anywhere else (the hub relays the exchange):
 
 and paste the code when it asks.
 
+No other device of yours? Over SSH (redundanet@redundanet.local, login
+redundanet / redundanet), this makes the node's identity on the node itself:
+
+  sudo redundanet3 node init
+
+It shows a recovery phrase once, to write down on paper, and prints the
+link to the join form, which opens in a browser on any device.
+
 The code stays valid, and the same after every reboot, until the node is
 paired; anyone holding it could claim the node until then, so it is for
 your eyes. The node joins the network the moment it is paired, and
@@ -65,6 +76,8 @@ TXT
   On a device of yours with its identity, with the phrase at hand:
     redundanet device pair ${netflag}--storage     (it asks for the code)
   The same code is in redundanet-pairing-code.txt on the boot partition.
+  No other device of yours? This makes the node's identity here:
+    sudo redundanet3 node init
   The store needs a disk labeled REDUNDANET: sudo redundanet-install disk /dev/sda
   Change the password first: passwd
 
@@ -88,18 +101,32 @@ while [ ! -f "$DATA/identity" ]; do
   if [ -s "$DATA/pairing.code" ]; then
     show "$(tr -d '[:space:]' < "$DATA/pairing.code")"
   fi
+  # The wait ends with the listener, or with an identity: a device of the
+  # member answered the code, and the listener writes the identity and
+  # finishes by itself, or the member made the identity on the node (node
+  # init), and the listener would wait out its ten minutes. It is left the
+  # grace to finish, then stopped.
+  grace=${LISTENER_GRACE:-60}
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ -f "$DATA/identity" ]; then
+      [ "$grace" -gt 0 ] || { stop; break; }
+      grace=$((grace - 2))
+    fi
+    sleep 2
+  done
   wait "$pid"; rc=$?; pid=""
   [ -f "$DATA/identity" ] && break
   echo "firstboot: pairing run ended ($rc): $(tail -n 2 "$LOG" | tr '\n' ' ')"
   sleep 10
 done
 
-# Paired: the network came with the offer. The agent is a system service
-# from now on, running while the disk labeled REDUNDANET is mounted; the
-# code leaves the card.
+# The node has its identity: paired, and the network came with the offer,
+# or made on the node. The agent is a system service from now on, running
+# while the disk labeled REDUNDANET is mounted; the code leaves the card.
+# An agent that node init started already is left running.
 cat "$LOG"
 rm -f "$CODE" "$CODE.new" "$DATA/pairing.code"
 systemctl enable redundanet-agent >/dev/null 2>&1 || true
-systemctl restart redundanet-agent >/dev/null 2>&1 || echo "firstboot: the agent waits for the storage disk"
+systemctl is-active -q redundanet-agent 2>/dev/null || systemctl restart redundanet-agent >/dev/null 2>&1 || echo "firstboot: the agent waits for the storage disk"
 [ -x "$STATUS" ] && "$STATUS"
 exit 0

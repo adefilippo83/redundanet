@@ -2,6 +2,11 @@
 
 The agent does the work; `backup` and `restore` ask it through the local API, so the service must be running. On a laptop the command is `redundanet`; on a storage node it is `sudo redundanet3`, the copy root owns, which finds the node's data directory on its own.
 
+**On a storage node** the agent is the service user `redundanet3`, confined by its unit, and that decides what it can reach:
+
+- It backs up a folder that `redundanet3` can read and that is not under `/home`, `/root` or `/run/user`, which the service does not see. A folder there is refused with "is not a directory", one the user cannot read with "the service cannot read this folder". Keep what the node backs up somewhere like `/srv` or on a data disk, readable by everyone or by `redundanet3`.
+- It restores only into its own data directory: `--to /var/lib/redundanet3/restored`, for example, from where root moves the files. Any other destination fails with "read-only file system". Do not restore to `/tmp`: the service has a `/tmp` of its own, the restore reports done, and the files are not in yours.
+
 ## Backup sets
 
 A backup set is a name and one or more folders:

@@ -470,9 +470,14 @@ func TestOnAnotherNetwork(t *testing.T) {
 		"no invite":             {"waiting", askForOne, "ask its administrator for one"},
 		"no manifest yet":       {"", "", ""},
 	} {
-		got := admissionLine(c.admission, c.request)
+		got := admissionLine(c.admission, c.request, false)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: status says %q", name, got)
+		}
+		// On a storage node root has no join-request of its own: the
+		// node's command is named, and never the laptop's.
+		if node := admissionLine(c.admission, c.request, true); strings.Contains(node, "redundanet join-request") || (strings.Contains(got, "redundanet join-request") && !strings.Contains(node, "sudo redundanet3 node init")) {
+			t.Errorf("%s: on a node, status says %q", name, node)
 		}
 		if c.request != askByForm && c.request != "" && (strings.Contains(got, "join form") || strings.Contains(got, "maintainer")) {
 			t.Errorf("%s: a member of another network is sent to the community's form: %q", name, got)

@@ -20,11 +20,12 @@ import (
 
 // `node` is the storage node's install, from the binary itself, as root
 // on Linux: what agent/deploy/node/install.sh does, then pairing, so one
-// command and a `device pair` on the laptop make a node.
+// command and a `device pair` on the laptop make a node. A member with no
+// other device makes the node's identity on the node itself: `node init`.
 
 func runNode(args []string) error {
 	if len(args) == 0 {
-		return errors.New("node: a subcommand is needed: install, reset, uninstall, status")
+		return errors.New("node: a subcommand is needed: install, init, reset, uninstall, status")
 	}
 	if runtime.GOOS != "linux" {
 		return errors.New("node: a storage node is a Linux machine; on a laptop use `service install`")
@@ -33,6 +34,8 @@ func runNode(args []string) error {
 	switch sub {
 	case "install":
 		return nodeInstall(rest)
+	case "init":
+		return nodeInit(rest)
 	case "reset":
 		return nodeReset(rest)
 	case "uninstall":
@@ -67,7 +70,7 @@ func serviceStatus() service.Status {
 	return serviceQuery("")
 }
 
-func needRoot() error {
+var needRoot = func() error {
 	if os.Geteuid() != 0 {
 		return errors.New("node: run it with sudo")
 	}
@@ -128,7 +131,14 @@ func nodeInstall(args []string) error {
 		}
 	}
 	if *noPair {
-		fmt.Println("laid out without an identity; next: sudo redundanet3 node install again without --no-pair, or install.sh finish with a certificate file")
+		fmt.Println("laid out without an identity. Next, one of:")
+		fmt.Println("  sudo redundanet3 node init      no other device of yours: the node makes its identity here and shows the recovery phrase once")
+		again := "--storage-path " + *storage
+		if *allowRoot {
+			again += " --allow-root-disk"
+		}
+		fmt.Printf("  sudo redundanet3 node install %s      a pairing code, for a device of yours to answer\n", again)
+		fmt.Println("  install.sh finish with a certificate file, for a node that cannot reach the hub")
 		return nil
 	}
 	if err := pairNode(*network, rep.Binary, *invite != ""); err != nil {
@@ -187,11 +197,12 @@ func requestNode(bin, invite string) error {
 // service user, so the identity is its own.
 func pairNode(network, bin string, invited bool) error {
 	fmt.Println()
-	fmt.Printf("On a device of yours that has its identity, with the phrase at hand (on this network or anywhere: the hub relays the exchange):\n  redundanet device pair%s --storage\n\n", networkArg(network))
-	if err := asServiceUser(bin, "identity", "pair", "--network", network, "--data-dir", node.DataDir); err != nil {
+	fmt.Printf("On a device of yours that has its identity, with the phrase at hand (on this network or anywhere: the hub relays the exchange):\n  redundanet device pair%s --storage\n", networkArg(network))
+	fmt.Printf("No other device of yours? Stop this with Ctrl-C, then: sudo redundanet3 node init\n\n")
+	if err := runAsServiceUser(bin, "identity", "pair", "--network", network, "--data-dir", node.DataDir); err != nil {
 		return fmt.Errorf("pairing did not complete (%w); run the install again for a new code, or install.sh finish with a certificate file", err)
 	}
-	if err := startNode(); err != nil {
+	if err := startNodeService(); err != nil {
 		return err
 	}
 	if invited {
@@ -211,6 +222,89 @@ func pairNode(network, bin string, invited bool) error {
 	fmt.Print(node.StorageEntry(dev.ID().String(), host))
 	return nil
 }
+
+// nodeInit makes the identity of a node on the node itself, for a member
+// who has no other device to pair it from: a new member, whose recovery
+// phrase is shown once on this terminal, or with --from-phrase a member
+// who types theirs. The node has the storage role and is its member's
+// storage server, so the request that follows names it. Run again on a
+// node that has its identity, it makes the request again and changes
+// nothing: an identity is not replaced in place.
+func nodeInit(args []string) error {
+	fs := flag.NewFlagSet("node init", flag.ContinueOnError)
+	fromPhrase := fs.Bool("from-phrase", false, "a member already: type the recovery phrase instead of making one")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("usage: sudo redundanet3 node init [--from-phrase]")
+	}
+	if err := needRoot(); err != nil {
+		return err
+	}
+	st := inspectNode()
+	if !st.Installed {
+		return errors.New("node init: this machine is not laid out as a storage node (sudo redundanet3 node status); the one-line installer with --node DIR --no-pair lays it out, and this command then makes its identity")
+	}
+	network := st.Env["NETWORK"]
+	if network == "" {
+		network = defaultNetwork()
+	}
+	bin := filepath.Join(node.DataDir, "bin", "redundanet")
+	if st.Identity {
+		fmt.Println("this node has its identity already (sudo redundanet3 identity show), and an identity is not replaced in place: sudo redundanet3 node reset starts over. Its request:")
+		return requestFromNode(bin)
+	}
+	return initNode(network, bin, *fromPhrase)
+}
+
+// initNode makes the identity as the service user, so the file is its
+// own, makes the node's request and starts the service. The request comes
+// first: it fetches the member list, and so does an agent as it starts,
+// into the same file. A service that does not start is said and is no
+// failure: on the Raspberry Pi image the agent waits for its disk.
+func initNode(network, bin string, fromPhrase bool) error {
+	args := []string{"identity", "init", "--storage", "--network", network, "--data-dir", node.DataDir}
+	if fromPhrase {
+		args = append(args, "--from-phrase")
+	}
+	fmt.Println()
+	if err := runAsServiceUser(bin, args...); err != nil {
+		return fmt.Errorf("the identity was not made (%w); sudo redundanet3 node init makes it", err)
+	}
+	// A node that showed a pairing code first made a device key for it and,
+	// on the Raspberry Pi image, kept the code's secret. The identity made
+	// here has a key of its own: the two go, now that it is there.
+	for _, name := range []string{"device-key.pending", pairingStateFile} {
+		_ = os.Remove(filepath.Join(nodeDir, name))
+	}
+	reqErr := requestFromNode(bin)
+	fmt.Println()
+	if err := startNodeService(); err != nil {
+		fmt.Printf("%s is enabled and did not start (%v); on the Raspberry Pi image it starts once the disk labeled REDUNDANET is mounted, elsewhere sudo systemctl status %s says why\n", node.UnitName, err, node.UnitName)
+	}
+	return reqErr
+}
+
+// requestFromNode asks for the node's place from the node itself, as the
+// service user. On the network built in, it prints the link to the join
+// form, filled in from the node, for a browser on any device; a node that
+// kept an invite sends its request to the hub of the invite's network.
+func requestFromNode(bin string) error {
+	fmt.Println()
+	if err := runAsServiceUser(bin, "join-request", "--print", "--data-dir", node.DataDir); err != nil {
+		return fmt.Errorf("the request was not made (%w); sudo redundanet3 node init makes it again", err)
+	}
+	return nil
+}
+
+// What the node commands ask of the system, as variables for the tests,
+// which are not root and run where there is no systemd.
+var (
+	runAsServiceUser = asServiceUser
+	startNodeService = startNode
+	inspectNode      = func() node.Status { return node.Inspect(nodeConfig()) }
+)
 
 // asServiceUser runs the binary as the service user with the terminal
 // attached, through runuser or sudo, whichever the system has.

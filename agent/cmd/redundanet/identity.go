@@ -227,7 +227,11 @@ func identityInit(args []string) error {
 		fmt.Printf("Identity written to %s\n", path)
 	}
 	printState(st)
-	fmt.Printf("next: redundanet service install%s\n", networkArg(*network))
+	if d != nodeDir {
+		// On a storage node the service is the node's unit, which
+		// `node init` starts next.
+		fmt.Printf("next: redundanet service install%s\n", networkArg(*network))
+	}
 	return nil
 }
 
@@ -502,8 +506,14 @@ func pendingDeviceKey(d string) (*identity.DeviceKey, error) {
 }
 
 // acceptState checks an identity made for this device's pending key and
-// writes it: the common end of accept-certificate and pair.
+// writes it: the common end of accept-certificate and pair. It writes
+// over none: a device that showed a pairing code and was then given its
+// identity another way (the page's wizard, `node init`) keeps that one
+// when the code is answered after all.
 func acceptState(d, network string, dev *identity.DeviceKey, st *identity.State) error {
+	if _, err := os.Stat(identityPath(d)); err == nil {
+		return hasIdentity(identityPath(d))
+	}
 	if err := st.Certificate.Verify(); err != nil {
 		return err
 	}

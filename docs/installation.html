@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Install | RedundaNet</title>
-    <meta name="description" content="Install the RedundaNet 3 agent on macOS, Windows and Linux, set up a Linux storage node, make your first backup and restore from it.">
+    <meta name="description" content="Install RedundaNet 3 in a few steps: a computer with a Linux server or a Raspberry Pi as its storage node, or a storage node on its own. Then your first backup and a restore.">
     <link rel="canonical" href="https://redundanet.com/installation.html">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -151,48 +151,14 @@
             margin: 0 auto;
         }
 
-        /* Table of contents */
         .guide-video {
             display: block;
             width: 100%;
             aspect-ratio: 16 / 9;
-            margin: 0 0 32px;
+            margin: 0 0 24px;
             border: 1px solid var(--border);
             border-radius: 16px;
             background: var(--bg-dark);
-        }
-
-        .toc {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 20px 28px;
-            margin-bottom: 48px;
-        }
-
-        .toc h2 {
-            font-size: 0.85rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: var(--text-muted);
-            margin-bottom: 12px;
-        }
-
-        .toc ul {
-            list-style: none;
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 6px 24px;
-        }
-
-        .toc a {
-            color: var(--text);
-            text-decoration: none;
-            font-size: 0.95rem;
-        }
-
-        .toc a:hover {
-            color: var(--primary);
         }
 
         /* Guide sections */
@@ -339,11 +305,315 @@
             text-decoration: none;
         }
 
+        /* Choose a path */
+        .pick {
+            margin-bottom: 48px;
+            scroll-margin-top: 24px;
+        }
+
+        .pick h2 {
+            font-size: 1.6rem;
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        .choices {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 16px;
+            margin-bottom: 18px;
+        }
+
+        .choice {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 22px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            color: var(--text);
+            text-decoration: none;
+            transition: border-color 0.2s, background 0.2s;
+        }
+
+        .choice:hover,
+        .choice:focus-visible,
+        .choice.on {
+            border-color: var(--primary);
+        }
+
+        .choice.on {
+            background: rgba(99, 102, 241, 0.14);
+        }
+
+        .choice .devices {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            color: var(--secondary);
+        }
+
+        .choice .devices svg {
+            width: 34px;
+            height: 34px;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.6;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .choice .devices i {
+            font-style: normal;
+            color: var(--text-muted);
+        }
+
+        .choice strong {
+            font-size: 1.1rem;
+            line-height: 1.3;
+        }
+
+        .choice .text {
+            color: var(--text-muted);
+            font-size: 0.95rem;
+            flex: 1;
+        }
+
+        .choice .go {
+            color: var(--primary);
+            font-weight: 600;
+            font-size: 0.95rem;
+        }
+
+        .choice .go::after {
+            content: " \2192";
+        }
+
+        .pick .need {
+            color: var(--text-muted);
+            font-size: 0.95rem;
+            margin-bottom: 8px;
+        }
+
+        .pick .need strong {
+            color: var(--text);
+        }
+
+        .pick .all {
+            display: none;
+            text-align: center;
+            margin-bottom: 18px;
+            font-size: 0.95rem;
+        }
+
+        .pick .all a {
+            color: var(--primary);
+            text-decoration: none;
+        }
+
+        /* With scripts the chosen path alone is shown; without, all three */
+        .js .pick .all {
+            display: block;
+        }
+
+        .js .path {
+            display: none;
+        }
+
+        .js .path.on {
+            display: block;
+        }
+
+        /* Steps */
+        .guide .steps {
+            list-style: none;
+            margin: 0 0 8px;
+            counter-reset: step;
+        }
+
+        .steps > li {
+            counter-increment: step;
+            position: relative;
+            padding: 0 0 26px 56px;
+            margin: 0;
+        }
+
+        .steps > li::before {
+            content: counter(step);
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background: var(--primary);
+            color: white;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .steps > li::after {
+            content: "";
+            position: absolute;
+            left: 18px;
+            top: 46px;
+            bottom: 8px;
+            width: 2px;
+            background: var(--border);
+        }
+
+        .steps > li:last-child::after {
+            display: none;
+        }
+
+        .guide .steps h3 {
+            margin: 8px 0 10px;
+            color: var(--text);
+        }
+
+        .where {
+            display: inline-block;
+            font-size: 0.78rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            padding: 3px 10px;
+            border-radius: 999px;
+            background: rgba(99, 102, 241, 0.18);
+            color: #c7d2fe;
+        }
+
+        .where.node {
+            background: rgba(34, 197, 94, 0.14);
+            color: #86efac;
+        }
+
+        .where.any {
+            background: rgba(148, 163, 184, 0.16);
+            color: var(--text);
+        }
+
+        .cmd {
+            position: relative;
+            margin: 0 0 14px;
+        }
+
+        .cmd pre {
+            margin: 0;
+        }
+
+        .cmd pre code {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .copy {
+            display: none;
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            padding: 5px 12px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--bg-dark);
+            color: var(--text-muted);
+            font: inherit;
+            font-size: 0.8rem;
+            cursor: pointer;
+        }
+
+        .js .copy {
+            display: inline-block;
+        }
+
+        .js .cmd pre {
+            padding-right: 110px;
+        }
+
+        .copy:hover {
+            color: var(--text);
+            border-color: var(--primary);
+        }
+
+        .copy.done {
+            color: var(--secondary);
+            border-color: var(--secondary);
+        }
+
+        .copy.done::after {
+            content: " \2713";
+        }
+
+        .guide .then {
+            margin: 0;
+        }
+
+        .guide .then a {
+            display: inline-block;
+            padding: 10px 20px;
+            border: 1px solid var(--primary);
+            border-radius: 8px;
+            font-weight: 600;
+        }
+
+        .guide .then a::after {
+            content: " \2193";
+        }
+
+        /* Folded details */
+        .guide details {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            margin: 0 0 12px;
+            scroll-margin-top: 24px;
+        }
+
+        .guide summary {
+            cursor: pointer;
+            padding: 14px 18px;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .guide details[open] > summary {
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 16px;
+        }
+
+        .guide details > :not(summary) {
+            margin-left: 18px;
+            margin-right: 18px;
+        }
+
+        .guide details > ul {
+            margin-left: 38px;
+        }
+
+        .guide details pre,
+        .guide details code {
+            background: var(--bg-dark);
+        }
+
+        .guide details .copy {
+            background: var(--bg-card);
+        }
+
+        .guide .more > p {
+            margin-top: 18px;
+        }
+
         @media (max-width: 768px) {
             .page-header h1 { font-size: 2rem; }
             .nav-links { gap: 12px 18px; order: 3; width: 100%; }
+            .steps > li { padding-left: 48px; }
+            .js .cmd pre { padding: 44px 16px 16px; }
         }
     </style>
+    <script>document.documentElement.className += " js";</script>
 </head>
 <body>
     <nav class="top">
@@ -369,106 +639,176 @@
     <main class="container">
         <div class="page-header">
             <h1 data-i18n="ig.header.title">Install</h1>
-            <p data-i18n="ig.header.subtitle">One line installs the agent and opens its page in your browser; the page makes your identity and sends you to the join form. A Linux storage node is one line and a pairing code. Then your first backup set.</p>
+            <p data-i18n="ig.header.subtitle">Pick what you have. Each path is a handful of steps, and each step is one line to paste or one button to press.</p>
         </div>
 
-        <video class="guide-video" controls playsinline preload="metadata" poster="video/install-poster.jpg">
-            <source src="video/how-to-install.mp4" type="video/mp4">
-        </video>
-
-        <nav class="toc" aria-label="On this page">
-            <h2 data-i18n="ig.toc.title">On this page</h2>
-            <ul>
-                <li><a href="#install" data-i18n="ig.toc.install">One line</a></li>
-                <li><a href="#macos">macOS</a></li>
-                <li><a href="#windows">Windows</a></li>
-                <li><a href="#linux" data-i18n="ig.toc.linux">Linux laptop or desktop</a></li>
-                <li><a href="#node" data-i18n="ig.toc.node">Linux storage node</a></li>
-                <li><a href="#backup" data-i18n="ig.toc.backup">First backup</a></li>
-                <li><a href="#restore" data-i18n="ig.toc.restore">Restore</a></li>
-                <li><a href="#everyday" data-i18n="ig.toc.everyday">Everyday commands</a></li>
-                <li><a href="#paths" data-i18n="ig.toc.paths">Where things live</a></li>
-            </ul>
-        </nav>
+        <section class="pick" id="choose">
+            <span id="install"></span><span id="node"></span>
+            <h2 data-i18n="ig.pick.title">What do you have?</h2>
+            <div class="choices">
+                <a class="choice" href="#server">
+                    <span class="devices"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="10" rx="1.5"/><path d="M2 19h20"/></svg><i>+</i><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+                    <strong data-i18n="ig.pick.server.title">A computer and a Linux server</strong>
+                    <span class="text" data-i18n="ig.pick.server.text">Your computer is backed up. The server shares its disk with the network.</span>
+                    <span class="go" data-i18n="ig.pick.go">Show the steps</span>
+                </a>
+                <a class="choice" href="#pi">
+                    <span class="devices"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="10" rx="1.5"/><path d="M2 19h20"/></svg><i>+</i><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="1.5"/><rect x="9" y="9.5" width="5" height="5" rx=".5"/><path d="M6 6V4M9 6V4M12 6V4M15 6V4M18 6V4M17 10.5h1.5M17 13.5h1.5"/></svg></span>
+                    <strong data-i18n="ig.pick.pi.title">A computer and a Raspberry Pi</strong>
+                    <span class="text" data-i18n="ig.pick.pi.text">Your computer is backed up. The Pi, with a disk plugged in, shares the space.</span>
+                    <span class="go" data-i18n="ig.pick.go">Show the steps</span>
+                </a>
+                <a class="choice" href="#alone">
+                    <span class="devices"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+                    <strong data-i18n="ig.pick.alone.title">Only a server or a Raspberry Pi</strong>
+                    <span class="text" data-i18n="ig.pick.alone.text">One machine does both: it shares its disk and backs up its own folders.</span>
+                    <span class="go" data-i18n="ig.pick.go">Show the steps</span>
+                </a>
+            </div>
+            <p class="all"><a href="#all" data-i18n="ig.pick.all">Show all three paths</a></p>
+            <p class="need" data-i18n="ig.pick.need"><strong>For every path:</strong> a sheet of paper for twelve words, and a free GitHub account to send the join request.</p>
+            <p class="need" data-i18n="ig.pick.none"><strong>No machine to share disk yet?</strong> Do steps 1, 2 and 5 of the first path. You ask to join without sharing disk, and add a storage node later.</p>
+        </section>
 
         <div class="guide">
-            <section id="install">
-                <h2 data-i18n="ig.install.title">One line</h2>
-                <p data-i18n="ig.install.intro">One line finds your platform, downloads the newest release, checks it against the signed release index, installs it, starts the agent as a service that runs at login, and opens the agent's page in your browser. The page walks you through the rest. In a terminal on macOS and Linux, in PowerShell on Windows:</p>
-                <pre><code># macOS and Linux
-curl -fsSL https://redundanet.com/install.sh | sh
-
-# Windows, in PowerShell
-irm https://redundanet.com/install.ps1 | iex</code></pre>
-                <ul>
-                    <li data-i18n="ig.install.setup">The page asks which case you are in: new here (a twelve-word phrase, shown once, then three of its words asked back), your recovery phrase at hand, or another device of yours nearby to pair with. Then it becomes the device's page: it says whether you are listed in the manifest yet and links to the join form filled in from this device until you are. The phrase appears only there, on a page served on 127.0.0.1 and reached through a one-time link. Prefer a terminal? <code>redundanet setup</code> walks you through the same steps.</li>
-                    <li data-i18n="ig.install.script">The scripts are <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/install.sh">docs/install.sh</a> and <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/install.ps1">docs/install.ps1</a> in the repository, short enough to read first. Each refuses a download whose sha256 or size differs from the signed index, puts the binary in your data directory where the agent can update it, puts it on your PATH (a link at <code>/usr/local/bin/redundanet</code> on macOS and Linux, the one step that asks for your password; the folder added to your user PATH on Windows, with nothing to approve), and has the installed binary check the index's signature itself.</li>
-                    <li data-i18n="ig.install.network">The network is built into the binary: its name, its hub, the operator keys and where the signed manifest is served. Nothing to paste and no flag to type; the agent fetches the manifest the first time it needs it.</li>
-                    <li data-i18n="ig.install.phrase"><strong>The phrase.</strong> <code>redundanet identity init</code> shows a twelve-word phrase once and never again. Write it down and keep it like a password: your member key comes from it, and so does every device you certify. There is no reset. <code>--passphrase</code> seals the identity file on disk.</li>
-                    <li data-i18n="ig.install.next">In the <a href="join.html">join form</a> it opened, add your member name and your contribution, then open the issue on GitHub; your devices are admitted once the maintainer has signed the manifest with you in it, and <code>redundanet status</code> says so.</li>
-                    <li data-i18n="ig.install.long">This page is the short form. The long one, with every option and the way by hand, is <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/install.md">docs/install.md</a> on GitHub.</li>
-                </ul>
+            <section class="path" id="server">
+                <h2 data-i18n="ig.pick.server.title">A computer and a Linux server</h2>
+                <ol class="steps">
+                    <li>
+                        <span class="where" data-i18n="ig.on.computer">Your computer</span>
+                        <h3 data-i18n="ig.step.install.title">Install RedundaNet</h3>
+                        <p data-i18n="ig.step.install.unix">macOS or Linux, in a terminal:</p>
+                        <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sh</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.step.install.win">Windows, in PowerShell:</p>
+                        <div class="cmd"><pre><code>irm https://redundanet.com/install.ps1 | iex</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.step.install.done">When it finishes, your browser opens the RedundaNet page.</p>
+                    </li>
+                    <li>
+                        <span class="where" data-i18n="ig.on.page">Your computer, the RedundaNet page</span>
+                        <h3 data-i18n="ig.step.identity.title">Write down your twelve words</h3>
+                        <p data-i18n="ig.step.identity.text">Choose <strong>I am new here</strong>, then <strong>Show my phrase</strong>. Write the twelve words on paper, in order, and type back the three the page asks for. They are the only key to your backups: nobody can reset them.</p>
+                    </li>
+                    <li>
+                        <span class="where node" data-i18n="ig.on.server">The server</span>
+                        <h3 data-i18n="ig.step.node.title">Install the storage node</h3>
+                        <p data-i18n="ig.step.node.text">Over SSH, with the disk you share mounted. Here it is at <code>/mnt/storage</code>:</p>
+                        <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.step.node.done">It ends with a <strong>pairing code</strong>. Copy it for the next step.</p>
+                    </li>
+                    <li>
+                        <span class="where" data-i18n="ig.on.page">Your computer, the RedundaNet page</span>
+                        <h3 data-i18n="ig.step.pair.title">Pair it with your computer</h3>
+                        <p data-i18n="ig.step.pair.text">Open <strong>Devices and network</strong> and go to <strong>Add a device</strong>. Paste the pairing code, type your twelve words, tick <strong>The new device contributes disk</strong> and press <strong>Pair</strong>. The words never leave your computer.</p>
+                    </li>
+                    <li>
+                        <span class="where" data-i18n="ig.on.page">Your computer, the RedundaNet page</span>
+                        <h3 data-i18n="ig.step.join.title">Ask to join</h3>
+                        <p data-i18n="ig.step.join.text">On <strong>Overview</strong>, press <strong>Join request</strong>. The form is already filled in: add a member name and how much disk you share, then send it. It opens an issue on GitHub.</p>
+                    </li>
+                </ol>
+                <p data-i18n="ig.path.film">The same steps as a film:</p>
+                <video class="guide-video" controls playsinline preload="metadata" poster="video/install-poster.jpg">
+                    <source src="video/how-to-install.mp4" type="video/mp4">
+                </video>
+                <p class="then"><a href="#after" data-i18n="ig.path.then">Then: wait, and back up</a></p>
             </section>
 
-            <section id="macos">
-                <h2>macOS</h2>
-                <p data-i18n="ig.mac.intro">Apple silicon is tested on the live network; the Intel build passes the test suite but has not run there yet. The one line above installs it and opens the page; the service is a launchd agent that starts at login.</p>
-                <ul>
-                    <li data-i18n="ig.mac.fda"><strong>Full Disk Access.</strong> A service that backs up Documents, Desktop or Downloads needs Full Disk Access for the agent. <code>backup add</code> says so when a folder is guarded: grant it to <code>redundanet</code> in System Settings, Privacy &amp; Security, then run the backup again. Granted once, it stays: the service runs the agent through a launcher that never changes, so macOS does not ask again after each update.</li>
-                    <li data-i18n="ig.mac.gatekeeper">Notarization is not active yet. A copy the script fetched carries no quarantine mark and runs at once; one a browser downloaded makes macOS ask you to allow it under Privacy &amp; Security first.</li>
-                    <li data-i18n="ig.mac.data">Data directory: <code>~/Library/Application Support/redundanet</code>; the binary is in its <code>bin</code>.</li>
-                </ul>
+            <section class="path" id="pi">
+                <h2 data-i18n="ig.pick.pi.title">A computer and a Raspberry Pi</h2>
+                <ol class="steps">
+                    <li>
+                        <span class="where" data-i18n="ig.on.computer">Your computer</span>
+                        <h3 data-i18n="ig.step.install.title">Install RedundaNet</h3>
+                        <p data-i18n="ig.step.install.unix">macOS or Linux, in a terminal:</p>
+                        <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sh</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.step.install.win">Windows, in PowerShell:</p>
+                        <div class="cmd"><pre><code>irm https://redundanet.com/install.ps1 | iex</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.step.install.done">When it finishes, your browser opens the RedundaNet page.</p>
+                    </li>
+                    <li>
+                        <span class="where" data-i18n="ig.on.page">Your computer, the RedundaNet page</span>
+                        <h3 data-i18n="ig.step.identity.title">Write down your twelve words</h3>
+                        <p data-i18n="ig.step.identity.text">Choose <strong>I am new here</strong>, then <strong>Show my phrase</strong>. Write the twelve words on paper, in order, and type back the three the page asks for. They are the only key to your backups: nobody can reset them.</p>
+                    </li>
+                    <li>
+                        <span class="where node" data-i18n="ig.on.pi">The Raspberry Pi</span>
+                        <h3 data-i18n="ig.step.flash.title">Flash the image and boot the Pi</h3>
+                        <p data-i18n="ig.step.flash.text">Take <code>redundanet-rpi-VERSION-arm64.img.xz</code> from the <a href="https://github.com/adefilippo83/redundanet/releases/latest">newest release</a> and write it to an SD card with Raspberry Pi Imager, "Use custom". Boot the Pi with the network cable in, wait a minute, then log in from a computer. The password is <code>redundanet</code>: change it with <code>passwd</code>.</p>
+                        <div class="cmd"><pre><code>ssh redundanet@redundanet.local</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.step.flash.code">The login message shows the <strong>pairing code</strong>. Copy it for step 5.</p>
+                    </li>
+                    <li>
+                        <span class="where node" data-i18n="ig.on.pi">The Raspberry Pi</span>
+                        <h3 data-i18n="ig.step.disk.title">Give the Pi its disk</h3>
+                        <p data-i18n="ig.step.disk.text">Plug in the disk that will hold the shares and find its name:</p>
+                        <div class="cmd"><pre><code>lsblk</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.step.disk.warn">Then format it. <strong>This erases that disk.</strong> Here it is <code>/dev/sda</code>:</p>
+                        <div class="cmd"><pre><code>sudo redundanet-install disk /dev/sda</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.step.disk.done">The Pi keeps shares only on this disk, never on the SD card.</p>
+                    </li>
+                    <li>
+                        <span class="where" data-i18n="ig.on.page">Your computer, the RedundaNet page</span>
+                        <h3 data-i18n="ig.step.pair.title">Pair it with your computer</h3>
+                        <p data-i18n="ig.step.pair.text">Open <strong>Devices and network</strong> and go to <strong>Add a device</strong>. Paste the pairing code, type your twelve words, tick <strong>The new device contributes disk</strong> and press <strong>Pair</strong>. The words never leave your computer.</p>
+                    </li>
+                    <li>
+                        <span class="where" data-i18n="ig.on.page">Your computer, the RedundaNet page</span>
+                        <h3 data-i18n="ig.step.join.title">Ask to join</h3>
+                        <p data-i18n="ig.step.join.text">On <strong>Overview</strong>, press <strong>Join request</strong>. The form is already filled in: add a member name and how much disk you share, then send it. It opens an issue on GitHub.</p>
+                    </li>
+                </ol>
+                <p class="then"><a href="#after" data-i18n="ig.path.then">Then: wait, and back up</a></p>
             </section>
 
-            <section id="windows">
-                <h2>Windows</h2>
-                <p data-i18n="ig.win.intro">The Windows build passes the test suite but has not run on the live network yet. The one line above, in Windows PowerShell 5.1 (every Windows 10 and 11 has it) or PowerShell 7, needs no administrator rights: the binary goes to <code>bin\redundanet.exe</code> in your data directory, that folder joins your user PATH (terminals opened from then on find <code>redundanet</code>), the service is a logon task that restarts on failure, and the page opens. By hand instead: the zip from the <a href="download.html">download page</a>, its sha256 checked as that page shows, the folder on your PATH, then two commands in a terminal.</p>
-                <pre><code>redundanet service install
-redundanet open</code></pre>
-                <ul>
-                    <li data-i18n="ig.win.unsigned">The binary is not code-signed yet, so Windows may warn before it runs. The script checks the sha256 against the signed index for you; a zip taken by hand, check yourself first.</li>
-                    <li data-i18n="ig.win.onedrive">A OneDrive online-only file is listed as skipped, "not on this computer", never pulled down.</li>
-                    <li data-i18n="ig.win.data">Data directory: <code>%AppData%\redundanet</code>; the binary is in its <code>bin</code>.</li>
-                </ul>
+            <section class="path" id="alone">
+                <h2 data-i18n="ig.pick.alone.title">Only a server or a Raspberry Pi</h2>
+                <p data-i18n="ig.alone.intro">With no other device, the machine makes its own identity: the twelve words are shown once, in its terminal. You need a terminal on it, over SSH or with a keyboard and screen.</p>
+                <ol class="steps">
+                    <li>
+                        <span class="where node" data-i18n="ig.on.machine">The server or the Pi</span>
+                        <h3 data-i18n="ig.alone.ready.title">Get the machine ready</h3>
+                        <p data-i18n="ig.alone.server"><strong>A Linux server.</strong> Over SSH, with the disk you share mounted. Here it is at <code>/mnt/storage</code>:</p>
+                        <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage --no-pair</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <details>
+                            <summary data-i18n="ig.alone.pi.summary">A Raspberry Pi instead</summary>
+                            <p data-i18n="ig.step.flash.text">Take <code>redundanet-rpi-VERSION-arm64.img.xz</code> from the <a href="https://github.com/adefilippo83/redundanet/releases/latest">newest release</a> and write it to an SD card with Raspberry Pi Imager, "Use custom". Boot the Pi with the network cable in, wait a minute, then log in from a computer. The password is <code>redundanet</code>: change it with <code>passwd</code>.</p>
+                            <div class="cmd"><pre><code>ssh redundanet@redundanet.local</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                            <p data-i18n="ig.step.disk.text">Plug in the disk that will hold the shares and find its name:</p>
+                            <div class="cmd"><pre><code>lsblk</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                            <p data-i18n="ig.step.disk.warn">Then format it. <strong>This erases that disk.</strong> Here it is <code>/dev/sda</code>:</p>
+                            <div class="cmd"><pre><code>sudo redundanet-install disk /dev/sda</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        </details>
+                    </li>
+                    <li>
+                        <span class="where node" data-i18n="ig.on.machine">The server or the Pi</span>
+                        <h3 data-i18n="ig.alone.init.title">Make its identity</h3>
+                        <div class="cmd"><pre><code>sudo redundanet3 node init</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <p data-i18n="ig.alone.init.text">It shows twelve words, once. Write them on paper, in order, and type back the three it asks for. They are the only key to your backups: nobody can reset them. Then it prints a link.</p>
+                    </li>
+                    <li>
+                        <span class="where any" data-i18n="ig.on.any">Any browser, a phone will do</span>
+                        <h3 data-i18n="ig.step.join.title">Ask to join</h3>
+                        <p data-i18n="ig.alone.join.text">Open the link the machine printed. Nothing in it is secret, so you can send it to your phone. The form is already filled in: add a member name and how much disk you share, then send it. It opens an issue on GitHub. Lost the link? Run the command of step 2 again.</p>
+                    </li>
+                </ol>
+                <p class="then"><a href="#after" data-i18n="ig.path.then">Then: wait, and back up</a></p>
             </section>
 
-            <section id="linux">
-                <h2 data-i18n="ig.linux.title">Linux laptop or desktop</h2>
-                <p data-i18n="ig.linux.intro">x86-64 and ARM64 are tested on the live network, including Raspberry Pi 5. For a machine you sit at: the one line above, then the page. The service is a systemd user unit that starts at login and keeps running when you log out.</p>
-                <ul>
-                    <li data-i18n="ig.linux.data">Data directory: <code>~/.config/redundanet</code>; the binary is in its <code>bin</code>.</li>
-                    <li data-i18n="ig.linux.node">For a headless machine that contributes disk, use the storage node flow below instead.</li>
-                </ul>
-            </section>
-
-            <section id="node">
-                <h2 data-i18n="ig.node.title">Linux storage node</h2>
-                <p>A Raspberry Pi can skip the steps below: each stable release carries a ready-to-boot image with the agent installed as a storage node. Flash it, boot it, pair it from a device of yours with the code it leaves on the SD card, and give it a disk labeled REDUNDANET, which it mounts on its own. The guide is <a href="https://github.com/adefilippo83/redundanet/blob/main/rpi-image/README.md">rpi-image/README.md</a>.</p>
-                <p data-i18n="ig.node.intro">A storage node is a Linux machine, usually headless, that holds other members' shares. It runs the agent as a system service under its own user, and it never holds your phrase: a device of yours certifies it through a one-time code. One line as root on the node, one command on your laptop, on the same network or anywhere: the hub relays the exchange when the two cannot reach each other.</p>
-                <h3 data-i18n="ig.node.s1">1. On the node: install</h3>
-                <pre><code>curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage</code></pre>
-                <p data-i18n="ig.node.s1.desc">The same download and checks, then <code>redundanet node install</code>: it creates the service user, the directories and the unit, puts the binary in place and shows a <strong>pairing code</strong>. <code>/mnt/storage</code> is the disk you contribute, mounted; the share store goes in its <code>redundanet3</code> directory, and a path that is not a mount point is refused, so shares never land on the system disk. A storage node needs at least 10 GiB free above its floor.</p>
-                <h3 data-i18n="ig.node.s2">2. On your laptop: pair</h3>
-                <pre><code>redundanet device pair --storage &lt;code&gt;</code></pre>
-                <p data-i18n="ig.node.s2.desc">With your phrase, your laptop certifies the node through the code and hands it the network. The node starts by itself, and your laptop remembers it, so <code>redundanet setup</code> or <code>redundanet join-request</code> puts its key and name into the <a href="join.html">join form</a>; the node prints its <code>storage:</code> lines too. It counts once the maintainer has signed the manifest with them.</p>
-                <p data-i18n="ig.node.alt">No laptop of yours at all? The runbook's script makes the same layout with a certificate file copied over SSH.</p>
-                <ul>
-                    <li data-i18n="ig.node.layout">Layout: data in <code>/var/lib/redundanet3</code>, the binary at <code>/var/lib/redundanet3/bin/redundanet</code>, service user <code>redundanet3</code>, unit <code>redundanet-agent</code>, settings in <code>/etc/redundanet3/agent.env</code> (<code>NETWORK</code>, <code>CHANNEL</code>, <code>STORAGE_PATH</code>).</li>
-                    <li data-i18n="ig.node.fullpath">On a node the command is <code>sudo redundanet3</code>, a copy of the program that root owns at <code>/usr/local/bin/redundanet3</code>. On a RedundaNet 2 node the Python <code>redundanet</code> on PATH is the legacy tool.</li>
-                    <li data-i18n="ig.node.firewall">No inbound firewall rule is needed. A node may forward a UDP port and list it in the join request as <code>udp_port</code> to be reached directly more often.</li>
-                    <li data-i18n="ig.node.page">The local page over SSH: <code>ssh -L 4470:127.0.0.1:4470 node</code>, then <code>sudo redundanet3 open --print</code>.</li>
-                    <li data-i18n="ig.node.runbook">The runbook: <a href="https://github.com/adefilippo83/redundanet/blob/main/agent/deploy/node/README.md">agent/deploy/node/README.md</a>.</li>
-                </ul>
+            <section id="after">
+                <h2 data-i18n="ig.after.title">After the last step</h2>
+                <p data-i18n="ig.after.wait">The maintainer adds you by signing the member list, usually within a day. The RedundaNet page says when you are in; on a storage node, <code>sudo redundanet3 status</code> does. Then choose what to back up.</p>
             </section>
 
             <section id="backup">
                 <h2 data-i18n="ig.backup.title">First backup</h2>
                 <p data-i18n="ig.backup.intro">Once your devices are admitted (the maintainer has merged your join request), add a backup set: a name and one or more folders. The agent scans it daily and runs a restore test weekly.</p>
+                <p data-i18n="ig.backup.page">On the RedundaNet page: <strong>Backups</strong>, then <strong>Add a folder</strong>. Or in a terminal:</p>
                 <pre><code>redundanet backup add NAME FOLDER [FOLDER...] [--exclude a,b]
 redundanet backup list        # sets, last runs, skipped files by reason, restore tests
 redundanet backup run [NAME]  # a run now, instead of waiting for the daily one
 redundanet backup verify      # a restore test now; the result shows in backup list</code></pre>
                 <ul>
+                    <li data-i18n="ig.backup.node">On a storage node the command is <code>sudo redundanet3</code>, and its service has limits of its own. It does not see <code>/home</code>: keep what the node backs up under <code>/srv</code> or on a data disk. It restores only into its own directory, for example <code>--to /var/lib/redundanet3/restored</code>.</li>
                     <li data-i18n="ig.backup.retention">Snapshots are kept by the retention policy, set on the Settings card of the local page or with <code>redundanet backup retention</code>. Nothing can be deleted in its first 7 days on a storage server, and a deletion becomes final only 30 days later; until then it can be undone.</li>
                     <li data-i18n="ig.backup.remove"><code>backup remove NAME</code> drops a set. <code>backup cleanup [--dry-run] [--force]</code> runs the cleanup now; it also runs weekly on its own.</li>
                     <li data-i18n="ig.backup.guide">The member guide: <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/backups.md">docs/backups.md</a>.</li>
@@ -484,9 +824,72 @@ redundanet restore start DEVICE SNAPSHOT [PATH] --to DIR [--overwrite]
 redundanet restore status</code></pre>
             </section>
 
-            <section id="everyday">
-                <h2 data-i18n="ig.everyday.title">Everyday commands</h2>
-                <pre><code>redundanet status [--json]          # what the running agent sees
+            <section id="details" class="more">
+                <h2 data-i18n="ig.more.title">Details</h2>
+
+                <details>
+                    <summary data-i18n="ig.more.line">What the one line does</summary>
+                    <ul>
+                        <li data-i18n="ig.install.script">The scripts are <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/install.sh">docs/install.sh</a> and <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/install.ps1">docs/install.ps1</a> in the repository, short enough to read first. Each refuses a download whose sha256 or size differs from the signed index, puts the binary in your data directory where the agent can update it, puts it on your PATH (a link at <code>/usr/local/bin/redundanet</code> on macOS and Linux, the one step that asks for your password; the folder added to your user PATH on Windows, with nothing to approve), and has the installed binary check the index's signature itself.</li>
+                        <li data-i18n="ig.install.network">The network is built into the binary: its name, its hub, the operator keys and where the signed manifest is served. Nothing to paste and no flag to type; the agent fetches the manifest the first time it needs it.</li>
+                        <li data-i18n="ig.more.setup">Prefer a terminal to the page? <code>redundanet setup</code> walks you through the same steps, and <code>redundanet device pair --storage</code> pairs a storage node: it asks for the code, then for your words.</li>
+                    </ul>
+                </details>
+
+                <details id="macos">
+                    <summary>macOS</summary>
+                    <p data-i18n="ig.mac.intro">Apple silicon is tested on the live network; the Intel build passes the test suite but has not run there yet. The one line above installs it and opens the page; the service is a launchd agent that starts at login.</p>
+                    <ul>
+                        <li data-i18n="ig.mac.fda"><strong>Full Disk Access.</strong> A service that backs up Documents, Desktop or Downloads needs Full Disk Access for the agent. <code>backup add</code> says so when a folder is guarded: grant it to <code>redundanet</code> in System Settings, Privacy &amp; Security, then run the backup again. Granted once, it stays: the service runs the agent through a launcher that never changes, so macOS does not ask again after each update.</li>
+                        <li data-i18n="ig.mac.gatekeeper">Notarization is not active yet. A copy the script fetched carries no quarantine mark and runs at once; one a browser downloaded makes macOS ask you to allow it under Privacy &amp; Security first.</li>
+                        <li data-i18n="ig.mac.data">Data directory: <code>~/Library/Application Support/redundanet</code>; the binary is in its <code>bin</code>.</li>
+                    </ul>
+                </details>
+
+                <details id="windows">
+                    <summary>Windows</summary>
+                    <p data-i18n="ig.win.intro">The Windows build passes the test suite but has not run on the live network yet. The one line above, in Windows PowerShell 5.1 (every Windows 10 and 11 has it) or PowerShell 7, needs no administrator rights: the binary goes to <code>bin\redundanet.exe</code> in your data directory, that folder joins your user PATH (terminals opened from then on find <code>redundanet</code>), the service is a logon task that restarts on failure, and the page opens. By hand instead: the zip from the <a href="download.html">download page</a>, its sha256 checked as that page shows, the folder on your PATH, then two commands in a terminal.</p>
+                    <pre><code>redundanet service install
+redundanet open</code></pre>
+                    <ul>
+                        <li data-i18n="ig.win.unsigned">The binary is not code-signed yet, so Windows may warn before it runs. The script checks the sha256 against the signed index for you; a zip taken by hand, check yourself first.</li>
+                        <li data-i18n="ig.win.onedrive">A OneDrive online-only file is listed as skipped, "not on this computer", never pulled down.</li>
+                        <li data-i18n="ig.win.data">Data directory: <code>%AppData%\redundanet</code>; the binary is in its <code>bin</code>.</li>
+                    </ul>
+                </details>
+
+                <details id="linux">
+                    <summary data-i18n="ig.linux.title">Linux laptop or desktop</summary>
+                    <p data-i18n="ig.linux.intro">x86-64 and ARM64 are tested on the live network, including Raspberry Pi 5. For a machine you sit at: the one line above, then the page. The service is a systemd user unit that starts at login and keeps running when you log out.</p>
+                    <ul>
+                        <li data-i18n="ig.linux.data">Data directory: <code>~/.config/redundanet</code>; the binary is in its <code>bin</code>.</li>
+                    </ul>
+                </details>
+
+                <details id="storage-node">
+                    <summary data-i18n="ig.node.title">Linux storage node</summary>
+                    <p data-i18n="ig.node.s1.desc">The same download and checks, then <code>redundanet node install</code>: it creates the service user, the directories and the unit, puts the binary in place and shows a <strong>pairing code</strong>. <code>/mnt/storage</code> is the disk you contribute, mounted; the share store goes in its <code>redundanet3</code> directory, and a path that is not a mount point is refused, so shares never land on the system disk. A storage node needs at least 10 GiB free above its floor.</p>
+                    <ul>
+                        <li data-i18n="ig.node.words">Paired from your computer, a node never holds your twelve words: it receives a certificate of its own, on the same network or anywhere, since the hub relays the exchange. A node that makes its own identity shows the words once, in its terminal.</li>
+                        <li data-i18n="ig.node.layout">Layout: data in <code>/var/lib/redundanet3</code>, the binary at <code>/var/lib/redundanet3/bin/redundanet</code>, service user <code>redundanet3</code>, unit <code>redundanet-agent</code>, settings in <code>/etc/redundanet3/agent.env</code> (<code>NETWORK</code>, <code>CHANNEL</code>, <code>STORAGE_PATH</code>).</li>
+                        <li data-i18n="ig.node.fullpath">On a node the command is <code>sudo redundanet3</code>, a copy of the program that root owns at <code>/usr/local/bin/redundanet3</code>. On a RedundaNet 2 node the Python <code>redundanet</code> on PATH is the legacy tool.</li>
+                        <li data-i18n="ig.node.firewall">No inbound firewall rule is needed. A node may forward a UDP port and list it in the join request as <code>udp_port</code> to be reached directly more often.</li>
+                        <li data-i18n="ig.node.page">The local page over SSH: <code>ssh -L 4470:127.0.0.1:4470 node</code>, then <code>sudo redundanet3 open --print</code>.</li>
+                        <li data-i18n="ig.node.runbook">The runbook: <a href="https://github.com/adefilippo83/redundanet/blob/main/agent/deploy/node/README.md">agent/deploy/node/README.md</a>.</li>
+                    </ul>
+                </details>
+
+                <details id="raspberry-pi">
+                    <summary>Raspberry Pi</summary>
+                    <ul>
+                        <li data-i18n="ig.pi.nossh">The pairing code without SSH: power the Pi off, put its SD card in your computer and read <code>redundanet-pairing-code.txt</code>. The code stays the same until the Pi has its identity. <code>redundanet-status.txt</code> beside it says how the Pi is doing.</li>
+                        <li data-i18n="ig.pi.guide">The image is 64-bit; Raspberry Pi 5 is the tested board. The full guide: <a href="https://github.com/adefilippo83/redundanet/blob/main/rpi-image/README.md">rpi-image/README.md</a>.</li>
+                    </ul>
+                </details>
+
+                <details id="everyday">
+                    <summary data-i18n="ig.everyday.title">Everyday commands</summary>
+                    <pre><code>redundanet status [--json]          # what the running agent sees
 redundanet open                     # the local page, 127.0.0.1:4470, through a one-time link
 redundanet logs [-n 100]
 redundanet network status [--refresh]
@@ -495,28 +898,31 @@ redundanet update check | apply | status
 redundanet diagnostics [--out FILE] # a bundle with no paths, URLs or addresses, to send by hand
 redundanet device revoke --device KEY   # a lost device: prints a signed revocation for the manifest
 redundanet version</code></pre>
-                <ul>
-                    <li data-i18n="ig.everyday.revoke"><code>device revoke</code> runs on any device of the member and asks for the phrase. The record goes into the manifest under <code>revocations:</code>; the operator signs and merges, and every agent and server refuses the device from then on.</li>
-                    <li data-i18n="ig.everyday.cli">Every command: <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/cli.md">docs/cli.md</a>.</li>
-                </ul>
-            </section>
+                    <ul>
+                        <li data-i18n="ig.everyday.revoke"><code>device revoke</code> runs on any device of the member and asks for the phrase. The record goes into the manifest under <code>revocations:</code>; the operator signs and merges, and every agent and server refuses the device from then on.</li>
+                        <li data-i18n="ig.everyday.cli">Every command: <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/cli.md">docs/cli.md</a>.</li>
+                    </ul>
+                </details>
 
-            <section id="paths">
-                <h2 data-i18n="ig.paths.title">Where things live</h2>
-                <div class="table-wrap">
-                <table>
-                    <thead>
-                        <tr><th data-i18n="ig.paths.col.where">Where</th><th data-i18n="ig.paths.col.what">Data directory</th></tr>
-                    </thead>
-                    <tbody>
-                        <tr><td>macOS</td><td><code>~/Library/Application Support/redundanet</code></td></tr>
-                        <tr><td>Linux</td><td><code>~/.config/redundanet</code></td></tr>
-                        <tr><td>Windows</td><td><code>%AppData%\redundanet</code></td></tr>
-                        <tr><td data-i18n="ig.paths.node">Linux storage node</td><td><code>/var/lib/redundanet3</code>, <span data-i18n="ig.paths.nodeStore">share store in</span> <code>STORAGE_PATH/redundanet3</code></td></tr>
-                    </tbody>
-                </table>
-                </div>
-                <p data-i18n="ig.paths.local">The local page and the command line talk only to the agent on the same computer, on 127.0.0.1:4470, never on the LAN. Nothing is uploaded anywhere by itself. See the <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md">privacy policy</a> and <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/configuration.md">docs/configuration.md</a>.</p>
+                <details id="paths">
+                    <summary data-i18n="ig.paths.title">Where things live</summary>
+                    <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr><th data-i18n="ig.paths.col.where">Where</th><th data-i18n="ig.paths.col.what">Data directory</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td>macOS</td><td><code>~/Library/Application Support/redundanet</code></td></tr>
+                            <tr><td>Linux</td><td><code>~/.config/redundanet</code></td></tr>
+                            <tr><td>Windows</td><td><code>%AppData%\redundanet</code></td></tr>
+                            <tr><td data-i18n="ig.paths.node">Linux storage node</td><td><code>/var/lib/redundanet3</code>, <span data-i18n="ig.paths.nodeStore">share store in</span> <code>STORAGE_PATH/redundanet3</code></td></tr>
+                        </tbody>
+                    </table>
+                    </div>
+                    <p data-i18n="ig.paths.local">The local page and the command line talk only to the agent on the same computer, on 127.0.0.1:4470, never on the LAN. Nothing is uploaded anywhere by itself. See the <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md">privacy policy</a> and <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/configuration.md">docs/configuration.md</a>.</p>
+                </details>
+
+                <p data-i18n="ig.install.long">This page is the short form. The long one, with every option and the way by hand, is <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/install.md">docs/install.md</a> on GitHub.</p>
             </section>
 
             <section id="next">
@@ -544,6 +950,49 @@ redundanet version</code></pre>
         </div>
     </footer>
 
+    <script>
+    // The chosen path alone is shown, an old link still lands where it
+    // pointed, and a command is copied with its button.
+    (function () {
+        var paths = ["server", "pi", "alone"];
+        function show(id) {
+            paths.forEach(function (p) {
+                document.getElementById(p).classList.toggle("on", id === "all" || id === p);
+                document.querySelector('.choice[href="#' + p + '"]').classList.toggle("on", id === p);
+            });
+        }
+        function route() {
+            var id = location.hash.slice(1);
+            if (id === "all") { show("all"); return; }
+            var el = id && document.getElementById(id);
+            if (!el) { return; }
+            var path = el.closest(".path");
+            var fold = el.closest("details");
+            if (path) { show(path.id); }
+            if (fold) { fold.open = true; }
+            if (path || fold) { el.scrollIntoView(); }
+        }
+        function select(code) {
+            var range = document.createRange();
+            range.selectNodeContents(code);
+            var sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+        }
+        window.addEventListener("hashchange", route);
+        route();
+        document.addEventListener("click", function (e) {
+            var button = e.target.closest(".copy");
+            if (!button) { return; }
+            var code = button.parentNode.querySelector("code");
+            if (!navigator.clipboard || !navigator.clipboard.writeText) { select(code); return; }
+            navigator.clipboard.writeText(code.textContent).then(function () {
+                button.classList.add("done");
+                setTimeout(function () { button.classList.remove("done"); }, 1600);
+            }, function () { select(code); });
+        });
+    })();
+    </script>
     <script src="/i18n/i18n.js"></script>
 </body>
 </html>

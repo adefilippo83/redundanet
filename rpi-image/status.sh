@@ -32,7 +32,8 @@ fi
   echo "$agent"
   echo
   echo "next: list the node. On the device that paired it, redundanet join-request opens the form with"
-  echo "this node filled in; the node counts once the maintainer has merged it under storage: in the manifest."
+  echo "this node filled in; a node that made its own identity prints the link again with sudo redundanet3"
+  echo "node init. The node counts once the maintainer has merged it under storage: in the manifest."
   echo "over SSH (redundanet@redundanet.local): sudo redundanet3 status"
   echo "the page: ssh -L 4470:127.0.0.1:4470 redundanet@redundanet.local, then sudo redundanet3 open --print"
 } > "$STATUS.new" 2>&1 && mv -f "$STATUS.new" "$STATUS"

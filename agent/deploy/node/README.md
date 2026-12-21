@@ -32,7 +32,20 @@ network is given an invite from that network's administrator, `--node
 /mnt/storage --invite rn3:inv:...` on the one line or `node install
 --invite`: it joins the invite's network before it shows its pairing
 code, and once paired it sends its request to that network's hub instead
-of printing the lines; the same line run again sends the request again. `install.sh` below makes
+of printing the lines; the same line run again sends the request again.
+
+A member whose only machine is the node has no device to pair it from:
+`--node /mnt/storage --no-pair` on the one line lays the node out and
+shows no code, and `sudo redundanet3 node init` then makes the identity on
+the node itself. The recovery phrase is shown once on the node's terminal
+and three of its words are asked back (`--from-phrase` takes a member's
+own instead), the node prints the link to the join form, filled in, for a
+browser on any device, and the service is started; a node that kept an
+invite sends its request to that network's hub. Run again it makes the
+request again.
+[docs/install.md](../../../docs/install.md#a-storage-node-on-its-own).
+
+`install.sh` below makes
 the same layout from a script, which the Pi image uses, and keeps the
 certificate-file flow for a node the laptop cannot reach.
 
