@@ -3,7 +3,7 @@
 # revision whose manifest.sig an operator key signed, and only a higher one.
 # Edit, raise revision by one, then sign: scripts/sign.sh manifest.
 schema: 3
-revision: 18
+revision: 19
 network:
   name: redundanet
   encoding: {k: 2, n: 4}
@@ -42,6 +42,11 @@ members:
     key: xopaoyhw4lhr7jjqg4sreiu3zuwyblypi4rnrcskwdn7arynylka
     contribution_gb: 235
     joined: 2026-12-11
+    status: active
+  - name: venturellijc
+    key: 3ywrw443m2agbwomdnnsevnj34wc7zwt6msuksf6mikhxqj3ly6a
+    contribution_gb: 0
+    joined: 2026-12-21
     status: active
 storage:
   - member: adefilippo83
