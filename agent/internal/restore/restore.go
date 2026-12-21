@@ -85,17 +85,27 @@ func fetchIndex(ctx context.Context, e engine.Engine, capStr string) (*snapshot.
 	return snapshot.DecodeIndex(buf.Bytes())
 }
 
-// Directory fetches a directory object.
+// Directory fetches a folder's listing, whole: the one directory object
+// of a folder with few names, or every page of a folder that is kept in
+// pages (snapshot.Unpaged), several at a time. A page that does not read
+// is the folder's listing that does not read.
 func Directory(ctx context.Context, e engine.Engine, capStr string) (*snapshot.Directory, error) {
-	rc, err := object.ParseReadCap(capStr)
+	one := func(ctx context.Context, capStr string) (*snapshot.Directory, error) {
+		rc, err := object.ParseReadCap(capStr)
+		if err != nil {
+			return nil, err
+		}
+		var buf bytes.Buffer
+		if err := read(ctx, e, rc, &buf); err != nil {
+			return nil, err
+		}
+		return snapshot.DecodeDirectory(buf.Bytes())
+	}
+	d, err := one(ctx, capStr)
 	if err != nil {
 		return nil, err
 	}
-	var buf bytes.Buffer
-	if err := read(ctx, e, rc, &buf); err != nil {
-		return nil, err
-	}
-	return snapshot.DecodeDirectory(buf.Bytes())
+	return snapshot.Unpaged(ctx, d, one)
 }
 
 // Browse walks from a snapshot's top down the path elements and returns

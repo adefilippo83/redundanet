@@ -89,6 +89,17 @@ func start(t *testing.T, e *engine.Fake, dir string, change func(*Config)) *rig 
 		lg = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	cfg := Config{Engine: e, Member: m, Device: d, Access: "RNTEST", Secret: "secret", DataDir: dir, ChunkSize: 1 << 20, Quiet: time.Hour, MaxAge: 100 * time.Hour, Log: lg}
+	// With REDUNDANET_TEST_PAGES set, every gateway of these tests stores
+	// its folders in pages a few names long, so that the whole package is
+	// a test of what reads and writes them:
+	//
+	//	REDUNDANET_TEST_PAGES=1 go test ./internal/s3/
+	//
+	// A test that is about a folder as one listing says so itself.
+	if os.Getenv("REDUNDANET_TEST_PAGES") != "" {
+		cfg.Pages = true
+		t.Cleanup(snapshot.SetPageSize(2, 8))
+	}
 	if change != nil {
 		change(&cfg)
 	}

@@ -292,7 +292,9 @@ func (r *run) convertDir(ctx context.Context, capStr string) (string, bool, erro
 	for i := range d.Entries {
 		en := &d.Entries[i]
 		switch en.Kind {
-		case snapshot.KindDir:
+		case snapshot.KindDir, snapshot.KindPage:
+			// A page of a folder kept in pages is a listing, converted as
+			// a folder's is: the listing of pages then names the new one.
 			newCap, c, err := r.convertDir(ctx, en.Cap)
 			if err != nil {
 				return "", false, err

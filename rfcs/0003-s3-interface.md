@@ -264,6 +264,10 @@ network. Memory is bounded: past a number of names, folders with no change
 waiting are dropped, the ones used longest ago first, and read again when
 asked for.
 
+A folder with many names is stored in pages and not as one listing, so
+that a change writes a page and not the folder ("Listings in pages, as
+built"). In memory and to a client it is one folder either way.
+
 `ListObjects` and `ListObjectsV2` take a prefix, the slash as delimiter, a
 page size and a place to go on from, and answer in S3's order.
 
@@ -416,6 +420,10 @@ Because a bucket is in the index from the moment it is made, with a listing
 of version 2, an older cleanup on another device of the member stops from
 that moment too, and starts again when that device has updated.
 
+A folder in pages has a listing of version 3, and the same holds for it
+one release later: every agent reads pages before any device writes them
+("Listings in pages, as built").
+
 ## What was tried
 
 Both builds ran on a test network of four storage servers at 2-of-4, the
@@ -456,7 +464,8 @@ and the rest in step 3.
 **Not tried at all:** a storage server off during writes; a current rclone;
 clients on Windows and macOS; a bucket of 100,000 keys or more; memory
 bounded at that size; a second real device. None of these was tried in
-step 3's build either: they are its exit, with released binaries.
+step 3's build either: they are its exit, with released binaries, and
+"The exit of step 3, as tried" has what came of them.
 
 ## Limits, said plainly
 
@@ -467,11 +476,21 @@ step 3's build either: they are its exit, with released binaries.
 - **Sustained small writes wait.** A fold takes seconds, and the tail holds
   about 150 to 300 changes. More small changes than that per fold, for
   long, and writes wait for folds.
-- **A folder with very many keys is costly.** A folder is one listing, of
-  about a quarter of a kilobyte per key, written again by every fold that
-  touched it: 10,000 keys in one folder is 2.5 MB per fold. restic spreads
-  its packs over 256 folders. Listings split into pages are later work,
-  which large backup folders want too.
+- **A folder with very many keys is read whole.** It is stored in pages,
+  so a change writes the page it is in and no longer the folder ("Listings
+  in pages, as built"). The first use of the folder after a start still
+  reads every page, 32 at a time, and the folder is in memory whole
+  while it is in use. Up to 3.0.76, and on a device that does not write
+  pages yet, a folder is one listing of about 200 bytes per key, written
+  again by every fold that touched it.
+- **Small objects cost more than they hold.** What a fold replaces is
+  deleted data, and counts against the member's allocation as long as any
+  deleted data does: 37 to 44 days. With a folder as one listing that used
+  an allocation of 1 GB up with 58,531 objects of 11 bytes ("The exit of
+  step 3, as tried"). In pages the same objects cost about 460 bytes
+  of allocation each where they cost 7 kB, which is still far more than 11
+  bytes: every fold writes a page for each folder it changed, the listings
+  above it and the index.
 - **A device is meant to have a few buckets.** Each adds up to about thirty
   snapshot records to the index, which every fold and every backup writes
   again.
@@ -537,7 +556,8 @@ Each ends with something that runs.
    released binaries on a test network: the restic and rclone cycles above
    with current versions, from Linux, macOS and Windows; everything under
    "not tried" tried; the agent killed in the middle of each kind of
-   change.
+   change. Tried on 21 December 2026, all but Windows, and the largest
+   bucket stopped short of 100,000 keys.
 4. **The page.** Buckets on the agent's page in its ten languages: what
    each holds, the key pair, history, a copy, setting back, and the word
    when a cleanup waits for `--force`. Exit: a member sets up restic from
@@ -547,7 +567,9 @@ Each ends with something that runs.
    `restic check --read-data` and no failure. It was not waited for: the
    maintainer released step 3 on the stable channel on 18 December 2026.
 6. **Later, each its own decision:** Kopia, after a trial of its own, and
-   other tools after theirs; access from the LAN; listings in pages.
+   other tools after theirs; access from the LAN. Listings in pages stood
+   here and were built when the exit of step 3 showed what a folder as one
+   listing costs ("Listings in pages, as built").
 
 ## Step 1 as built
 
@@ -696,8 +718,8 @@ interface.
 
 Built on 18 December 2026, on 3.0.66, and released the same day in 3.0.67,
 on the stable channel at the maintainer's decision and not on the early one
-first, as steps 3 and 5 had planned. The exit below is still to be tried
-with the released binaries.
+first, as steps 3 and 5 had planned. The exit was tried three days later
+with the released binaries, and is the section after this one.
 
 - **`internal/s3`** is the interface: the requests and their signatures,
   the tail and its fold, uploads in parts, history, a copy, a setting back
@@ -803,6 +825,60 @@ a second real device, and a taking over on the test network; the agent
 killed in the middle of a fold, a copy, a setting back and the deletion
 of a bucket.
 
+## The exit of step 3, as tried
+
+Tried on 21 December 2026 with the released 3.0.76 and nothing else: on two
+Linux virtual machines the agent as its own updater had installed it, and
+on a Mac (macOS 27.2, Apple silicon) the released binary with a data
+directory of its own. One device used the test network of four storage
+servers at 2-of-4. The tests that need two devices of one member used a
+second test network, three storage servers at 1-of-2, with a member made
+for the trial.
+
+| What | Result |
+| --- | --- |
+| restic 0.18.1 on Linux: init, backup of 319 files and 26.9 MiB, check with every pack read, restore, second backup, forget and prune, check | All passed, the restore identical. Init 4 s, backup 88 s, check 7 s, restore 6 s, second backup 11 s, check 12 s. |
+| rclone 1.60.1 on Linux: 319 files | Up in 77 s. Check: 319 matching. A second sync sends nothing. Back in 9 s, identical. |
+| The same two cycles with the current tools, restic 0.20.0 and rclone 1.76.1, on Linux and on macOS: 91 files, 10 MiB | All passed on both, restores and copies back identical. Names with spaces, `+`, `&` and letters outside ASCII came back as they went. |
+| One of the four storage servers stopped for five minutes: a restic backup, 20 small writes and an rclone copy of 110 files, then a check with every pack read and a restore, the server still off | Every write was told OK, and the restore was identical. The copy took 114 s, about twice what it takes with four servers. With the server back, the check and the restore passed again. The shares that server missed, of about 22 objects, are a repair's to fill in: a hub leaves an object that never had all its shares alone for 24 hours, so this was not seen. |
+| Killed in a fold: four times 0.3 to 0.7 s into one of about a second, twice just after one began by itself in a burst of 480 writes from 8 writers, four times just after one | 1,271 keys had been told OK, and all were there after every start. Killed inside a fold, the changes still waited in the root, up to 230 of them and 16.6 KiB, and were folded later. 4 keys were there that had not been told OK: written, the answer lost with the agent. |
+| Killed in `s3 off`, which folds | The interface came back off when the setting had been written, on when it had not. The changes were in the root either way. |
+| Killed in a copy, 13 times, 0.05 to 1 s in | 9 times there was no copy, 4 times the whole copy, which restic checked. Twice of those the command was cut off and the copy was there. The bucket it was copied from was untouched each time. |
+| Killed in a setting back, 11 times, 0.2 to 2.1 s in | 4 times the bucket was what it had been. 7 times it was what it was set back to: 6 times the command had answered before the kill, once it was cut off. Whole each time: 310 or 320 keys, compared name by name and size by size. |
+| Killed while a bucket of 120 keys was emptied and deleted, twice; killed in the request that deletes an empty bucket, three times | The bucket was there with 88 and with 43 keys, and the same deletion again ended it. The empty bucket was gone each time. |
+| Killed in one upload of 12 MB, and in the same upload in parts | The object was not there. Sent again, the same SHA-256. The upload in parts that was begun stays open, and `s3 status` counts it. |
+| A second device of the member | It listed the first device's buckets from the servers' roots. RedundaNet's own restore wrote restic's bucket out there; restic checked the folder with every pack read and restored 88 files, identical. Its cleanup, as a dry run, found 98 of the member's 100 objects reachable. |
+| A taking over: the first device killed for good with 91 changes, 16 KiB, waiting in its root | The second device took both buckets over, in 1.8 and 1.6 s. restic there found both snapshots, checked every pack and restored 89 files, identical. The other bucket had its 85 keys, the 5 written last among them. A backup, a prune and a check from the second device passed, and its cleanup would delete nothing the buckets name. |
+| A bucket of 100,000 keys: files of 11 bytes in 100 folders of 1,000, sent by rclone 32 at a time | **Stopped at 58,531 keys** after 27 minutes, with `403 QuotaExceeded`: the test member's allocation of 1 GB was used up, by listings and not by the keys, which hold 644 kB. Every key that was stored compared equal to its file. A listing of all of them took 0.9 s. A fold took 3 s on average in the first third of the run and 7 s in the last, 17 s at most. |
+| Memory with that bucket | 32 MB before, up to 193 MB while it was written, 144 MB after. After a restart: 30 MB, the buckets answered in 5 s, the first listing of every key 3.7 s, 100 MB after it. |
+| The log of the interface on the Mac | No line named a bucket or a key. |
+
+**What used the allocation up.** A fold writes again the listing of every
+folder it changed, and of the folders above them. The listing it replaces
+is named by nothing, unless it is the hour's last, and is then deleted
+data like any other: it counts until a cleanup may delete it and the
+storage servers have purged it. rclone filled many folders side by side.
+The folds of the run's last 19 minutes, 155 of them, wrote 2,792 listings
+of 263 MB: 18 listings and 1.7 MB a fold, a listing of 1,000 keys being
+196 kB. With 242 folds in the whole run that is about 0.4 GB, or 7 kB of
+allocation for a key of 11 bytes, held for 37 to 44 days. The device's
+cleanup, as a dry run, counted 4,547 objects that nothing names among the
+5,806 the member holds. restic's cycles on the same device cost nothing of
+the kind: a few large packs, spread over folders. "Listings in pages, as
+built" is what was done about it.
+
+Not tried: Windows, left open at the maintainer's decision, where the
+tests of `internal/s3` run in CI and no tool has stored through the
+interface; a bucket of 100,000 keys to its end, which the test member's
+allocation did not allow with a folder as one listing, and which was
+tried again in pages ("Listings in pages, as built"); the two-device
+tests at 2-of-4.
+
+Seen on the way, and not changed here: `backup cleanup --dry-run` prints
+"would be deleted: 0" whatever it found. That number counts the deletions
+the servers accepted, and a dry run asks for none. The number to read is
+"garbage".
+
 ## Step 4 as built
 
 Built on 18 and 19 December 2026, on 3.0.67.
@@ -878,6 +954,117 @@ backup was made in, the state from before it is there to go back to only
 until the next fold. A copy made from the page keeps a state for as long
 as the copy is kept.
 
+## Listings in pages, as built
+
+Built on 21 December 2026, on 3.0.76, because of what the exit of step 3
+showed: a folder was one listing, every fold that touched it wrote it
+again whole, and what it replaced counted against the allocation for
+weeks.
+
+- **A folder with many names is stored in pages.** A listing has a third
+  entry version, 3: a listing of pages, with nothing but pages in it. A
+  page names another listing, the last name in it and how many entries it
+  holds. That listing is of version 1 or 2, as a folder with few names has
+  alone, or a listing of pages again. A folder that fits one page is one
+  listing, byte for byte what it was, so a small folder, a backup and
+  every bucket there is are as they were.
+- **A change writes the page it is in**, and the listings of pages above
+  it: for a folder of 1,000 keys, a page of about 64 entries and a listing
+  of about 16 pages, where it was a listing of 1,000 entries.
+- **Where the pages are cut is the writer's affair.** A reader holds a
+  page to what the listing above it says: the name it ends with and the
+  number of its entries. It holds the pages of a level to one kind and one
+  version, the names to their order across the pages, the depth to 16
+  listings of pages, and the folder to the 16 million names one listing
+  has room for. It does not ask where the cuts are, so they can be moved
+  without a new version. This writer cuts by the names themselves: a name
+  ends a page when the first 6 bits of its SHA-256 are zero, which is one
+  name in 64, and a page has 256 names at most. A listing of pages is cut
+  the same way on 12 bits of the name each page ends with, the one above
+  it on 18. So the same names give the same pages whatever order they
+  came in, a name that comes or goes changes the page it is in and no
+  other, and a fold that makes a page again makes the same bytes. A test
+  with known answers pins the cuts.
+- **A page is stored packed**: deflated, behind the mark `rnz1:`. An
+  entry is mostly the names of its fields and words the next entry has
+  too, and a packed page is about a quarter of it. The listing that stands
+  for the folder is not packed, so that an agent from before the pages
+  meets a listing whose version it can say. A listing is read in either
+  form wherever it is met. A packed one inflates to 64 MiB at most, and
+  bytes after it are an error.
+- **A fold stores a page only when the bucket does not name it already.**
+  The gateway knows the listings each folder is stored as by the SHA-256
+  of their bytes, from reading the folder or from the fold that wrote it.
+  A page that a fold stored and whose root was not confirmed is not among
+  them: nothing names it, and a cleanup may take it.
+- **Everything that reads a folder reads pages** (`Unpaged` in
+  `internal/snapshot`): the interface, `restore` and the page's restore
+  view, the restore test, and the cleanup, which walks a page as it walks
+  a folder. A conversion stores every page again under the new encoding,
+  packed as it found it. A folder is listed whole or not at all: a page
+  the servers do not give is the folder that does not list, the cleanup
+  stops at it and deletes nothing, and a restore names the folder among
+  its exceptions.
+- **What is wrong with a page is said by its number.** The name a page
+  ends with is a key, and the log names none.
+- **What stays one listing:** a folder that fits one page; the top
+  listing of a bucket's snapshot, which has one entry; the list of
+  uploads in progress; a change that travels as a listing of one entry. A backup run writes each folder as one listing
+  too. It writes a folder once a run and not once a change, so it gains
+  less, and it is a decision of its own. Every agent reads a backup's
+  folder from pages all the same.
+
+**The order of release.** Every agent from 3.0.77 reads pages. A device
+writes them when the earlier agent its updater keeps beside it reads them
+too, or when it keeps none (`pagesGuard`, beside the guard of the
+interface, which asks that binary the same way). So a device that updates
+to 3.0.77 goes on storing a folder as one listing, and begins with pages
+at its next update; a device installed at 3.0.77 or later begins at once.
+A device that may not write pages reads them, and stores such a folder as
+one listing again at its next change to it. An agent from before 3.0.77 on
+another device of the member stops its cleanup at a folder in pages, with
+nothing deleted, and cannot browse or restore that folder until it has
+updated itself: the safe side, as with entry version 2. Nothing is
+converted: a folder that is one listing becomes pages at the first fold
+that changes it on a device that writes them.
+
+**Measured.** In process, over the engine's fake: 20,000 keys of 11 bytes
+in 20 folders of 1,000, written 16 folders at a time. The 93 folds stored
+126.7 MB of listings with a folder as one listing and 6.6 MB in pages,
+6,334 bytes a key against 328, in 3,000 listings where there were 1,441.
+
+**On a test network.** The same day, with a build of this change on a
+Linux device of a test network that is 1-of-2 over three storage servers,
+and the bucket the exit of step 3 did not finish: 100,000 keys of 11
+bytes in 100 folders of 1,000, sent by rclone 1.76.1 32 at a time.
+
+| What was tried | What happened |
+| --- | --- |
+| The 100,000 keys | **All stored**, in 23 min 55 s, about 70 keys a second, with no warning and no error in the agent's log. 427 folds stored 15,053 listings of 30.1 MB together and found 53,930 pages stored already: 301 bytes of listing a key, where the first run wrote about 7 kB. At 58,404 keys, where the first run had stopped: 16.8 MB of listings in 245 folds, where it was about 0.4 GB in 242. |
+| What the storage servers hold for it | 91.8 MB of shares more than before the run, in 31,006 share files. As an allocation counts them that is 45.9 MB, 459 bytes a key, with each share's own overhead, the index and the roots in it. |
+| The bucket read | Every key listed in 1.0 s, and in 1.3 s after a restart, from the listings the device keeps on its disk. `rclone check` against the source: 100,000 matching, no difference. A key read, one written, one deleted. |
+| The first listing with no listing on the device's disk | 1,908 listings from the network: 70 s with 8 pages read at a time, 38 s with 32, which is what `Unpaged` reads now. |
+| RedundaNet's own restore of the bucket | 100,000 files in 101 folders, the source but for the key the test had written and the one it had deleted. |
+| The device's cleanup, as a dry run | Walked the three roots through the pages: 2,097 objects reachable, and 13,591 that nothing names among the 15,688 the member holds. |
+| Memory | 29 MB before, 244 MB when the last key was written. After a restart 31 MB, and 161 MB after the first listing of every key. |
+| The buckets from before, their folders one listing each | Read as they were. A key added to a folder of 80 names: the folder is in pages after the fold. restic 0.20.0 on its repository of before: a backup, `check --read-data` over 8 packs and a restore, every file identical. |
+| The agent killed 8 times while 8 writers sent keys into four folders | 668 keys were told OK and 668 are there, with 25 more that were stored and not answered. 200 read back: none differs. The folders grew to about 170 keys each, in pages. |
+| The released 3.0.76 on another device of the member | Lists the snapshots and browses a folder that is one listing. Of a folder in pages it says "snapshot: directory entry version 3 is not 1 or 2: an agent newer than this one wrote the listing", and its cleanup stops there with nothing deleted. |
+| The device put back to the released 3.0.76 | The interface starts and shows the buckets. A request into a folder in pages is answered `503 ServiceUnavailable` with that sentence; a folder that is one listing and restic's repository answer as before. Forward again, everything is as it was left: 100,000 keys, restic's `check --read-data` clean. |
+| The released 3.0.76 kept beside the build as `redundanet.old` | The log says that the interface stores a folder as one listing until the next update, and why. A key added to the folder of 81 names: the fold stores the folder as one listing, and the device put back to 3.0.76 lists it and reads the key. With no agent kept beside the build, the next change stores the folder in pages again. |
+
+The fold stores more listings than it did, each much smaller: about 35 a
+fold where it was 18, of 2 kB each on average where a listing of 1,000
+keys is 196 kB. Not tried: a folder of 100,000 keys or more held
+directly, macOS and Windows with this build, a conversion on a network.
+
+**What is left.** A fold still writes a page for each folder it changed,
+the listings above it and the index, and what it replaced still counts
+for 37 to 44 days: small objects cost more than they hold, by less. A
+folder is read whole and kept in memory whole. A folder of one page and
+the listings of pages are not packed. A backup's folders are one listing
+each.
+
 ## What this changes in RFC 0001
 
 - The root record carries a note, as the code's has since the engine was
@@ -885,7 +1072,8 @@ as the copy is kept.
 - "Single writer" becomes code on the device too: one package writes the
   root.
 - The index is written by a fold as well as by a backup.
-- Directory entries gain version 2, for buckets only.
+- Directory entries gain version 2, for buckets only, and version 3, a
+  listing of pages, which a page may be stored packed under.
 - The restore test walks buckets by a pass of its own.
 - `GetRoots` reads a member's roots in pages.
 - The non-goals stand. An S3 interface for backup tools on the same machine

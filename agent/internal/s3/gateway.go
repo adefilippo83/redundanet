@@ -77,6 +77,12 @@ type Config struct {
 	// much of the disk their listings may take.
 	MemEntries int
 	CacheBytes int64
+	// Pages says a folder with many names is written in pages
+	// (snapshot.WritePaged): a fold then stores again the pages a change
+	// is in, and not the folder's whole listing. Off, a folder is one
+	// listing, as every release before the pages reads it. Pages are read
+	// either way.
+	Pages bool
 	// Budget, when set, refuses a write for a used-up allocation.
 	Budget func(ctx context.Context) error
 	Log    *slog.Logger
@@ -286,7 +292,7 @@ func (g *Gateway) build(ctx context.Context, x *snapshot.Index, recs []record) (
 			// know: it is left as it is, and it is no bucket.
 			continue
 		}
-		top, err := g.fetchDir(ctx, s.Top)
+		top, _, err := g.fetchDir(ctx, s.Top)
 		if err != nil {
 			return nil, fmt.Errorf("s3: a bucket's top listing: %w", err)
 		}

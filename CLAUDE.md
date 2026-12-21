@@ -132,8 +132,12 @@ that chain.
   every device of the member, as it counts what the snapshots name, and a
   note or a listing it cannot read stops it: nothing is deleted.
   `internal/tail` is the one place a note is read. A tail has one form and
-  a listing has entry version 1 or 2, all decoded strictly: a new field in
-  either is a new version, never an optional one.
+  a listing has entry version 1, 2 or 3, all decoded strictly: a new field
+  in either is a new version, never an optional one. Version 3 is a
+  listing of pages (`internal/snapshot`, `pages.go`): a reader holds a
+  page to what the listing above it says and never to where the pages are
+  cut, a folder is listed whole or not at all, and an error about a page
+  names it by its number, never by a key.
 - **The S3 interface listens on loopback only.** `Service.listen` in
   `internal/s3` is the one place its listener is made, and it refuses an
   address that is not a loopback IP, at `s3 on` and at every start of the

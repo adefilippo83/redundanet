@@ -490,7 +490,9 @@ func (w *walker) listing(ctx context.Context, capStr string, push func(...string
 	var named []object.StorageIndex
 	for _, en := range d.Entries {
 		switch en.Kind {
-		case snapshot.KindDir:
+		case snapshot.KindDir, snapshot.KindPage:
+			// A page of a folder kept in pages is a listing too, read
+			// and walked as a folder's is.
 			below = append(below, en.Cap)
 		case snapshot.KindFile:
 			if en.Cap != "" {

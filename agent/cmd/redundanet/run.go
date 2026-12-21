@@ -866,6 +866,19 @@ func runAgent(args []string) error {
 					return err
 				}
 				return s3Guard(exe, versionOf)
+			},
+			Pages: func() bool {
+				exe, err := os.Executable()
+				if err == nil {
+					exe, err = filepath.EvalSymlinks(exe)
+				}
+				if err == nil {
+					err = pagesGuard(exe, versionOf)
+				}
+				if err != nil {
+					rc.log.Info("the S3 interface stores a folder as one listing, not in pages, until the next update of this device", "why", err.Error())
+				}
+				return err == nil
 			}})
 		if err != nil {
 			rc.log.Error("the S3 interface's settings did not read; it stays off, and the agent goes on", "err", err)
