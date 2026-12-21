@@ -1,6 +1,6 @@
 network: redundanet
-revision: 18
-issued_at: 2026-12-12T10:29:54Z
-sha256: 1974d6e2e4419fd511a48a1c3caea412de4c718f56299f3bda182be5f8a34fe7
+revision: 19
+issued_at: 2026-12-21T13:43:28Z
+sha256: 31eeb33870d224cf9d1b1adb4ab3ec3f1c1a8522f942b7aa111b9ab609e0ded5
 operator: qlsi3aptqpe73pu4m4b6ahlaa5bwse2op7m7hjgzvxe7dxgp7i2q
-signature: MQiNN5j46kpkR80Q+chlqMFdBVeS6QHvI+lhg7mpCwh6MExjzH0OaR3XirGIZMpF2Wivr49yUa0CvIMAJIyXCw==
+signature: N6lvLdkgWohRsWzRFf2bE2vov6gbCvd9hbmKdrnXbI03FKArTKIi8seCoNXeJNnTAPMrymt8vXq06HCz7VAqDA==
