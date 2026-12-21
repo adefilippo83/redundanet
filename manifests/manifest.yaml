@@ -46,6 +46,8 @@ members:
   - name: venturellijc
     key: 3ywrw443m2agbwomdnnsevnj34wc7zwt6msuksf6mikhxqj3ly6a
     contribution_gb: 0
+    allocation_gb: 50
+    sponsor: {member: adefilippo83, gb: 50}
     joined: 2026-12-21
     status: active
 storage:
