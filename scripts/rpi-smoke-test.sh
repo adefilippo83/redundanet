@@ -13,7 +13,10 @@
 #      up cleanly when nobody comes; the first boot shows a pairing code on
 #      the boot partition, the same one again after a restart, and no
 #      identity appears; status.sh reports a paired node without its disk;
-#      install.sh disk refuses what is not a block device
+#      install.sh disk refuses what is not a block device; and for a member
+#      with no other device, node init makes the identity on the node while
+#      the first boot shows its code, the first boot ends by itself and the
+#      code leaves the card
 #
 # Runs natively on Apple silicon; in CI under QEMU (docker/setup-qemu-action).
 set -euo pipefail
@@ -109,5 +112,30 @@ docker run --rm --platform "$PLATFORM" -v "$WORK:/work:ro" -e VERSION="$VERSION"
   out=$(bash /usr/local/lib/redundanet3/install.sh disk /dev/null 2>&1 || true)
   case "$out" in *"not a block device"*) ;; *) echo "FAIL: disk on a non-device: $out"; exit 1 ;; esac
   echo "disk: refuses a missing or wrong device: ok"
+  # no other device of the member: the identity is made on the node itself
+  # (node init, here with a phrase typed in, as a member who has one would),
+  # while the first boot is showing its code. The node has the storage
+  # role and prints the link to the join form; the first boot ends by
+  # itself, and the code leaves the card
+  phrase=$(/usr/local/bin/redundanet3 identity init --network redundanet --data-dir /tmp/a-member --yes | grep -oE "[0-9]+\. [a-z]+" | cut -d" " -f2 | tr "\n" " ")
+  [ "$(echo $phrase | wc -w)" = 12 ] || { echo "FAIL: no phrase to type"; exit 1; }
+  # the code file of the boots before goes, so that the wait below is for
+  # the listener of this boot, which writes it anew
+  rm -f /boot/firmware/redundanet-status.txt /boot/firmware/redundanet-pairing-code.txt
+  LISTENER_GRACE=4 timeout 180 bash /usr/local/lib/redundanet3/firstboot.sh > /tmp/fb3.out 2>&1 &
+  fb=$!
+  for _ in $(seq 1 60); do test -s /boot/firmware/redundanet-pairing-code.txt && break; sleep 1; done
+  grep -q "sudo redundanet3 node init\$" /boot/firmware/redundanet-pairing-code.txt && grep -q "sudo redundanet3 node init\$" /etc/motd || { echo "FAIL: the first boot does not name node init"; cat /tmp/fb3.out; exit 1; }
+  echo "$phrase" | /usr/local/bin/redundanet3 node init --from-phrase > /tmp/init.out 2>&1 || { echo "FAIL: node init"; cat /tmp/init.out; exit 1; }
+  grep -q "/join.html?" /tmp/init.out && grep -q "device=" /tmp/init.out || { echo "FAIL: node init printed no link to the join form"; cat /tmp/init.out; exit 1; }
+  /usr/local/bin/redundanet3 identity show | grep -qE "^roles: +client, storage\$" || { echo "FAIL: the node made its identity without the storage role"; /usr/local/bin/redundanet3 identity show; exit 1; }
+  test ! -e /var/lib/redundanet3/device-key.pending && test ! -e /var/lib/redundanet3/pairing.state || { echo "FAIL: the pairing key and code were kept beside the identity"; exit 1; }
+  rc=0; wait "$fb" || rc=$?
+  [ "$rc" = 0 ] || { echo "FAIL: the first boot did not end by itself once the node had its identity (exit $rc)"; cat /tmp/fb3.out; exit 1; }
+  test ! -e /boot/firmware/redundanet-pairing-code.txt || { echo "FAIL: the pairing code stayed on the card"; exit 1; }
+  grep -q "^paired:" /boot/firmware/redundanet-status.txt || { echo "FAIL: no status file after node init"; exit 1; }
+  out=$(/usr/local/bin/redundanet3 node init 2>&1 || true)
+  case "$out" in *"has its identity already"*"/join.html?"*) ;; *) echo "FAIL: node init run again: $out"; exit 1 ;; esac
+  echo "node init: identity made on the node with the storage role, link printed, first boot ended, code gone: ok"
 '
-ok "provisioning, first boot, status and disk checks"
+ok "provisioning, first boot, status, disk and node init checks"

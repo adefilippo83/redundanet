@@ -2,7 +2,8 @@
 
 A ready-to-boot Raspberry Pi OS image with the RedundaNet 3 agent installed
 as a storage node. Flash it, boot it, pair it from a device of yours with
-the code it shows, give it a disk labeled REDUNDANET: the Pi joins the
+the code it shows (or, with no other device, make its identity on the Pi
+itself), give it a disk labeled REDUNDANET: the Pi joins the
 network and keeps itself up to date from the signed release index. Nothing
 of RedundaNet 2 is on it: no Docker, no Python, no tinc.
 
@@ -26,8 +27,8 @@ pairing").
   `STORAGE_PATH=/mnt/storage`). The same layout `install.sh` makes on any
   Linux node; `sudo redundanet-install` is that installer.
 - A first boot that shows a pairing code, on the boot partition and the
-  console, until a device of yours pairs the node. The code stays the same
-  across reboots.
+  console, until a device of yours pairs the node or the node's identity
+  is made on the Pi itself. The code stays the same across reboots.
 - An `/etc/fstab` line that mounts the disk labeled `REDUNDANET` at
   `/mnt/storage` whenever it is attached, and a rule that the agent runs only
   while that disk is mounted, so shares never land on the SD card.
@@ -62,6 +63,21 @@ pairing").
    `redundanet join-request` there opens the join form with the Pi filled
    in. The phrase never reaches the Pi. Anyone holding the code could claim
    the node until it is paired, so keep the file to yourself.
+
+   **No other device of yours?** The Pi makes its identity itself. Over
+   SSH (`ssh redundanet@redundanet.local`), from a computer you trust:
+
+   ```bash
+   sudo redundanet3 node init
+   ```
+
+   It shows a twelve-word recovery phrase once and asks three of its words
+   back: write it down on paper and keep it like a passport, there is no
+   reset. Then it prints the link to the join form, filled in with your
+   member key and the Pi; open it in a browser on any device, a phone
+   included. The pairing code leaves the card within a minute. With
+   `--from-phrase` the command takes the phrase of a member who has one
+   and no device at hand. Run again, it prints the link again.
 4. **Give the Pi its disk.** Shares must not live on the SD card, and they
    cannot: the agent starts only once a disk labeled `REDUNDANET` is mounted
    at `/mnt/storage`. With the disk attached, over SSH:
@@ -81,8 +97,9 @@ pairing").
    once the maintainer has merged it into `storage:` in the manifest: on the
    device that paired it, `redundanet join-request` opens the form with the
    node's key, name and certificate in place (a new member sends the
-   membership request with the node in it the same way). Until then the hub
-   does not admit it.
+   membership request with the node in it the same way); for a Pi that made
+   its own identity, the form is the link `sudo redundanet3 node init`
+   printed, and prints again. Until then the hub does not admit it.
 
 How things stand, at any time: `redundanet-status.txt` on the boot
 partition (paired, disk, agent and its version), refreshed every five
@@ -92,9 +109,9 @@ and then `sudo redundanet3 open --print`.
 
 ## Without pairing
 
-A Pi with no device of yours to pair from, or one that cannot reach the hub
-over HTTPS, takes the certificate file over SSH instead, the node
-installer's `finish`: on the Pi, `sudo -u redundanet3
+A Pi that cannot reach the hub over HTTPS and is not on the network of the
+device that would pair it takes the certificate file over SSH instead, the
+node installer's `finish`: on the Pi, `sudo -u redundanet3
 /var/lib/redundanet3/bin/redundanet identity device-key --data-dir
 /var/lib/redundanet3` prints its device key; on a device of yours,
 `redundanet identity certify --device <KEY> --storage > redundanet-node.cert`;
@@ -109,7 +126,7 @@ To give the Pi a new identity (your phrase was disclosed, or the Pi goes to anot
 sudo redundanet3 node reset
 ```
 
-It asks for the word `reset`, stops the agent, removes the identity and its state, and shows a new pairing code at once: answer it from a device of yours with `redundanet device pair --storage`. The program, the settings and the disk's store stay; `--wipe-store` empties the store, and is refused while the manifest lists the Pi. With `--no-pair` it stops after the reset, and the next boot shows a pairing code on the boot partition as the first boot did. Flashing the card again does the same and needs no SSH.
+It asks for the word `reset`, stops the agent, removes the identity and its state, and shows a new pairing code at once: answer it from a device of yours with `redundanet device pair --storage`, or stop it with Ctrl-C and run `sudo redundanet3 node init`. The program, the settings and the disk's store stay; `--wipe-store` empties the store, and is refused while the manifest lists the Pi. With `--no-pair` it stops after the reset, and the next boot shows a pairing code on the boot partition as the first boot did. Flashing the card again does the same and needs no SSH.
 
 ## If something is off
 

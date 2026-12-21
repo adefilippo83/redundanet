@@ -4,6 +4,16 @@ RedundaNet 3 is one static binary named `redundanet`. There are no containers an
 
 Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems.
 
+## Which way in
+
+| You have | The way |
+| --- | --- |
+| A computer and a Linux server | [One line](#one-line) on the computer, then [one line and a pairing code](#linux-storage-node-one-line-and-a-pairing-code) on the server |
+| A computer and a Raspberry Pi | [One line](#one-line) on the computer, then the [Raspberry Pi](#raspberry-pi) image, paired with the code it shows |
+| Only a server or a Raspberry Pi | [A storage node on its own](#a-storage-node-on-its-own): the machine makes its identity itself |
+
+The website's [Install page](https://redundanet.com/installation.html) has the three as numbered steps, in ten languages. This page is the long form: every option, and the way by hand.
+
 ## One line
 
 In a terminal on macOS and Linux:
@@ -50,7 +60,7 @@ With polkit installed instead (`polkitd` on Debian and Ubuntu), running `redunda
 
 ## Linux storage node: one line and a pairing code
 
-A storage node contributes disk and runs the agent as a system service, headless, under its own user. The phrase never reaches the node: a device of yours certifies it through a one-time code. With the storage disk mounted, as root on the node:
+A storage node contributes disk and runs the agent as a system service, headless, under its own user. Paired, the phrase never reaches the node: a device of yours certifies it through a one-time code. (With no other device of yours, the node makes its identity itself: [next section](#a-storage-node-on-its-own).) With the storage disk mounted, as root on the node:
 
 ```bash
 curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage
@@ -74,7 +84,7 @@ It asks for the code the node shows, then for the phrase.
 
 The two reach each other directly on the same network, or through the hub when they cannot: the hub relays the same sealed frames and learns nothing but that a pairing happened. The node receives its identity and the network through the code, joins and starts; nothing is copied by hand. Your laptop records the node (key, host name, roles) in `devices.yaml` in its data directory, so `redundanet setup` and `redundanet join-request` put it in the join form; the node prints its `storage:` lines too. It contributes only once the maintainer lists it under `storage:` in the manifest.
 
-No laptop at all, or a node that cannot reach the hub over HTTPS? The runbook's script keeps the certificate-file flow over SSH: [../agent/deploy/node/README.md](../agent/deploy/node/README.md).
+A node that cannot reach the hub over HTTPS? The runbook's script keeps the certificate-file flow over SSH: [../agent/deploy/node/README.md](../agent/deploy/node/README.md).
 
 On a node, name the full path in every command and run the ones that talk to the running agent as root:
 
@@ -85,9 +95,33 @@ sudo redundanet3 logs -n 100
 
 The local page stays on `127.0.0.1:4470`. Over SSH: `ssh -L 4470:127.0.0.1:4470 node`, then `sudo redundanet3 open --print` and open the link it prints. To change the channel, edit `CHANNEL` in `/etc/redundanet3/agent.env` and `systemctl restart redundanet-agent`.
 
+## A storage node on its own
+
+A member whose only machine is the storage node has no device to pair it from. The node then makes its identity itself, in two commands. On a Linux server, with the storage disk mounted, the first lays the node out as above and shows no pairing code:
+
+```bash
+curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage --no-pair
+```
+
+The second makes the identity:
+
+```bash
+sudo redundanet3 node init
+```
+
+The node shows a twelve-word recovery phrase once, on this terminal, and asks three of its words back. Write it down on paper and keep it like a passport: your member key comes from it, there is no reset, and it is what puts your identity on another device one day. The node then prints the link to the join form, filled in with your member key and the node, and starts its service. Open the link in a browser on any device, a phone included (nothing in it is secret), add your member name and your contribution, and open the issue on GitHub: [join.md](join.md). `--allow-root-disk` and `--channel early` go on the first line as before.
+
+They are two commands because the second needs the terminal, for the phrase and the three words. The first is piped into `sudo`, and where `sudo` runs a command in a terminal of its own (Ubuntu 26.04 does), a piped command that reads from the terminal is stopped and stays so. On the Raspberry Pi image the node is laid out already, and the second command is all there is to run.
+
+With `--from-phrase`, `node init` is for a member who has their phrase and no device at hand: the phrase is typed instead of made, and the link is the form that adds the node to that member. Run again on a node that has its identity, `node init` prints the link again (on a network that admits by invite, it sends the request again) and changes nothing: an identity is never replaced in place, and `sudo redundanet3 node reset` is how a node starts over.
+
+What is different from pairing: the phrase passes once through the node's terminal, so make the identity over SSH from a computer you trust, or at the node's own keyboard. The words are not kept on the node; what it keeps is what a paired node keeps too.
+
+Such a node is its member's client as well: once the maintainer has listed you, `sudo redundanet3 backup add NAME FOLDER` backs up a folder of the node. The node's service does not see `/home`, and it restores only under `/var/lib/redundanet3`: [backups.md](backups.md) says what it can reach.
+
 ## Raspberry Pi
 
-Each stable release carries a ready-to-boot image, `redundanet-rpi-<version>-arm64.img.xz`, with the agent installed as a storage node and nothing else. Flash it, boot it, and pair it from a device of yours with the code it writes to the SD card's boot partition (`redundanet device pair --storage`, which asks for the code, from anywhere: the hub relays the exchange; the code is the same after every reboot until the Pi is paired). Give it a disk labeled `REDUNDANET`: the Pi mounts it on its own and runs the agent only while it is mounted, so shares never land on the SD card; `sudo redundanet-install disk /dev/sda` over SSH formats one. The steps are in [rpi-image/README.md](../rpi-image/README.md). A Pi running any other 64-bit Linux is a Linux storage node: the one line above picks the `linux-arm64` release on its own. Raspberry Pi 5 is the tested board; Pi 4 has not been measured.
+Each stable release carries a ready-to-boot image, `redundanet-rpi-<version>-arm64.img.xz`, with the agent installed as a storage node and nothing else. Flash it, boot it, and give it its identity one of two ways. Pair it from a device of yours with the code it writes to the SD card's boot partition (`redundanet device pair --storage`, which asks for the code, from anywhere: the hub relays the exchange; the code is the same after every reboot until the Pi is paired). Or, with no other device of yours, make its identity on the Pi itself over SSH with `sudo redundanet3 node init` ([above](#a-storage-node-on-its-own)); the code then leaves the card within a minute. Give it a disk labeled `REDUNDANET`: the Pi mounts it on its own and runs the agent only while it is mounted, so shares never land on the SD card; `sudo redundanet-install disk /dev/sda` over SSH formats one. The steps are in [rpi-image/README.md](../rpi-image/README.md). A Pi running any other 64-bit Linux is a Linux storage node: the one line above picks the `linux-arm64` release on its own. Raspberry Pi 5 is the tested board; Pi 4 has not been measured.
 
 An older Pi, or any Pi on a 32-bit system, is a Linux storage node too: the same line picks the `linux-arm` release, built for ARMv7 (Raspberry Pi 2 and later; a 32-bit system on a Pi 3 or 4 counts, whatever kernel it runs). There is no 32-bit image. This build's tests run under emulation, not on a board, and encryption and encoding have no hand-tuned code on 32-bit ARM, so expect backups and repair to be slower. ARMv6 (Raspberry Pi 1 and the first Zero) has no release, and the installer says so.
 
@@ -200,7 +234,7 @@ It says what it removes, asks for the word `reset`, and leaves the program and t
 sudo redundanet3 node reset
 ```
 
-The node shows a new pairing code at once; answer it from a device of yours with `redundanet device pair --storage`. The settings (storage path, channel) stay.
+The node shows a new pairing code at once; answer it from a device of yours with `redundanet device pair --storage`, or, with no other device of yours, stop it with Ctrl-C and run `sudo redundanet3 node init`. The settings (storage path, channel) stay.
 
 Both keep the share store, which holds other members' shares. `--wipe-store` empties it, and is refused while the manifest lists the device as a storage server: ask the maintainer to take the node out first.
 

@@ -392,6 +392,7 @@ redundanet service install [--network NAME] [--channel early]  # this binary, as
                                                               # (on macOS through a never-replaced launcher copy, so macOS's permissions survive updates)
 redundanet launch -- EXECUTABLE ARGS...                        # what that launcher runs: the program, again when it exits
 redundanet node install --storage-path DIR [--invite INVITE | --network NAME] [--channel stable|early] [--allow-root-disk] [--no-pair]   # Linux, as root: a storage node laid out, paired and started; with an invite, on the invite's network, and its request sent to that network's hub
+redundanet node init [--from-phrase]            # a node with no other device of its member: its identity made on the node (the phrase shown once, or typed), the request made, the service started
 redundanet node status | uninstall
 redundanet node reset [--wipe-store] [--no-pair] [--yes]   # the node back to before its identity, then a new pairing code
 redundanet reset [--wipe-store] [--channel stable|early] [--yes]   # a laptop back to before its identity; the program and the service stay
