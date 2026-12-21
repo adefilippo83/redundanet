@@ -1,0 +1,466 @@
+# RFC 0004: A bucket shared by a member's devices
+
+One device keeps a bucket. The member's other devices write and read it
+through their own agents.
+
+- Status: Draft
+- Version: 1
+- Date: 2026-12-21
+- Author: Alessandro De Filippo
+- Discussion: to be opened with the pull request that adds this document
+
+---
+
+## Summary
+
+RFC 0003 gave the agent an S3 interface on the loopback address. A bucket
+there belongs to one device: the device that made it is the only one that
+writes it, and a program on another machine cannot reach it.
+
+Some backups are made by several machines into one place. Three laptops
+and a home server back up into one restic repository, so that a file they
+all have is stored once. A backup tool for a group of servers runs as
+several programs on several machines, and they read what each other wrote.
+
+This RFC lets several devices of one member use one bucket, and it does so
+without putting the S3 port on a network. A bucket is two things: the
+bytes of its objects, and the list that says which name points at which
+bytes. Every device handles its own bytes: it encrypts them, codes them and
+stores them on the storage servers, as it does today. The list stays where
+it is, in the root of one device, and only that device writes it. That
+device **keeps** the bucket. Another device is **attached** to it: it
+hands the keeping device the small change, "this name now has this
+content", and answers its program OK when the keeping device says the
+network holds it.
+
+So one device still writes a root, the interface still listens on loopback
+on every machine, and no bytes of an object pass through the keeping
+device. What is added is one kind of question between two devices of the
+same member, on the connection they already have.
+
+The core was tried on 21 December 2026 in one process, with a real hub,
+real storage servers, the native engine and the real transport. Its
+results are below. Nothing of it is released.
+
+## Who it is for, and what it is not
+
+It is for a member whose backup is made by more than one machine:
+
+- several machines that back up into one repository of a tool such as
+  restic;
+- a tool that runs as several programs on several machines and expects
+  them to share a bucket, as the backup tools of container clusters do;
+- a machine that checks or restores what the others stored, with the tool
+  that stored it.
+
+It is not sharing between members. Two members still learn nothing of
+each other.
+
+It is not collaboration. When two devices write one name, the change the
+keeping device takes last is the one that stays. There is no lock, no
+merge and no copy kept of the one that lost. RFC 0001 lists sync, shared
+folders and multi-writer collaboration among its non-goals, and all of
+that stands: this is for backup tools that put away what they packed.
+
+It is not access from the LAN. A device that cannot run the agent, such as
+an appliance with a built-in S3 client, still waits for that step of
+RFC 0003.
+
+It is not a boundary inside a member. Every device of a member already
+reads every bucket of that member, through `restore` and `s3 copy`, and
+can delete the member's objects through the two-phase deletion. Sharing a
+bucket decides who may change its list of names through the keeping
+device, and nothing more.
+
+## Decided before the design
+
+The maintainer decided three things on 21 December 2026.
+
+| Question | Decision |
+| --- | --- |
+| An agent beside every program, or one agent that programs on other machines call | An agent beside every program. The interface stays on loopback on every device. |
+| For one kind of machine, or for all | For all. Nothing in the design is about containers. |
+| Which first: this, or what a cluster of containers needs on top of it | This. The rest is a later document. |
+
+## What a member does
+
+On the machine that stays on:
+
+```bash
+redundanet s3 on
+restic -r s3:http://127.0.0.1:4471/family init
+redundanet s3 share family
+```
+
+On each of the others:
+
+```bash
+redundanet s3 on
+redundanet s3 attach family
+restic -r s3:http://127.0.0.1:4471/family backup ~/Documents
+```
+
+Each machine has its own address and its own key pair, for its own
+programs. Nothing of them leaves the machine.
+
+| Command | What it does |
+| --- | --- |
+| `redundanet s3 share BUCKET [--device DEVICE ...]` | On the device that keeps the bucket: the member's other devices may attach to it. With `--device`, only the ones named. |
+| `redundanet s3 unshare BUCKET [--device DEVICE ...]` | Takes that back. A request that is being answered ends; the next is refused. |
+| `redundanet s3 attach BUCKET [--from DEVICE]` | On another device: the bucket is answered by this device's interface too. Without `--from` the device looks for the bucket in the roots of the member's devices, and asks for `--from` when two of them have one of that name. |
+| `redundanet s3 detach BUCKET` | The bucket is no longer answered here. Nothing on the network changes. |
+| `redundanet s3 status` | Also: for a bucket this device keeps, the devices it is shared with and how many changes they made; for one it is attached to, the device that keeps it and whether that device answers. |
+
+`DEVICE` is what `redundanet open DEVICE` takes: a name this device knows,
+or a device's key. A storage node can keep a bucket; its commands are
+`sudo redundanet3 s3 ...`.
+
+A device does not attach to a bucket whose name one of its own has.
+Making, deleting, copying and setting back a bucket, and its history, stay
+with the device that keeps it.
+
+## What binds the design
+
+Read in the released agent (3.0.76), or measured.
+
+| Fact | What it means here |
+| --- | --- |
+| A stored object belongs to the member. Its descriptor is signed by a device certified for the owner, and a server takes a share from any device of the owner (`internal/object`, `internal/shareproto`). | A device can store bytes that another device's root names. |
+| Every device's cleanup counts what every root of the member names: the index, the snapshots and the note (`internal/cleanup`). | An object that only the keeping device's root names is referenced for every device. |
+| A server refuses a delete token for an object touched in the last 7 days on its own clock, and a store from any device of the member is a touch (`internal/store`). | Bytes stored a moment before their change is made are safe from a cleanup that runs in between. |
+| A server takes a root only from the device it names (`internal/shareproto`). | No other device can write the keeping device's root. The change has to be asked of it. |
+| A device already answers its member's other devices: its status and a few actions, behind `redundanet open DEVICE`. The transport reaches a client device through the hub's rendezvous, directly or through the relay, which forwards packets it cannot read (`internal/shareproto`, `internal/transport`, `internal/hub`). | The question needs no new connection, no new port and no new trust. It needs a new type beside the two there are. |
+| A message between devices is at most 1 MiB (`internal/shareproto`). | A listing is answered in pages, and an entry that names thousands of chunks needs a way of its own. |
+| The gateway has one place where a body is stored, one where a change is made and one where an entry's bytes are read (`store`, `commit` and `read` in `internal/s3`). | The split falls where the code already has a seam. |
+| The tail is at most 32 KiB and a change takes 110 to 230 bytes of it (RFC 0003). | The devices that write a bucket share one tail. |
+| A device that never wrote a root has none, and the roots are how a member's devices are found (`internal/engine`). | An attached device with no backups of its own leaves nothing on the network. |
+| The manifest lists no client device. | Nothing is signed when a device attaches. |
+| A root stops counting 30 days after its device was revoked (`internal/cleanup`). | The bucket of a lost keeping device is taken over before then. |
+
+## The design
+
+```
+machine 1                                 machine 2
+  restic --S3, loopback--> agent A          agent K   (keeps "family")
+                            |   |             ^  |
+            encrypted bytes |   +-- change ---+  | root: index and tail
+                            v                    v
+                     ------------- storage servers -------------
+```
+
+### A bucket is bytes and a list
+
+RFC 0003 made a bucket a tree and a tail in the root of a device. Both are
+lists of names. The bytes they name are objects of the engine, which
+belong to the member. This RFC changes nothing of either. It lets a device
+that is not the bucket's own do the first half of a write and ask for the
+second.
+
+### A write on an attached device
+
+1. The program sends the object to the agent on its own machine. The
+   request is signed with that machine's key pair and checked there, with
+   the body's checksums.
+2. The agent stores the body: chunks of 4 MiB, encrypted, coded and sent to
+   the storage servers. A body of 256 bytes or less is kept for the entry.
+3. It makes the entry: what names the bytes, the size, the ETag, the
+   headers. An entry over 1 KiB goes into a listing of its own, stored by
+   this device, and the change names that listing, as in RFC 0003.
+4. It asks the keeping device to make the change.
+5. The keeping device checks the question (below), sets the time of the
+   change by its own clock, and makes it as it makes its own: into the
+   tail, and into a root that a majority of the storage servers confirm.
+   Changes from several devices that arrive together go into one root.
+6. It answers. Only then does the attached device answer its program OK.
+
+When the answer is an S3 error, the program hears that error: `409` for a
+name that is a folder, `404` for an upload that is gone, `503 SlowDown`
+while the tail waits for a fold. When no answer comes, the program hears
+`503` and asks again. The bytes of step 2 are then on the network with no
+name. The same request again names them, and stores nothing twice. If it
+never comes, a cleanup deletes them after the servers' seven days.
+
+The attached device keeps nothing to send later. A change is told OK from
+the network or it is not told OK.
+
+### A read
+
+The attached device asks the keeping device for the entry of the key. With
+the entry it reads the bytes from the storage servers itself, whole or a
+range, and decrypts them. A `HEAD` is the entry alone. A listing is asked
+in pages of at most 1000 names, each with what a listing shows: the size,
+the ETag and the time, and not what names the bytes.
+
+The keeping device answers from memory, as it does for its own programs,
+so a device reads what any device was just told OK for.
+
+### Uploads in parts
+
+Beginning an upload, a part and giving one up are changes like any other.
+The parts' bytes are stored by the device that received them. The upload
+and its parts are the keeping device's state, in its tail and its tree, so
+an upload goes on after a restart of either device, and a part may come
+from one device and the next from another. To complete, a device asks for
+the upload's parts, checks the list its program sent against them and
+hands over the one change that names the object.
+
+### The question between the devices
+
+It is one more type in the protocol a device already answers its member's
+other devices with. There are four questions:
+
+| Question | Answer |
+| --- | --- |
+| Make these changes to the bucket | Nothing, or an S3 error. |
+| The entry of this key | The entry, or none. |
+| A page of the listing: prefix, delimiter, where to go on from, how many | The names with size, ETag and time, the folders rolled up, and whether more follow. |
+| This upload | Its key, its headers and its parts. |
+
+In the trial a change was 270 to 280 bytes on the way there and 1 to 3
+bytes back. The question for an entry was 24 bytes.
+
+An entry is as long as the object has chunks: 118 bytes for each, so the
+entry of an object over about 35 GiB does not fit one message. The keeping
+device then answers with the name of the listing that holds the entry, and
+the attached device reads that from the network.
+
+A question is bounded on both sides. The asking device stops waiting when
+its program's request ends. The keeping device gives a question a time of
+its own, which the protocol does not have today for the requests it
+serves.
+
+### Who is answered
+
+A device answers a question about a bucket when all of this is true:
+
+- the asking device is certified for the same member, which the connection
+  has verified;
+- the bucket is one of this device's own, and it is shared with the asking
+  device;
+- for a change: it is the change of an object or of an upload in parts, in
+  that bucket. Making a bucket, deleting one and pointing one at another
+  tree cannot be asked.
+
+A device started with `--no-remote` answers none of its member's devices,
+and so keeps no bucket for them.
+
+The list of devices a bucket is shared with is kept in a file of the
+keeping device's data directory. It is not on the network. A device that
+lost its data directory shares again.
+
+### When the keeping device is away
+
+Writes, reads and listings on an attached device are answered `503`, which
+S3 clients try again. The bucket is whole on the network all the while:
+`restore` on any device of the member lists and reads its snapshots.
+
+A restart of the keeping device loses nothing. It reads its root, which
+holds every change it answered OK for, and goes on. Its data directory is
+not needed for that.
+
+### When the keeping device is lost
+
+Another device of the member takes the bucket over with the command RFC
+0003 has for it: `redundanet s3 copy BUCKET NEW --device LOST`. It reads
+the lost device's last tree and tail from the lost device's root, with the
+member's key, and from then on keeps the bucket. It shares it, and the
+other devices attach to it with `--from`.
+
+This is a person's command, on purpose. If the device was not lost but
+only out of reach, there are two buckets from that moment and they go
+separate ways. A device that takes over by itself would make that happen
+on a bad network.
+
+### The cleanup, deletion and the allocation
+
+Nothing changes. The objects are the member's. The cleanup of every device
+counts what the keeping device's root names, and deletes in two phases
+what no root names. The allocation is counted for the member, whichever
+device stored the bytes, and an attached device refuses a write for a
+used-up allocation before it stores anything.
+
+### What the keeping device carries
+
+- **The tail.** Every device's small changes go into one tail of 32 KiB,
+  and a fold makes room. More devices fill it sooner.
+- **The roots.** It writes them all. Changes that arrive together share
+  one.
+- **The listings in memory**, bounded as today.
+- **No bytes of the other devices' objects.**
+
+It should be a machine that stays on: a server, a storage node. On a
+laptop the bucket is away whenever the laptop sleeps.
+
+### What is shown, and what is not
+
+`s3 status` and the agent's page show an attached bucket with the device
+that keeps it. The log of both devices carries counts, codes and the other
+device's short name, and no bucket name and no key, as RFC 0003 has it.
+The status page and the diagnostics bundle carry counts.
+
+## Older agents, and the order of release
+
+Nothing that is stored changes. The keeping device writes the tail's form
+and the listings of RFC 0003, with the same words for the same changes, so
+every released agent reads its root as before: the cleanup counts it,
+`restore` lists it, a take-over reads it. There is no release that every
+device needs first.
+
+The keeping device and the attached devices need the release that has the
+question. An older device that is asked answers that it does not know the
+request, or that it is not a storage node, and the asking device says that
+the other runs a version that does not offer this yet. The agent already
+says so for the remote view.
+
+## What was tried
+
+On 21 December 2026, with trial code on top of 3.0.76, in one process: a
+hub, two storage servers of two members under 2-of-4, and six client
+devices, each with the native engine, its own head and its own S3
+interface. Five devices were one member's and one another's. The devices
+found each other through the hub and spoke over the real transport. The
+interface of the attached devices was asked over HTTP, signed, as a tool
+asks it. It ran with the race detector, and on one processor and on four.
+
+| Tried | Result |
+| --- | --- |
+| A stores three objects, one of them of 21 chunks; B and the keeper read and list them; a range through B | The same bytes everywhere. Only the keeper has a root. |
+| B deletes what A stored; A copies an object; A writes a name that is a folder | Gone for all; no bytes stored for the copy; `409` from the keeper, heard by A's program. |
+| An upload in parts begun by A, a part from A and one from B, completed by B | The object equals its parts at the keeper. |
+| A device of the member the bucket is not shared with; a device of another member | `403`; refused before the question is read, `503` for its program. Nothing written. |
+| The cleanup of A, of B and of the keeper | 31 objects reachable, 31 listed, none deleted. |
+| The bytes stored, the change lost on the way | `503`; the key is not in the bucket; a cleanup counts the bytes as garbage and the servers refuse to delete them as recent; the same request again makes the object. |
+| The keeper's interface off | `503` for a write and for a read through A and B. |
+| The keeper starts with an empty data directory | Every key it answered OK for is there. |
+| A and B write 60 objects at once | All 60 in 0.6 to 0.9 seconds, in 2 to 29 roots. |
+| One small object, bytes never stored before: at the keeper, and through A | 22 to 60 ms either way. The difference is within what two runs at the keeper differ by. |
+| A and B write one key at the same moment | Both hear OK. The key is there once, with the bytes of one of them, the same on every device. |
+| The keeper is lost; another device takes the bucket over; A and B attach to it | The same keys, the same bytes; a write through A is read through B; the cleanups delete nothing. |
+| The keeper's tail at 4 KiB, 300 objects from A and B at once, the keeper stopped in the middle and started with an empty data directory | All 300 told OK, after 33 to 105 answers of `503` tried again; every one read back with its bytes; again after one more start of the keeper. |
+
+Not tried:
+
+- A network. The times above are of one machine. Across the internet a
+  change adds a round trip to the keeping device, and through the hub's
+  relay it adds the relay's.
+- restic, rclone or any other tool against an attached device.
+- An entry too long for one message, and a listing of a folder with very
+  many names through an attached device.
+- A keeping device that is also a storage server, and one under a
+  bandwidth cap.
+- Listing the uploads in progress through an attached device.
+- Windows.
+- The commands and the page. The trial named the bucket in its code.
+
+The trial sent whole entries in a listing. This design sends what a
+listing shows.
+
+## Limits, said plainly
+
+- **One device is the bucket's single place.** While it is away nothing is
+  written, read or listed through the others. Tools try again; a person
+  waits.
+- **Its loss is mended by hand.** A person takes the bucket over on
+  another device and attaches the others to it.
+- **The devices share one tail.** RFC 0003's limit on sustained small
+  writes is now for all of them together.
+- **The last change wins.** Two devices that write one name are not told.
+- **A read asks first.** Every `GET` and `HEAD` through an attached device
+  is a question to the keeping device before any byte is read.
+- **Times are of two clocks.** The order of changes is the keeping
+  device's. The time an object shows is of the device that stored it.
+  Nothing in the design reads it.
+- **It does not separate a member's devices.** See what it is not, above.
+- **Bytes without a name count against the allocation** for the 30 to 44
+  days deleted data does, when a change was lost and never asked again.
+- **A device with no network has no bucket**, attached or not.
+
+## Alternatives considered
+
+- **The S3 port on the network**, with TLS and a key pair for each client.
+  Programs on other machines then need no agent. Every byte passes through
+  the one device, and is readable between the program and that device
+  unless every client is set up for TLS. It is still the answer for a
+  machine that cannot run the agent, and stays a later step of RFC 0003.
+- **Every device writes its own part, and a reader joins them.** No device
+  to be away. Every listing reads every device's root, a delete of what
+  another device wrote needs a record that outlives it, two writers of one
+  name need a rule that every reader applies alike, and all of it is a new
+  form in the root that every older agent stops at.
+- **One identity on several machines.** Two processes that write one root
+  lose each other's changes. The head exists to make that impossible.
+- **The attached device writes the keeping device's root.** A server takes
+  a root only from its own device, and it would be two writers again.
+- **The hub keeps the list.** It would see names and what opens the
+  objects. The hub holds no key and reads nothing.
+- **The attached device answers OK and sends the change later.** A program
+  would be told OK for a name the network does not have.
+
+## The steps, in order
+
+Each ends with something that runs.
+
+1. **The ground.** No code. The exit of RFC 0003's step 3, which is still
+   to be tried, and one thing more: a bucket taken over on a test network,
+   which so far passed only in tests. Exit: both, with released binaries.
+2. **The shared bucket, by command.** The question in the member's
+   protocol with its rules and its bounds; `share`, `unshare`, `attach`,
+   `detach`; `status`; the docs. The hard rules below go into `CLAUDE.md`.
+   Exit, with released binaries on a test network: restic from two
+   machines into one repository and `restic check --read-data` from a
+   third; rclone the same; the keeping device killed in the middle of each
+   kind of change; the keeping device away and back; a take-over and the
+   others attached again; one device reached only through the relay; an
+   agent of the release before, asked; everything under "not tried"
+   tried. It is released on the early channel first, and on the stable
+   channel once this exit is met.
+3. **The page.** Shared and attached buckets on the agent's page, in its
+   ten languages.
+4. **Later, each its own decision:** an attachment that only reads; reads
+   while the keeping device is away, from its root; a hand-over that needs
+   no person; what a cluster of containers needs on top (an image, and
+   identities for devices that nobody pairs by hand), in a document of its
+   own.
+
+The hard rules of step 2:
+
+- A device answers a question about a bucket only for a bucket of its own
+  that it shared with the asking device, and only to a device of its own
+  member. The changes it makes for another device are those of an object
+  and of an upload in parts.
+- An attached device tells its program OK only after the keeping device
+  answered that the network holds the change. It keeps no change to send
+  later.
+- The S3 interface listens on loopback on every device, attached or not.
+  Nothing here is a reason to change that.
+- No bucket name and no key in the log of either device.
+
+## What this changes in RFC 0003 and RFC 0001
+
+- RFC 0003, who it is for: "no sharing between members or between devices"
+  becomes "no sharing between members". Devices of one member share a
+  bucket as described here.
+- RFC 0003, limits: "One device writes a bucket" becomes "One device keeps
+  a bucket", and "A NAS that should take backups from other machines waits
+  for the LAN step" is true only of machines that cannot run the agent.
+- The protocol between a member's devices had a message for a status and
+  for a few actions, and for nothing else, so that what could not be asked
+  could not be done. It gains the four questions above, each bound to a
+  bucket the answering device shared.
+- RFC 0001: nothing. Its non-goals stand.
+
+## The questions of the draft, as decided
+
+The draft ended with eight questions. The maintainer answered them on 21
+December 2026, and the text above follows the answers.
+
+| | Question | Decided |
+| --- | --- | --- |
+| 1 | The names | `share`, `unshare`, `attach` and `detach`, and "the device that keeps the bucket". |
+| 2 | Whom `share` means without `--device` | Every device of the member. It is what machines that come and go need, and a device of the member reads the bucket by other means anyway. |
+| 3 | An attachment that only reads, now or later | Later, as a decision of its own. |
+| 4 | Where the list of devices a bucket is shared with is kept | In a file on the keeping device. In the root it would be a new form that older agents stop at. A device that lost its data directory shares again. |
+| 5 | `--no-remote` | It turns this off with the remote view. A device started with it answers none of its member's devices. |
+| 6 | The entry too long for one message | The keeping device answers with the name of the listing that holds it. A message between devices stays at most 1 MiB. |
+| 7 | Is the exit of RFC 0003's step 3 a condition for building this | Yes. It is step 1, before any code. |
+| 8 | The channel of step 2's release | The early channel first, and the stable channel once the step's exit is met. |
