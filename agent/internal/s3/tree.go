@@ -3,9 +3,11 @@ package s3
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/adefilippo83/redundanet/agent/internal/object"
@@ -29,7 +31,17 @@ type node struct {
 	e snapshot.Entry
 	// kids are a folder's children once its listing was read or it was
 	// made here; nil means the listing e.Cap names is not in memory.
-	kids   map[string]*node
+	kids map[string]*node
+	// made is the listings a folder is stored as, read with the children
+	// or written by a fold: by the SHA-256 of a listing's own bytes, not
+	// packed, its capability. One listing for a folder with few names,
+	// and for one in pages every page and every listing of pages. A fold
+	// stores a page again only when it is not among them. Whatever is
+	// among them is named by the bucket's newest snapshot, which is what
+	// keeps it on the network: a listing stored by a fold that did not
+	// reach its root is not among them. The map is replaced and never
+	// changed, so a fold reads the one it planned with without the lock.
+	made   map[[32]byte]string
 	dirty  bool     // a folder that differs from the listing e.Cap names
 	ver    uint64   // counts the changes to the folder or below it
 	used   uint64   // the gateway's clock when the children were last asked for
@@ -102,47 +114,92 @@ func splitKey(key string) (elems []string, folder bool, err *apiError) {
 	return elems, folder, nil
 }
 
-// listing reads a folder's listing: the copy on the device's disk, or
-// the network's, which is then kept. fromNetwork asks the network
-// whatever the disk has, as a test of what the servers hold does.
-func (g *Gateway) listing(ctx context.Context, capStr string, fromNetwork bool) (*snapshot.Directory, error) {
+// stored reads one listing as it is stored: the copy on the device's
+// disk, or the network's, which is then kept. fromNetwork asks the
+// network whatever the disk has, as a test of what the servers hold does.
+// It answers the listing's own bytes too, unpacked when it is a page.
+func (g *Gateway) stored(ctx context.Context, capStr string, fromNetwork bool) (*snapshot.Directory, []byte, error) {
+	decode := func(b []byte) (*snapshot.Directory, []byte, error) {
+		own, _, err := snapshot.Unpack(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		d, err := snapshot.DecodeDirectory(b)
+		return d, own, err
+	}
 	if !fromNetwork {
 		if b := g.cache.get(capStr); b != nil {
-			if d, err := snapshot.DecodeDirectory(b); err == nil {
+			if d, own, err := decode(b); err == nil {
 				g.stats.read(true)
-				return d, nil
+				return d, own, nil
 			}
 			g.cache.drop(capStr)
 		}
 	}
 	rc, err := object.ParseReadCap(capStr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var buf bytes.Buffer
 	if err := g.cfg.Engine.Get(ctx, rc, &buf, nil); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	d, err := snapshot.DecodeDirectory(buf.Bytes())
+	d, own, err := decode(buf.Bytes())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	g.stats.read(false)
 	g.cache.put(capStr, buf.Bytes())
-	return d, nil
+	return d, own, nil
 }
 
-// fetchDir reads a folder's listing into nodes.
-func (g *Gateway) fetchDir(ctx context.Context, capStr string) (map[string]*node, error) {
-	d, err := g.listing(ctx, capStr, false)
+// folder reads a folder's listing whole: the one listing of a folder with
+// few names, or every page of one kept in pages, each from the disk or
+// the network as stored reads it. It also answers what the folder is
+// stored as, for node.made.
+func (g *Gateway) folder(ctx context.Context, capStr string, fromNetwork bool) (*snapshot.Directory, map[[32]byte]string, error) {
+	var mu sync.Mutex
+	made := map[[32]byte]string{}
+	read := func(ctx context.Context, c string) (*snapshot.Directory, error) {
+		d, b, err := g.stored(ctx, c, fromNetwork)
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.Sum256(b)
+		mu.Lock()
+		made[h] = c
+		mu.Unlock()
+		return d, nil
+	}
+	top, err := read(ctx, capStr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	d, err := snapshot.Unpaged(ctx, top, read)
+	if err != nil {
+		return nil, nil, err
+	}
+	return d, made, nil
+}
+
+// listing is a folder's listing, whole.
+func (g *Gateway) listing(ctx context.Context, capStr string, fromNetwork bool) (*snapshot.Directory, error) {
+	d, _, err := g.folder(ctx, capStr, fromNetwork)
+	return d, err
+}
+
+// fetchDir reads a folder's listing into nodes, and says what the folder
+// is stored as.
+func (g *Gateway) fetchDir(ctx context.Context, capStr string) (map[string]*node, map[[32]byte]string, error) {
+	d, made, err := g.folder(ctx, capStr, false)
+	if err != nil {
+		return nil, nil, err
 	}
 	kids := make(map[string]*node, len(d.Entries))
 	for i := range d.Entries {
 		kids[string(d.Entries[i].Name)] = &node{e: d.Entries[i]}
 	}
-	return kids, nil
+	return kids, made, nil
 }
 
 // ensure reads a folder's listing if it is not in memory. The network is
@@ -158,13 +215,13 @@ func (g *Gateway) ensure(ctx context.Context, n *node) error {
 	}
 	capStr := n.e.Cap
 	g.mu.Unlock()
-	kids, err := g.fetchDir(ctx, capStr)
+	kids, made, err := g.fetchDir(ctx, capStr)
 	if err != nil {
 		return err
 	}
 	g.mu.Lock()
 	if n.kids == nil {
-		n.kids = kids
+		n.kids, n.made = kids, made
 		g.entries += len(kids)
 	}
 	g.mu.Unlock()
@@ -185,13 +242,13 @@ func (g *Gateway) with(ctx context.Context, n *node, fn func(kids map[string]*no
 		}
 		capStr := n.e.Cap
 		g.mu.Unlock()
-		kids, err := g.fetchDir(ctx, capStr)
+		kids, made, err := g.fetchDir(ctx, capStr)
 		if err != nil {
 			return err
 		}
 		g.mu.Lock()
 		if n.kids == nil {
-			n.kids = kids
+			n.kids, n.made = kids, made
 			g.entries += len(kids)
 		}
 		g.mu.Unlock()
@@ -398,7 +455,7 @@ func (g *Gateway) evict() {
 			continue // went with a folder above it
 		}
 		g.entries -= held(n)
-		n.kids, n.sorted = nil, nil
+		n.kids, n.sorted, n.made = nil, nil, nil
 		g.stats.evict()
 	}
 }

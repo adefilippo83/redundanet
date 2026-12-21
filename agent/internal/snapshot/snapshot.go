@@ -4,11 +4,12 @@
 // objects encoded as deterministic CBOR with a versioned entry format
 // (RFC 0001, "Roots and snapshots", "File kinds").
 //
-// A listing has one of two entry versions. Version 1 is a backup's.
+// A listing has one of three entry versions. Version 1 is a backup's.
 // Version 2 is a bucket's (RFC 0003): version 1 plus, on a file, what an
-// object of a bucket carries besides its bytes. This package reads both
-// and keeps a listing's version when it encodes it again; nothing in the
-// agent makes a listing of version 2 yet.
+// object of a bucket carries besides its bytes. Version 3 is a listing of
+// pages (pages.go): a folder with many names is kept as several listings
+// of version 1 or 2 under it. This package reads all three and keeps a
+// listing's version when it encodes it again.
 package snapshot
 
 import (
@@ -60,6 +61,7 @@ const (
 	KindDir     = "dir"
 	KindSymlink = "symlink"
 	KindSkipped = "skipped" // listed with the reason, not backed up this run
+	// KindPage, in pages.go, is the one kind of a listing of pages.
 )
 
 // Entry is one child of a directory.
@@ -75,7 +77,7 @@ type Entry struct {
 	Inline  []byte   `cbor:"inline,omitempty"`  // file under InlineMax: the bytes themselves
 	Target  string   `cbor:"target,omitempty"`  // symlink
 	Reason  string   `cbor:"reason,omitempty"`  // skipped: why
-	Entries int64    `cbor:"entries,omitempty"` // dir: files below, for the page
+	Entries int64    `cbor:"entries,omitempty"` // dir: files below, for the page; page: the entries it stands for
 	Bytes   int64    `cbor:"bytes,omitempty"`   // dir: bytes below
 	// Object is set on a file that is an object of a bucket, in a listing
 	// of BucketEntryVersion only. A file of a backup has none, and a
@@ -108,6 +110,9 @@ func (e *Entry) NameString() string {
 type Directory struct {
 	Version int     `cbor:"version"`
 	Entries []Entry `cbor:"entries"`
+	// packed says the listing was stored packed (pages.go), and is
+	// encoded so again.
+	packed bool
 }
 
 // NewDirectory sorts the entries by name, so an unchanged folder encodes
@@ -125,11 +130,12 @@ func NewBucketDirectory(entries []Entry) *Directory {
 	return d
 }
 
-// check says whether a listing is one of the two versions this package
+// check says whether a listing is one of the three versions this package
 // knows and carries only what its version has. It is asked before a
 // listing is encoded and after one is decoded, so a listing of version 1
 // with an object's record in it is neither stored nor read: a version
-// before the field would stop at it without saying why.
+// before the field would stop at it without saying why. The same goes for
+// a page outside a listing of pages.
 func (d *Directory) check() error {
 	switch d.Version {
 	case EntryVersion:
@@ -144,8 +150,15 @@ func (d *Directory) check() error {
 				return fmt.Errorf("snapshot: an object record is a file's, and %s is a %s", e.NameString(), e.Kind)
 			}
 		}
+	case PageEntryVersion:
+		return d.checkPages()
 	default:
-		return fmt.Errorf("snapshot: directory entry version %d is not %d or %d: an agent newer than this one wrote the listing", d.Version, EntryVersion, BucketEntryVersion)
+		return fmt.Errorf("snapshot: directory entry version %d is not %d, %d or %d: an agent newer than this one wrote the listing", d.Version, EntryVersion, BucketEntryVersion, PageEntryVersion)
+	}
+	for i := range d.Entries {
+		if d.Entries[i].Kind == KindPage {
+			return fmt.Errorf("snapshot: a page is an entry of a listing of version %d, and this one is of version %d", PageEntryVersion, d.Version)
+		}
 	}
 	return nil
 }
@@ -153,6 +166,8 @@ func (d *Directory) check() error {
 // Encode is the deterministic encoding, read back before it is given out:
 // a directory that could not be decoded again would be stored, referenced
 // by a snapshot that says all is well, and found unreadable by the restore.
+// A listing that was read packed is packed again, so that a conversion
+// stores a page as it found it.
 func (d *Directory) Encode() ([]byte, error) {
 	if err := d.check(); err != nil {
 		return nil, err
@@ -164,12 +179,19 @@ func (d *Directory) Encode() ([]byte, error) {
 	if _, err := DecodeDirectory(b); err != nil {
 		return nil, fmt.Errorf("snapshot: a listing of %d items would not read back: %w", len(d.Entries), err)
 	}
+	if d.packed {
+		return Pack(b)
+	}
 	return b, nil
 }
 
-// DecodeDirectory parses a directory object.
+// DecodeDirectory parses a directory object, packed or not.
 func DecodeDirectory(b []byte) (*Directory, error) {
-	var d Directory
+	b, packed, err := Unpack(b)
+	if err != nil {
+		return nil, err
+	}
+	d := Directory{packed: packed}
 	if err := identity.UnmarshalListing(b, &d); err != nil {
 		return nil, fmt.Errorf("snapshot: directory: %w", err)
 	}

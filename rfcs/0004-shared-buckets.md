@@ -364,6 +364,11 @@ listing shows.
   another device and attaches the others to it.
 - **The devices share one tail.** RFC 0003's limit on sustained small
   writes is now for all of them together.
+- **They share the folders too.** What a fold replaces counts against
+  the member's allocation as deleted data does (RFC 0003, limits).
+  Several devices that write small objects into one bucket use the
+  allocation up sooner than one. A folder is stored in pages since, so
+  what a fold replaces is a page and no longer the folder.
 - **The last change wins.** Two devices that write one name are not told.
 - **A read asks first.** Every `GET` and `HEAD` through an attached device
   is a question to the keeping device before any byte is read.
@@ -403,6 +408,7 @@ Each ends with something that runs.
 1. **The ground.** No code. The exit of RFC 0003's step 3, which is still
    to be tried, and one thing more: a bucket taken over on a test network,
    which so far passed only in tests. Exit: both, with released binaries.
+   Tried on 21 December 2026: "Step 1 as tried", below.
 2. **The shared bucket, by command.** The question in the member's
    protocol with its rules and its bounds; `share`, `unshare`, `attach`,
    `detach`; `status`; the docs. The hard rules below go into `CLAUDE.md`.
@@ -434,6 +440,41 @@ The hard rules of step 2:
 - The S3 interface listens on loopback on every device, attached or not.
   Nothing here is a reason to change that.
 - No bucket name and no key in the log of either device.
+
+## Step 1 as tried
+
+Tried on 21 December 2026 with the released 3.0.76. The record is in RFC
+0003, "The exit of step 3, as tried"; what bears on this document is here.
+
+- **A bucket was taken over on a test network.** Two devices of one
+  member, each a released agent, on a network of three storage servers at
+  1-of-2. The first device was killed for good with 91 changes still
+  waiting in its root. The second took both of its buckets over with
+  `s3 copy BUCKET BUCKET --device DEVICE`, in under two seconds each.
+  restic there found both snapshots, checked every pack and restored every
+  file, identical, and went on with a backup and a prune. Nothing that had
+  been told OK on the first device was missing.
+- **A device of the member reads another's bucket**, as "What it is not"
+  says: the second device listed the first one's buckets and wrote one out
+  with `restore`, before any taking over.
+- **A kill leaves a bucket whole.** The agent was killed 41 times in or
+  just after a fold, a copy, a setting back, a deletion and an upload.
+  Every key that had been told OK was there after the start, and a copy
+  or a setting back had either happened or not. A device that keeps a
+  bucket for others can be restarted at any moment.
+- **Of the exit of RFC 0003's step 3, one thing is open, and one was
+  mended.** Windows was not tried, at the maintainer's decision. The
+  bucket of 100,000 keys stopped at 58,531, when the test member's
+  allocation was used up by the listings that folds had replaced.
+
+That last finding was a limit of RFC 0003 that a shared bucket makes
+tighter: the more devices write small objects into the folders of one
+bucket, the more often its listings are written again. It was mended
+before step 2 rather than carried into it: a folder is stored in pages,
+and with a build of that change the same 100,000 keys were stored on a
+test network at about 460 bytes of allocation each where they had cost 7
+kB (RFC 0003, "Listings in pages, as built"). What is left of it is in
+the limits of both documents.
 
 ## What this changes in RFC 0003 and RFC 0001
 

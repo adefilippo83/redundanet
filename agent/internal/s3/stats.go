@@ -29,6 +29,7 @@ type Stats struct {
 	FoldMax       time.Duration //
 	Listings      int           // listings written
 	ListingBytes  int64         //
+	Kept          int           // pages a fold found stored and did not write again
 	FromDisk      int           // listings read from the device's disk
 	FromNetwork   int           // listings read from the network
 	Evicted       int           // folders whose children were dropped from memory
@@ -67,6 +68,12 @@ func (s *stats) listing(n int) {
 	defer s.mu.Unlock()
 	s.s.Listings++
 	s.s.ListingBytes += int64(n)
+}
+
+func (s *stats) kept() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.s.Kept++
 }
 
 func (s *stats) read(disk bool) {

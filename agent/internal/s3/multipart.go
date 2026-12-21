@@ -198,7 +198,7 @@ func (g *Gateway) writeUploads(ctx context.Context, p *uploadsPlan) (string, err
 // readUploads reads the uploads in progress from their tree.
 func (g *Gateway) readUploads(ctx context.Context, root *node) (map[string]*multipart, error) {
 	out := map[string]*multipart{}
-	ups, err := g.fetchDir(ctx, root.e.Cap)
+	ups, _, err := g.fetchDir(ctx, root.e.Cap)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func (g *Gateway) readUploads(ctx context.Context, root *node) (map[string]*mult
 		if !un.isDir() {
 			continue
 		}
-		kids, err := g.fetchDir(ctx, un.e.Cap)
+		kids, _, err := g.fetchDir(ctx, un.e.Cap)
 		if err != nil {
 			return nil, err
 		}

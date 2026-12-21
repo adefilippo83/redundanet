@@ -210,6 +210,36 @@ func s3Guard(exe string, ask func(ctx context.Context, exe string) (string, erro
 	return fmt.Errorf("the earlier agent kept beside this one, %s, is %s, which is before %s. A device put back to it would lose the changes its buckets wait with and thin their history, so the S3 interface is not turned on while it is there. %s", old, v, s3Reads, out)
 }
 
+// pagesRead is the first release whose agent reads a folder that is
+// stored in pages (RFC 0003, "Listings in pages").
+const pagesRead = "3.0.77"
+
+// pagesGuard says why this device does not store a bucket's folders in
+// pages: it keeps, beside its agent, an earlier agent that does not read
+// them. A device put back to that one could not list a folder its newer
+// agent had stored so, nor fold a change into it, until it was updated
+// again. No bucket is harmed either way, which is why this is no reason
+// to refuse the interface: the device stores a folder as one listing,
+// as before, until the agent kept beside it is one that reads pages.
+func pagesGuard(exe string, ask func(ctx context.Context, exe string) (string, error)) error {
+	old := exe + ".old"
+	if _, err := os.Stat(old); errors.Is(err, os.ErrNotExist) {
+		return nil // nothing to be put back to
+	} else if err != nil {
+		return fmt.Errorf("the earlier agent kept beside this one could not be looked at: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	v, err := ask(ctx, old)
+	if err != nil {
+		return fmt.Errorf("the earlier agent kept beside this one, %s, did not say its version: %w", old, err)
+	}
+	if v == "dev" || !release.Less(v, pagesRead) {
+		return nil
+	}
+	return fmt.Errorf("the earlier agent kept beside this one, %s, is %s, which is before %s and does not read pages", old, v, pagesRead)
+}
+
 // versionOf asks a binary of the agent for its version.
 func versionOf(ctx context.Context, exe string) (string, error) {
 	cmd := exec.CommandContext(ctx, exe, "version")

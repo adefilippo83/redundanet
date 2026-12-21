@@ -97,9 +97,9 @@ func TestAListingCarriesOnlyWhatItsVersionHas(t *testing.T) {
 		t.Fatal("an object's record on a folder was read")
 	}
 	// A version after these says so.
-	raw, _ = identity.Marshal(&Directory{Version: 3, Entries: []Entry{}})
-	if _, err := DecodeDirectory(raw); err == nil || !strings.Contains(err.Error(), "version 3") || !strings.Contains(err.Error(), "newer") {
-		t.Fatalf("a listing of version 3: %v", err)
+	raw, _ = identity.Marshal(&Directory{Version: 4, Entries: []Entry{}})
+	if _, err := DecodeDirectory(raw); err == nil || !strings.Contains(err.Error(), "version 4") || !strings.Contains(err.Error(), "newer") {
+		t.Fatalf("a listing of version 4: %v", err)
 	}
 	// A field of the record that this version does not know stops the
 	// reading: nothing is carried that was not understood.

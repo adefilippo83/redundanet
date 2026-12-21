@@ -3,6 +3,7 @@ package s3
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sort"
@@ -34,6 +35,9 @@ type dirPlan struct {
 	entries []snapshot.Entry
 	kids    map[int]*dirPlan // by position in entries
 	cap     string
+	// made is what the folder was stored as when the plan was made, and
+	// now what the fold stored it as (node.made).
+	made, now map[[32]byte]string
 }
 
 type bucketPlan struct {
@@ -53,7 +57,7 @@ func planDir(n *node) *dirPlan {
 	if n.e.Cap != "" && (!n.dirty || n.kids == nil) {
 		return nil
 	}
-	p := &dirPlan{n: n, ver: n.ver, entries: make([]snapshot.Entry, 0, len(n.kids)), kids: map[int]*dirPlan{}}
+	p := &dirPlan{n: n, ver: n.ver, entries: make([]snapshot.Entry, 0, len(n.kids)), kids: map[int]*dirPlan{}, made: n.made}
 	for _, k := range n.kids {
 		i := len(p.entries)
 		p.entries = append(p.entries, k.e)
@@ -92,6 +96,61 @@ func (g *Gateway) putListing(ctx context.Context, entries []snapshot.Entry) (str
 	return capStr, nil
 }
 
+// putFolder stores a folder's listing and answers what stands for the
+// folder and what it is stored as. Without pages that is one listing, as
+// putListing stores it. With them, the pages that are among made, what
+// the folder was stored as before, are not sent again.
+func (g *Gateway) putFolder(ctx context.Context, entries []snapshot.Entry, made map[[32]byte]string) (string, map[[32]byte]string, error) {
+	if !g.cfg.Pages {
+		c, err := g.putListing(ctx, entries)
+		return c, nil, err
+	}
+	var mu sync.Mutex
+	now := map[[32]byte]string{}
+	top, err := snapshot.WritePaged(snapshot.BucketEntryVersion, entries, func(listings [][]byte, pages bool) ([]string, error) {
+		caps := make([]string, len(listings))
+		var wg sync.WaitGroup
+		var errs []error
+		for i, b := range listings {
+			h := sha256.Sum256(b)
+			if c := made[h]; c != "" {
+				caps[i] = c
+				mu.Lock()
+				now[h] = c
+				mu.Unlock()
+				g.stats.kept()
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var c string
+				var err error
+				if pages {
+					b, err = snapshot.Pack(b)
+				}
+				if err == nil {
+					c, err = g.putBytes(ctx, b)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					errs = append(errs, err)
+					return
+				}
+				g.cache.put(c, b)
+				caps[i], now[h] = c, c
+			}()
+		}
+		wg.Wait()
+		return caps, errors.Join(errs...)
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return top, now, nil
+}
+
 // writePlan stores a planned listing, those below it first.
 func (g *Gateway) writePlan(ctx context.Context, p *dirPlan) (string, error) {
 	var wg sync.WaitGroup
@@ -115,20 +174,24 @@ func (g *Gateway) writePlan(ctx context.Context, p *dirPlan) (string, error) {
 	if err := errors.Join(errs...); err != nil {
 		return "", err
 	}
-	capStr, err := g.putListing(ctx, p.entries)
+	capStr, now, err := g.putFolder(ctx, p.entries, p.made)
 	if err != nil {
 		return "", err
 	}
-	p.cap = capStr
+	p.cap, p.now = capStr, now
 	return capStr, nil
 }
 
 // settle marks the folders a fold wrote as their listings, unless they
-// changed since the plan. The caller holds the lock.
+// changed since the plan. What a folder was stored as is the fold's
+// either way: the snapshot the fold made names those listings, and the
+// next fold of the folder sends only what is not among them. The caller
+// holds the lock.
 func (p *dirPlan) settle() {
 	if p.n.ver == p.ver {
 		p.n.e.Cap, p.n.dirty = p.cap, false
 	}
+	p.n.made = p.now
 	for _, kp := range p.kids {
 		kp.settle()
 	}
@@ -219,7 +282,7 @@ func (g *Gateway) Fold(ctx context.Context) error {
 
 // fold is one fold; the caller took the right to it with begin.
 func (g *Gateway) fold(ctx context.Context) error {
-	start := time.Now()
+	start, before := time.Now(), g.Stats()
 	// The plan.
 	g.mu.Lock()
 	k, epoch, cut := g.held, g.epoch, len(g.journal)
@@ -402,7 +465,11 @@ func (g *Gateway) fold(ctx context.Context) error {
 		return err
 	}
 	g.stats.fold(cut, time.Since(start))
-	g.log.Info("buckets folded", "buckets", len(plans), "deleted", len(gone), "changes", cut, "left_waiting", left, "ms", time.Since(start).Milliseconds())
+	// What the fold stored, and the pages it found stored: counts, as
+	// everything this log says of a bucket.
+	after := g.Stats()
+	g.log.Info("buckets folded", "buckets", len(plans), "deleted", len(gone), "changes", cut, "left_waiting", left, "ms", time.Since(start).Milliseconds(),
+		"listings", after.Listings-before.Listings, "listing_bytes", after.ListingBytes-before.ListingBytes, "pages_kept", after.Kept-before.Kept)
 	return nil
 }
 

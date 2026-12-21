@@ -113,6 +113,10 @@ type ServiceConfig struct {
 	// Guard, when set, says why the interface may not be turned on on
 	// this device.
 	Guard func() error
+	// Pages, when set, says whether this device stores a folder of many
+	// names in pages (Config.Pages). It is asked each time the interface
+	// starts.
+	Pages func() bool
 	// CleanupWaits, when set, says whether the device's last cleanup
 	// refused to delete without --force.
 	CleanupWaits func() bool
@@ -196,7 +200,8 @@ func (s *Service) days(bucket string) int {
 
 func (s *Service) gateway() (*Gateway, error) {
 	cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Member: s.cfg.Member, Device: s.cfg.Device, Access: s.set.Access, Secret: s.set.Secret,
-		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now}
+		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now,
+		Pages: s.cfg.Pages != nil && s.cfg.Pages()}
 	if s.cfg.Tune != nil {
 		s.cfg.Tune(&cfg)
 	}

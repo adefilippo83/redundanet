@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -745,5 +746,152 @@ func TestAConversionConvertsABucket(t *testing.T) {
 	st, err = Run(ctx, Config{Grid: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Manifest: g.manifest, SpoolDir: t.TempDir(), Head: hd, Now: g.clock, Log: g.log})
 	if err != nil || st.Objects != 0 || st.Done != 1 {
 		t.Fatalf("the second conversion: %+v %v", st, err)
+	}
+}
+
+// A folder kept in pages is converted page by page: every page and every
+// listing of pages is stored again under the new encoding, a page packed
+// as it was, and the folder reads back whole.
+func TestAConversionConvertsAFolderInPages(t *testing.T) {
+	defer snapshot.SetPageSize(2, 8)()
+	g, e, laptop, db := newGrid(t)
+	ctx, cancel := context.WithTimeout(g.ctx, 3*time.Minute)
+	defer cancel()
+	put := func(b []byte) string {
+		t.Helper()
+		rc, err := e.Put(ctx, bytes.NewReader(b), int64(len(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rc.String()
+	}
+	raw := func(capStr string) (*snapshot.Directory, bool) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := e.Get(ctx, mustCap(t, capStr), &buf, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, packed, err := snapshot.Unpack(buf.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := snapshot.DecodeDirectory(buf.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d, packed
+	}
+	// storedAs is every listing a folder is stored as, and how many of
+	// them are packed.
+	var storedAs func(capStr string) (all []string, packed int)
+	storedAs = func(capStr string) ([]string, int) {
+		d, isPacked := raw(capStr)
+		all, packed := []string{capStr}, 0
+		if isPacked {
+			packed = 1
+		}
+		if d.Version == snapshot.PageEntryVersion {
+			for _, en := range d.Entries {
+				a, p := storedAs(en.Cap)
+				all, packed = append(all, a...), packed+p
+			}
+		}
+		return all, packed
+	}
+	meta := func(etag string) *snapshot.ObjectMeta {
+		return &snapshot.ObjectMeta{ETag: etag, Modified: g.clock().UnixNano()}
+	}
+	// The bucket "laptop" under 2-of-4, with a folder of 41 objects: 40
+	// kept in their entries and one on the network.
+	pack := bytes.Repeat([]byte("pack"), 20000)
+	entries := []snapshot.Entry{{Name: []byte("pack"), UTF8: true, Kind: snapshot.KindFile, Size: int64(len(pack)), Cap: put(pack), Object: meta("e-pack")}}
+	for i := 0; i < 40; i++ {
+		entries = append(entries, snapshot.Entry{Name: []byte(fmt.Sprintf("k%02d", i)), UTF8: true, Kind: snapshot.KindFile, Size: 1, Inline: []byte{byte('a' + i%26)}, Object: meta(fmt.Sprintf("e%02d", i))})
+	}
+	many, err := snapshot.WritePaged(snapshot.BucketEntryVersion, entries, func(listings [][]byte, pages bool) ([]string, error) {
+		caps := make([]string, len(listings))
+		for i, b := range listings {
+			if pages {
+				var err error
+				if b, err = snapshot.Pack(b); err != nil {
+					return nil, err
+				}
+			}
+			caps[i] = put(b)
+		}
+		return caps, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, packedBefore := storedAs(many)
+	if d, _ := raw(many); d.Version != snapshot.PageEntryVersion || len(before) < 8 || packedBefore != len(before)-1 {
+		t.Fatalf("the folder before: version %d, %d listings, %d packed", d.Version, len(before), packedBefore)
+	}
+	listing := func(entries ...snapshot.Entry) string {
+		t.Helper()
+		b, err := snapshot.NewBucketDirectory(entries).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return put(b)
+	}
+	bucket := listing(snapshot.Entry{Name: []byte("many"), UTF8: true, Kind: snapshot.KindDir, Cap: many, Entries: 41, Bytes: int64(len(pack)) + 40})
+	top := listing(snapshot.Entry{Name: []byte("laptop"), UTF8: true, Kind: snapshot.KindDir, Cap: bucket, Entries: 41})
+	hd := head.New(head.Config{Engine: e, Member: laptop.key, Device: laptop.dev.ID(), Now: g.clock, Log: g.log})
+	at := g.clock()
+	if _, err := hd.Publish(ctx, func(x *snapshot.Index) error {
+		x.Snapshots = append(x.Snapshots, snapshot.Snapshot{ID: "state-1", Started: at, Finished: at, Set: "s3:laptop", Folders: []string{"laptop"}, Top: top, Files: 41})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	m2 := *g.manifest()
+	m2.Network.Encoding = manifest.Encoding{K: 2, N: 3}
+	m2.Network.EncodingTransition = &manifest.Transition{From: manifest.Encoding{K: 2, N: 4}, To: manifest.Encoding{K: 2, N: 3}, Deadline: g.clock().Add(30 * 24 * time.Hour).UTC().Format("2006-01-02")}
+	g.setManifest(&m2)
+	st, err := Run(ctx, Config{Grid: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Manifest: g.manifest, SpoolDir: t.TempDir(), Head: hd, Now: g.clock, Log: g.log})
+	// The top, the bucket's listing, every listing of the folder and the
+	// one object on the network were stored again.
+	if err != nil || st.Done != 1 || st.Snapshots != 1 || st.Objects != len(before)+3 {
+		t.Fatalf("conversion: %+v %v, and the folder was %d listings", st, err, len(before))
+	}
+	x, _, err := hd.Read(ctx)
+	if err != nil || len(x.Snapshots) != 1 || x.Snapshots[0].Top == top {
+		t.Fatalf("the index after the conversion: %+v %v", x, err)
+	}
+	snap := &x.Snapshots[0]
+	en, d, err := restore.Browse(ctx, e, snap, []string{"laptop", "many"})
+	if err != nil || d == nil || d.Version != snapshot.BucketEntryVersion || len(d.Entries) != 41 || en.Cap == many {
+		t.Fatalf("the folder after the conversion: %+v %v", d, err)
+	}
+	if o := d.Find("k07").Object; o == nil || o.ETag != "e07" || string(d.Find("k07").Inline) != "h" {
+		t.Fatalf("an object's record: %+v", o)
+	}
+	// Still pages, packed as they were, and every one under the new
+	// encoding, with the object a page names.
+	after, packedAfter := storedAs(en.Cap)
+	if top, _ := raw(en.Cap); top.Version != snapshot.PageEntryVersion || len(after) != len(before) || packedAfter != packedBefore {
+		t.Fatalf("the folder after: version %d, %d listings of %d, %d packed of %d", top.Version, len(after), len(before), packedAfter, packedBefore)
+	}
+	for _, c := range append(after, d.Find("pack").Cap) {
+		dsc, err := e.Describe(ctx, mustCap(t, c))
+		if err != nil || dsc.N != 3 {
+			t.Fatalf("a listing of the folder, or its object, is still under the old encoding (%v)", err)
+		}
+	}
+	target := t.TempDir()
+	rep, err := restore.Restore(ctx, e, snap, nil, target, restore.Options{})
+	if err != nil || rep.Files != 41 || len(rep.Exceptions) != 0 {
+		t.Fatalf("restore after the conversion: %+v %v", rep, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(target, "laptop", "many", "pack")); err != nil || !bytes.Equal(b, pack) {
+		t.Fatalf("the object on the network, written out: %d bytes, %v", len(b), err)
+	}
+	// A second run finds nothing left.
+	st, err = Run(ctx, Config{Grid: e, DB: db, Member: laptop.key, Device: laptop.dev.ID(), Manifest: g.manifest, SpoolDir: t.TempDir(), Head: hd, Now: g.clock, Log: g.log})
+	if err != nil || st.Objects != 0 {
+		t.Fatalf("a second conversion: %+v %v", st, err)
 	}
 }
