@@ -135,7 +135,7 @@ jobs:
       contents: read
     steps:
       - name: Authenticode through SignPath Foundation
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -327,7 +327,7 @@ jobs:
             echo "Every binary is listed with its hash in the signed release index, which the agent verifies before installing. The policy and the team are in the [README](https://github.com/${GITHUB_REPOSITORY}#code-signing-policy)."
           } | tee "$RUNNER_TEMP/notes.md"
       - name: draft release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           draft: true
           name: "agent ${{ github.ref_name }}"
