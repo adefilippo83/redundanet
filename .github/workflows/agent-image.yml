@@ -1,0 +1,96 @@
+# The agent's container image (agent/deploy/image/README.md): the released
+# Linux binary and a certificate file on an empty base, for amd64 and arm64,
+# pushed to GitHub's registry as ghcr.io/OWNER/redundanet:VERSION, and as
+# :latest when the version is the newest stable one.
+#
+# Built when a stable release is published. The maintainer publishes a
+# release last (scripts/sign.sh release), after every binary was rebuilt and
+# the index that lists it was signed and merged, so by then the signed index
+# on main names the release. This workflow builds nothing from source into
+# the image: it takes the release's two Linux archives and refuses one whose
+# hash is not the one the signed index gives for that version and platform.
+# The index's signature is checked first, by the source checked out here,
+# whose release keys are in the source. A manual run builds the image of any
+# stable release the index lists.
+name: agent image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "agent version to build the image for, for example 3.0.80; a stable release that is published and in the signed index"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: agent-image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: image, amd64 and arm64
+    if: ${{ github.event_name == 'workflow_dispatch' || (startsWith(github.event.release.tag_name, 'agent/v') && !github.event.release.prerelease && !contains(github.event.release.tag_name, '-')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: the release index as main has it
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: index
+          sparse-checkout: releases
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+
+      - name: the index's signature, by the keys in this source
+        working-directory: agent
+        run: go run ./cmd/redundanet release verify --index ../index/releases/index.yaml
+
+      - name: the release's Linux archives, each as the signed index has it
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then version="$INPUT_VERSION"; else version="${TAG_NAME#agent/v}"; fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "not a stable version: $version" >&2; exit 1
+          fi
+          tag="agent/v$version"
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" != false ]; then
+            echo "$tag is not published" >&2; exit 1
+          fi
+          bash agent/deploy/image/context.sh "$version" index/releases/index.yaml context | tee context.out
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "latest=$(sed -n 's/^latest: //p' context.out)" >> "$GITHUB_OUTPUT"
+
+      - name: build and push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.rel.outputs.version }}
+          LATEST: ${{ steps.rel.outputs.latest }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            docker build --platform "linux/$arch" --provenance=false --sbom=false --build-arg "VERSION=$VERSION" \
+              -t "$image:$VERSION-$arch" -f agent/deploy/image/Dockerfile context
+            docker push "$image:$VERSION-$arch"
+          done
+          tags=(-t "$image:$VERSION")
+          if [ "$LATEST" = yes ]; then tags+=(-t "$image:latest"); fi
+          docker buildx imagetools create "${tags[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          docker buildx imagetools inspect "$image:$VERSION"

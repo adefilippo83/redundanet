@@ -51,11 +51,13 @@ The binary, package by package:
 | `internal/jobs` | The agent's job runner: `backup.yaml` with the sets, the schedule (daily runs, weekly restore test), one run at a time, restore in the background, a job that did not complete tried again after a day, a cleanup that stopped for want of answers after an hour, and the status the page and the census show | Done, with tests |
 | `internal/semver` | Version strings: MAJOR.MINOR.PATCH with an optional pre-release suffix such as `-alpha.1`, ordered as Semantic Versioning orders them, shared by the release index, the manifest's `min_version` and the running-version check | Done, with tests |
 | `internal/version` | The build's version string | Done |
-| `cmd/redundanet` | The binary. Today: `setup`, `identity` (init, show, check, pair and the certificate steps), `device` (revoke), `operator`, `manifest`, `validate`, `network` (descriptor, join, status), `agent`, `hub`, `service`, `reset`, `launch`, `node` (install, reset, uninstall, status), `update` (status, check, channel, retry, apply), `release`, `object` (put, get, has, check, repair, delete), `storage` (has, drop), `backup` (add, remove, list, run, verify, cleanup, schedule, retention, exclude, limit, rebalance), `restore` (list, browse, start, status), `status`, `join-request`, `open`, `logs`, `diagnostics`, `migrate-node`, `version` | Growing |
+| `cmd/redundanet` | The binary. Today: `setup`, `identity` (init, show, check, pair and the certificate steps), `device` (revoke), `operator`, `manifest`, `validate`, `network` (descriptor, join, status), `agent`, `hub`, `service`, `reset`, `launch`, `pod`, `node` (install, reset, uninstall, status), `update` (status, check, channel, retry, apply), `release`, `object` (put, get, has, check, repair, delete), `storage` (has, drop), `backup` (add, remove, list, run, verify, cleanup, schedule, retention, exclude, limit, rebalance), `restore` (list, browse, start, status), `status`, `join-request`, `open`, `logs`, `diagnostics`, `migrate-node`, `version` | Growing |
 
 Not built: the hub's manifest mirror and join endpoint (the issue form on
-the website is the join path). No container was ever shipped; the agent is
-a host service.
+the website is the join path). The agent is a host service and needs no
+container; for a pod, where a container is the only way to run a program,
+an image of the binary alone is built from each stable release, and
+`redundanet pod` is what it starts ([deploy/image](deploy/image/README.md)).
 
 ## Running it today
 

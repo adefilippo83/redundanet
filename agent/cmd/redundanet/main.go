@@ -26,6 +26,7 @@ var commands = []command{
 	{"service", "install the agent as a user service: install, uninstall, status", runService},
 	{"reset", "take this device back to before it had an identity, keeping the program and the service; on a storage node: node reset", runReset},
 	{"launch", "run a program and start it again when it exits; what the macOS service runs the agent through", runLaunch},
+	{"pod", "the agent as a container runs it, and what the image starts: the network and the identity without a terminal, the agent's own copy on the device's volume, then the agent", runPod},
 	{"node", "lay out a Linux storage node and pair it, as root: install, reset, uninstall, status", runNode},
 	{"update", "self-update from the signed release index: check, apply, status, channel", runUpdate},
 	{"release", "the release keys and the index's signatures: keygen, add, sign, cosign, verify", runRelease},

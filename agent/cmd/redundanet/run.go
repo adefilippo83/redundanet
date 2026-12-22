@@ -550,6 +550,8 @@ func runAgent(args []string) error {
 	channel := fs.String("channel", release.ChannelStable, "release channel for self-update: stable or early")
 	noUpdate := fs.Bool("no-update", false, "do not check for releases")
 	noRemote := fs.Bool("no-remote", false, "do not answer the member's other devices: no status, no action from afar and no bucket kept for them")
+	s3On := fs.Bool("s3", false, "turn the S3 interface on at start, as `redundanet s3 on` does: for a device set up by its command line, such as a container")
+	s3Credentials := fs.String("s3-credentials", "", "also write the S3 key pair to this `file`, as an AWS credentials file for the owner alone: for a program of this machine that is not given the data directory")
 	probation := fs.Bool("probation", false, "run as an update candidate: report on stdout when healthy, for the supervising agent")
 	probationPeers := fs.String("probation-peers", "", "device keys the previous agent had sessions with; the candidate passes when it reaches them: all, or after 30 s at least half of all and at least half of the storage devices among them")
 	trialDay := fs.Duration("trial-day", 0, trialDayUsage)
@@ -854,6 +856,7 @@ func runAgent(args []string) error {
 			// asks the one that keeps a bucket, and whether it answers
 			// the others at all.
 			Ask: askKeeper(client), NoRemote: *noRemote,
+			Credentials: *s3Credentials,
 			Budget: func(ctx context.Context) error {
 				if runner == nil {
 					return nil
@@ -1047,9 +1050,18 @@ func runAgent(args []string) error {
 		buckets.Start(ctx)
 		defer buckets.Stop()
 		s3Commands = buckets
+		if *s3On {
+			// As `redundanet s3 on` with no address: where it was last,
+			// or the default, and the same refusals.
+			if _, _, err := buckets.On(""); err != nil {
+				rc.log.Error("the S3 interface could not be turned on at start (--s3); the agent goes on", "err", err)
+			}
+		}
 		// It answers the member's other devices about the buckets it
 		// shares with them, and about no other.
 		answers.keep(buckets.Kept)
+	} else if *s3On {
+		rc.log.Error("the S3 interface is not turned on at start (--s3): its settings did not read")
 	}
 	answers.set(func() ([]byte, error) {
 		s := rc.snapshot(current(), getU(), worker)

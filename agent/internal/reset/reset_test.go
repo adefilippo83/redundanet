@@ -22,7 +22,7 @@ func write(t *testing.T, path string) {
 func TestClearKeepsTheProgramAndDropsTheIdentity(t *testing.T) {
 	dir := t.TempDir()
 	stay := []string{"bin/redundanet", "launcher/redundanet", "versions/3.0.39/redundanet", "updates/state.yaml", "network.yaml", "service.log", "service.log.1",
-		"storage-id", "redundanet3/shares/ab/share"}
+		"pod.lock", "storage-id", "redundanet3/shares/ab/share"}
 	gone := []string{"identity", "device-key.pending", "pairing.code", "manifest.yaml", "manifest.sig", "backup.yaml", "devices.yaml",
 		"local.sqlite", "local.sqlite-wal", "local.sqlite-shm", "api.addr", "api.token", "spool/upload.tmp", "conversion.json", "something-new"}
 	for _, f := range append(append([]string{}, stay...), gone...) {
