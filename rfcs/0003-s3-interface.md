@@ -52,8 +52,9 @@ It is not an object store for applications. Every object is encrypted,
 coded and sent to several servers before the client hears "OK", so a small
 object takes a few tenths of a second and a large one takes what the uplink
 takes. There is no public access, no link to hand to someone else, no
-sharing between members or between devices, and none of S3's versioning,
-object lock, lifecycle rules, access policies or events.
+sharing between members, and none of S3's versioning, object lock,
+lifecycle rules, access policies or events. Devices of one member share a
+bucket as RFC 0004 describes.
 
 RFC 0001 retired the SFTP frontend and the FUSE mount of RedundaNet 2, and
 lists sync, shared folders and multi-writer collaboration among its
@@ -487,7 +488,7 @@ step 3's build either: they are its exit, with released binaries, and
   deleted data, and counts against the member's allocation as long as any
   deleted data does: 37 to 44 days. With a folder as one listing that used
   an allocation of 1 GB up with 58,531 objects of 11 bytes ("The exit of
-  step 3, as tried"). In pages the same objects cost about 460 bytes
+  step 3, as tried"). In pages the same objects cost about 400 bytes
   of allocation each where they cost 7 kB, which is still far more than 11
   bytes: every fold writes a page for each folder it changed, the listings
   above it and the index.
@@ -495,8 +496,9 @@ step 3's build either: they are its exit, with released binaries, and
   snapshot records to the index, which every fold and every backup writes
   again.
 - **A name is an object or a folder.** See above.
-- **One device writes a bucket.** Another device of the member reads it
-  through `restore`, or takes a copy.
+- **One device keeps a bucket.** Another device of the member reads it
+  through `restore`, takes a copy, or attaches to it and writes through
+  the device that keeps it (RFC 0004).
 - **Deleted space comes back after 30 to 44 days**, or after the lock's
   days.
 - **History is by the hour and the day**, and for the days set. It is not a
@@ -504,7 +506,8 @@ step 3's build either: they are its exit, with released binaries, and
 - **No interface without the network.** A laptop that is offline lists its
   buckets and writes nothing.
 - **Loopback only, one key pair.** A NAS that should take backups from
-  other machines waits for the LAN step.
+  machines that cannot run the agent waits for the LAN step. Machines
+  that run it attach to a bucket the NAS keeps (RFC 0004).
 - **The machine's clock matters.** A request more than 15 minutes off is
   refused. This stopped the trial once, on a virtual machine whose clock
   had fallen behind.
@@ -1041,7 +1044,7 @@ bytes in 100 folders of 1,000, sent by rclone 1.76.1 32 at a time.
 | What was tried | What happened |
 | --- | --- |
 | The 100,000 keys | **All stored**, in 23 min 55 s, about 70 keys a second, with no warning and no error in the agent's log. 427 folds stored 15,053 listings of 30.1 MB together and found 53,930 pages stored already: 301 bytes of listing a key, where the first run wrote about 7 kB. At 58,404 keys, where the first run had stopped: 16.8 MB of listings in 245 folds, where it was about 0.4 GB in 242. |
-| What the storage servers hold for it | 91.8 MB of shares more than before the run, in 31,006 share files. As an allocation counts them that is 45.9 MB, 459 bytes a key, with each share's own overhead, the index and the roots in it. |
+| What the storage servers hold for it | 81.0 MB of shares written during the run, in 31,002 share files. As an allocation counts them that is 40.5 MB, 405 bytes a key, with each share's own overhead, the index and the roots in it. (This row first said 91.8 MB and 459 bytes: that measure had also counted the growth of the storage servers' own index files, which no allocation counts.) |
 | The bucket read | Every key listed in 1.0 s, and in 1.3 s after a restart, from the listings the device keeps on its disk. `rclone check` against the source: 100,000 matching, no difference. A key read, one written, one deleted. |
 | The first listing with no listing on the device's disk | 1,908 listings from the network: 70 s with 8 pages read at a time, 38 s with 32, which is what `Unpaged` reads now. |
 | RedundaNet's own restore of the bucket | 100,000 files in 101 folders, the source but for the key the test had written and the one it had deleted. |

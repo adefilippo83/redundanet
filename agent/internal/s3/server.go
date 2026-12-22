@@ -120,8 +120,15 @@ type ServiceConfig struct {
 	// CleanupWaits, when set, says whether the device's last cleanup
 	// refused to delete without --force.
 	CleanupWaits func() bool
-	Log          *slog.Logger
-	Now          func() time.Time
+	// Ask, when set, asks another device of the member a question about
+	// a bucket it keeps (RFC 0004) and returns its answer. An error that
+	// is ErrNotOffered says that device runs a version from before.
+	Ask func(ctx context.Context, device identity.Key, ask []byte) ([]byte, error)
+	// NoRemote says the agent answers none of the member's other
+	// devices (--no-remote): it then shares no bucket with them.
+	NoRemote bool
+	Log      *slog.Logger
+	Now      func() time.Time
 	// Tune changes the gateway's own settings before it is made; a test's.
 	Tune func(*Config)
 }
@@ -140,6 +147,19 @@ type Service struct {
 	// hist is set.History for a fold, which must not wait for the lock: a
 	// stop holds it while it waits for the fold.
 	hist atomic.Pointer[map[string]int]
+	// live is the gateway while the interface listens, for what must not
+	// wait for the lock: the answers to the member's other devices.
+	live atomic.Pointer[Gateway]
+
+	// What this device shares and is attached to (shared.go). mu is
+	// never taken while smu is held.
+	smu    sync.Mutex
+	shr    sharing
+	shrErr string // why the list did not read, when it did not
+	att    atomic.Pointer[map[string]*attachment]
+	asking map[uint64]*asking
+	askSeq uint64
+	counts map[string]map[identity.Key]*asked
 }
 
 type running struct {
@@ -167,6 +187,15 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, log: cfg.Log.With("component", "s3"), base: context.Background(), set: set}
 	s.hist.Store(&set.History)
+	shr, err := loadSharing(cfg.DataDir)
+	if err != nil {
+		// The device's own buckets are answered all the same. Of a list
+		// it does not read it shares nothing and is attached to nothing,
+		// and it does not write over it.
+		s.shrErr = err.Error() + ": this device shares no bucket and is attached to none until the file is mended or removed"
+		s.log.Error("the list of the buckets this device shares did not read; it shares none and is attached to none", "err", err)
+	}
+	s.place(shr.clone())
 	return s, nil
 }
 
@@ -201,7 +230,8 @@ func (s *Service) days(bucket string) int {
 func (s *Service) gateway() (*Gateway, error) {
 	cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Member: s.cfg.Member, Device: s.cfg.Device, Access: s.set.Access, Secret: s.set.Secret,
 		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now,
-		Pages: s.cfg.Pages != nil && s.cfg.Pages()}
+		Pages:    s.cfg.Pages != nil && s.cfg.Pages(),
+		Attached: s.keeperOf, AttachedList: s.attachedList, Deleted: s.deleted}
 	if s.cfg.Tune != nil {
 		s.cfg.Tune(&cfg)
 	}
@@ -263,6 +293,7 @@ func (s *Service) serve(ln net.Listener) error {
 		}
 	}()
 	s.run, s.why = r, ""
+	s.live.Store(g)
 	s.log.Info("the S3 interface is on", "addr", r.addr)
 	return nil
 }
@@ -278,6 +309,12 @@ func (s *Service) stop(fold bool) {
 		return
 	}
 	s.run = nil
+	// No question of another device is taken from here on, and one that
+	// is being answered ends, as a request of this device's own programs
+	// does when its port closes: the committer is about to end, and a
+	// change that waited for it would wait for nothing.
+	s.live.Store(nil)
+	s.endQuestions()
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	if err := r.srv.Shutdown(sctx); err != nil {
 		_ = r.srv.Close()
@@ -433,6 +470,13 @@ type Status struct {
 	// CleanupWaits says the device's last cleanup refused to delete
 	// without --force, as it does after a very large bucket was deleted.
 	CleanupWaits bool `json:"cleanup_waits_for_force"`
+	// Shared is the buckets this device keeps for the member's other
+	// devices, Attached the buckets other devices keep that this one's
+	// interface answers too (RFC 0004).
+	Shared   []SharedStatus   `json:"shared,omitempty"`
+	Attached []AttachedStatus `json:"attached,omitempty"`
+	// SharingError is why the list of the two did not read.
+	SharingError string `json:"sharing_error,omitempty"`
 }
 
 // ErrOff says the interface is off, for what needs it on.
@@ -455,6 +499,8 @@ func (s *Service) Status(ctx context.Context) *Status {
 	if s.cfg.CleanupWaits != nil {
 		st.CleanupWaits = s.cfg.CleanupWaits()
 	}
+	st.Shared, st.Attached = s.sharingStatus(ctx)
+	st.SharingError = s.shrErr
 	if g == nil {
 		return &st
 	}
@@ -583,6 +629,9 @@ func (s *Service) Copy(ctx context.Context, bucket, name, at string, device iden
 	g, _ := s.running()
 	if g == nil {
 		return ErrOff
+	}
+	if s.keeperOf(name) != nil {
+		return errors.New("this device is attached to a bucket of that name, which another device keeps: give the copy another name, or detach first")
 	}
 	return asError(g.Point(ctx, name, PointFrom{Device: device, Bucket: bucket, At: at}))
 }

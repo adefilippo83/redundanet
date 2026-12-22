@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
@@ -106,7 +107,7 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 			}
 		}
 	}
-	b := g.bucket(name)
+	b := g.bucketFor(name)
 	if b == nil {
 		w.op = "no-bucket"
 		return errNoSuchBucket
@@ -122,8 +123,14 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 				return errNotImplemented("a bucket setting")
 			}
 			w.op = "DeleteBucket"
+			if b.keeper != nil {
+				return errKeepers
+			}
 			if e := g.timed(w, func() *apiError { return g.commit(r.Context(), record{Op: opRemove, Bucket: name}) }); e != nil {
 				return e
+			}
+			if g.cfg.Deleted != nil {
+				g.cfg.Deleted(name)
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return nil
@@ -149,7 +156,7 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 				return &apiError{http.StatusNotFound, "ObjectLockConfigurationNotFoundError", "the bucket has no object lock"}
 			case q.Has("uploads"):
 				w.op = "ListMultipartUploads"
-				return g.listUploads(w, b)
+				return g.listUploads(r.Context(), w, b)
 			}
 			for k := range q {
 				switch k {
@@ -172,7 +179,7 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 	case http.MethodGet, http.MethodHead:
 		if q.Has("uploadId") {
 			w.op = "ListParts"
-			return g.listParts(w, b, key, q.Get("uploadId"))
+			return g.listParts(r.Context(), w, b, key, q.Get("uploadId"))
 		}
 		w.op = "GetObject"
 		if r.Method == http.MethodHead {
@@ -196,10 +203,12 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 	case http.MethodDelete:
 		if id := q.Get("uploadId"); id != "" {
 			w.op = "AbortMultipartUpload"
-			if g.upload(id, b.name, key) == nil {
+			if u, e := g.uploadIn(r.Context(), b, id, key, partsNone); e != nil {
+				return e
+			} else if u == nil {
 				return errNoSuchUpload
 			}
-			if e := g.timed(w, func() *apiError { return g.commit(r.Context(), record{Op: opAbort, Upload: id}) }); e != nil {
+			if e := g.timed(w, func() *apiError { return g.commitIn(r.Context(), b, record{Op: opAbort, Upload: id}) }); e != nil {
 				return e
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -210,7 +219,7 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 			w.WriteHeader(http.StatusNoContent) // a key that cannot be here is not here
 			return nil
 		}
-		if e := g.timed(w, func() *apiError { return g.commit(r.Context(), record{Op: opDelete, Bucket: b.name, Key: key}) }); e != nil {
+		if e := g.timed(w, func() *apiError { return g.commitIn(r.Context(), b, record{Op: opDelete, Bucket: b.name, Key: key}) }); e != nil {
 			return e
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -261,6 +270,11 @@ func (g *Gateway) createBucket(w *answer, r *http.Request, name string) *apiErro
 		return &apiError{http.StatusBadRequest, "InvalidBucketName", "a bucket's name is 3 to 63 lower-case letters, digits, dots and hyphens"}
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 1<<20))
+	if g.attached(name) {
+		// A tool that makes its bucket before it uses it is told the
+		// bucket is there, as for a bucket of this device.
+		return &apiError{http.StatusConflict, "BucketAlreadyOwnedByYou", "the bucket exists"}
+	}
 	if e := g.timed(w, func() *apiError { return g.MakeBucket(r.Context(), name) }); e != nil {
 		return e
 	}
@@ -285,6 +299,14 @@ func (g *Gateway) listBuckets(w *answer) *apiError {
 		out.Buckets.Bucket = append(out.Buckets.Bucket, bx{b.name, b.created.UTC().Format(isoTime)})
 	}
 	g.mu.Unlock()
+	if g.cfg.AttachedList != nil {
+		// The buckets other devices of the member keep and this one is
+		// attached to, with the day it attached: a tool sees them as
+		// its buckets.
+		for _, a := range g.cfg.AttachedList() {
+			out.Buckets.Bucket = append(out.Buckets.Bucket, bx{a.Name, a.Since.UTC().Format(isoTime)})
+		}
+	}
 	sort.Slice(out.Buckets.Bucket, func(i, j int) bool { return out.Buckets.Bucket[i].Name < out.Buckets.Bucket[j].Name })
 	writeXML(w, http.StatusOK, out)
 	return nil
@@ -329,12 +351,12 @@ func (g *Gateway) listObjects(w *answer, r *http.Request, b *bucket, q url.Value
 	var items []listed
 	more := false
 	if max > 0 {
-		var err error
+		var ae *apiError
 		t := time.Now()
-		items, more, err = g.list(r.Context(), b, prefix, after, delim == "/", max)
+		items, more, ae = g.listIn(r.Context(), b, prefix, after, delim == "/", max)
 		w.net += time.Since(t)
-		if err != nil {
-			return asAPI(err)
+		if ae != nil {
+			return ae
 		}
 	}
 	enc := q.Get("encoding-type") == "url"
@@ -525,7 +547,7 @@ func (g *Gateway) putObject(w *answer, r *http.Request, sg *signed, b *bucket, k
 	m := metaFrom(r)
 	m.ETag, m.Modified = hex.EncodeToString(u.md5.Sum(nil)), now.UnixNano()
 	rec := record{Op: opPut, Bucket: b.name, Key: key, Entry: entryOf(caps, small, u.size, &m, mtimeOf(&m, now))}
-	if e := g.timed(w, func() *apiError { return g.commit(r.Context(), rec) }); e != nil {
+	if e := g.timed(w, func() *apiError { return g.commitIn(r.Context(), b, rec) }); e != nil {
 		return e
 	}
 	w.Header().Set("ETag", `"`+m.ETag+`"`)
@@ -538,12 +560,12 @@ func (g *Gateway) putObject(w *answer, r *http.Request, sg *signed, b *bucket, k
 
 // object is the entry of a key, nil when there is none. A key that ends
 // in a slash is an empty folder, which has no bytes.
-func (g *Gateway) object(r *http.Request, b *bucket, key string) (*snapshot.Entry, *apiError) {
+func (g *Gateway) object(ctx context.Context, b *bucket, key string) (*snapshot.Entry, *apiError) {
 	elems, folder, e := splitKey(key)
 	if e != nil {
 		return nil, nil
 	}
-	n, err := g.find(r.Context(), b, elems)
+	n, err := g.find(ctx, b, elems)
 	if err != nil {
 		return nil, asAPI(err)
 	}
@@ -552,7 +574,7 @@ func (g *Gateway) object(r *http.Request, b *bucket, key string) (*snapshot.Entr
 	}
 	if folder {
 		empty := false
-		if err := g.with(r.Context(), n, func(kids map[string]*node) { empty = len(kids) == 0 }); err != nil {
+		if err := g.with(ctx, n, func(kids map[string]*node) { empty = len(kids) == 0 }); err != nil {
 			return nil, asAPI(err)
 		}
 		if !empty {
@@ -582,7 +604,7 @@ func (l *lazy) Write(p []byte) (int, error) {
 
 func (g *Gateway) getObject(w *answer, r *http.Request, b *bucket, key string) *apiError {
 	t := time.Now()
-	e, ae := g.object(r, b, key)
+	e, ae := g.objectIn(r.Context(), b, key)
 	w.net += time.Since(t)
 	if ae != nil {
 		return ae
@@ -706,12 +728,12 @@ func (g *Gateway) copyObject(w *answer, r *http.Request, b *bucket, key string) 
 	}
 	src, _, _ = strings.Cut(src, "?")
 	sb, sk, _ := strings.Cut(strings.TrimPrefix(src, "/"), "/")
-	from := g.bucket(sb)
+	from := g.bucketFor(sb)
 	if from == nil {
 		return errNoSuchBucket
 	}
 	t := time.Now()
-	e, ae := g.object(r, from, sk)
+	e, ae := g.objectIn(r.Context(), from, sk)
 	w.net += time.Since(t)
 	if ae != nil {
 		return ae
@@ -730,7 +752,7 @@ func (g *Gateway) copyObject(w *answer, r *http.Request, b *bucket, key string) 
 	ne := *e
 	ne.Object, ne.Target, ne.Mtime = &m, "", mtimeOf(&m, now)
 	if e := g.timed(w, func() *apiError {
-		return g.commit(r.Context(), record{Op: opPut, Bucket: b.name, Key: key, Entry: &ne})
+		return g.commitIn(r.Context(), b, record{Op: opPut, Bucket: b.name, Key: key, Entry: &ne})
 	}); e != nil {
 		return e
 	}
@@ -791,17 +813,44 @@ func (g *Gateway) deleteObjects(w *answer, r *http.Request, sg *signed, b *bucke
 	errs := make([]*apiError, len(in.Object))
 	var wg sync.WaitGroup
 	t := time.Now()
-	for i, o := range in.Object {
-		if _, _, e := splitKey(o.Key); e != nil {
-			continue
+	if b.keeper != nil {
+		// In a bucket another device keeps they are one question, and
+		// its answer is the answer for each of them.
+		var recs []record
+		var at []int
+		for i, o := range in.Object {
+			if _, _, e := splitKey(o.Key); e == nil {
+				recs, at = append(recs, record{Op: opDelete, Bucket: b.name, Key: o.Key}), append(at, i)
+			}
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs[i] = g.commit(r.Context(), record{Op: opDelete, Bucket: b.name, Key: o.Key})
-		}()
+		if len(recs) > 0 {
+			if e := g.commitIn(r.Context(), b, recs...); e != nil {
+				if e.Status >= 500 {
+					return e // nothing is known of any of them: the tool asks again
+				}
+				// One of them was refused, and the answer does not say
+				// which: each is asked by itself. A deletion made twice
+				// is made once.
+				for _, i := range at {
+					if errs[i] = g.commitIn(r.Context(), b, record{Op: opDelete, Bucket: b.name, Key: in.Object[i].Key}); errs[i] != nil && errs[i].Status >= 500 {
+						return errs[i]
+					}
+				}
+			}
+		}
+	} else {
+		for i, o := range in.Object {
+			if _, _, e := splitKey(o.Key); e != nil {
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = g.commit(r.Context(), record{Op: opDelete, Bucket: b.name, Key: o.Key})
+			}()
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 	w.net += time.Since(t)
 	for i, o := range in.Object {
 		switch {
@@ -830,7 +879,7 @@ func (g *Gateway) createUpload(w *answer, r *http.Request, b *bucket, key string
 	m := metaFrom(r)
 	id := g.newUploadID()
 	rec := record{Op: opUpload, Bucket: b.name, Key: key, Upload: id, Entry: &snapshot.Entry{Kind: snapshot.KindFile, Object: &m}}
-	if e := g.timed(w, func() *apiError { return g.commit(r.Context(), rec) }); e != nil {
+	if e := g.timed(w, func() *apiError { return g.commitIn(r.Context(), b, rec) }); e != nil {
 		return e
 	}
 	writeXML(w, http.StatusOK, struct {
@@ -843,7 +892,10 @@ func (g *Gateway) createUpload(w *answer, r *http.Request, b *bucket, key string
 }
 
 func (g *Gateway) uploadPart(w *answer, r *http.Request, sg *signed, b *bucket, key string, q url.Values) *apiError {
-	u := g.upload(q.Get("uploadId"), b.name, key)
+	u, ue := g.uploadIn(r.Context(), b, q.Get("uploadId"), key, partsNone)
+	if ue != nil {
+		return ue
+	}
 	if u == nil {
 		return errNoSuchUpload
 	}
@@ -868,7 +920,7 @@ func (g *Gateway) uploadPart(w *answer, r *http.Request, sg *signed, b *bucket, 
 	etag := hex.EncodeToString(up.md5.Sum(nil))
 	// The part is named by the root before the client hears OK for it.
 	rec := record{Op: opPart, Upload: u.ID, Part: n, Entry: partEntry(caps, up.size, etag, g.cfg.Now())}
-	if e := g.timed(w, func() *apiError { return g.commit(r.Context(), rec) }); e != nil {
+	if e := g.timed(w, func() *apiError { return g.commitIn(r.Context(), b, rec) }); e != nil {
 		return e
 	}
 	w.Header().Set("ETag", `"`+etag+`"`)
@@ -880,7 +932,10 @@ func (g *Gateway) uploadPart(w *answer, r *http.Request, sg *signed, b *bucket, 
 }
 
 func (g *Gateway) completeUpload(w *answer, r *http.Request, sg *signed, b *bucket, key, id string) *apiError {
-	u := g.upload(id, b.name, key)
+	u, ue := g.uploadIn(r.Context(), b, id, key, partsNamed)
+	if ue != nil {
+		return ue
+	}
 	if u == nil {
 		return errNoSuchUpload
 	}
@@ -902,7 +957,7 @@ func (g *Gateway) completeUpload(w *answer, r *http.Request, sg *signed, b *buck
 	g.mu.Unlock()
 	m.ETag, m.Modified = etag, now.UnixNano()
 	rec := record{Op: opPut, Bucket: b.name, Key: key, Upload: id, Entry: entryOf(caps, nil, size, &m, mtimeOf(&m, now))}
-	if e := g.timed(w, func() *apiError { return g.commit(r.Context(), rec) }); e != nil {
+	if e := g.timed(w, func() *apiError { return g.commitIn(r.Context(), b, rec) }); e != nil {
 		return e
 	}
 	writeXML(w, http.StatusOK, struct {
@@ -915,8 +970,11 @@ func (g *Gateway) completeUpload(w *answer, r *http.Request, sg *signed, b *buck
 	return nil
 }
 
-func (g *Gateway) listParts(w *answer, b *bucket, key, id string) *apiError {
-	u := g.upload(id, b.name, key)
+func (g *Gateway) listParts(ctx context.Context, w *answer, b *bucket, key, id string) *apiError {
+	u, ue := g.uploadIn(ctx, b, id, key, partsShown)
+	if ue != nil {
+		return ue
+	}
 	if u == nil {
 		return errNoSuchUpload
 	}
@@ -946,7 +1004,7 @@ func (g *Gateway) listParts(w *answer, b *bucket, key, id string) *apiError {
 	return nil
 }
 
-func (g *Gateway) listUploads(w *answer, b *bucket) *apiError {
+func (g *Gateway) listUploads(ctx context.Context, w *answer, b *bucket) *apiError {
 	type ux struct {
 		Key       string
 		UploadId  string
@@ -960,13 +1018,25 @@ func (g *Gateway) listUploads(w *answer, b *bucket) *apiError {
 		Upload      []ux
 	}
 	out.Bucket, out.MaxUploads = b.name, 1000
-	g.mu.Lock()
-	for _, u := range g.uploads {
-		if u.Bucket == b.name {
+	if b.keeper != nil {
+		t := time.Now()
+		ups, e := b.keeper.Uploads(ctx, b.name)
+		w.net += time.Since(t)
+		if e != nil {
+			return e
+		}
+		for _, u := range ups {
 			out.Upload = append(out.Upload, ux{u.Key, u.ID, u.Created.UTC().Format(isoTime)})
 		}
+	} else {
+		g.mu.Lock()
+		for _, u := range g.uploads {
+			if u.Bucket == b.name {
+				out.Upload = append(out.Upload, ux{u.Key, u.ID, u.Created.UTC().Format(isoTime)})
+			}
+		}
+		g.mu.Unlock()
 	}
-	g.mu.Unlock()
 	sort.Slice(out.Upload, func(i, j int) bool { return out.Upload[i].Key < out.Upload[j].Key })
 	writeXML(w, http.StatusOK, out)
 	return nil

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"flag"
 	"io"
 	"log/slog"
 	"strings"
@@ -10,7 +12,9 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/api"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
+	"github.com/adefilippo83/redundanet/agent/internal/s3"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
+	"github.com/adefilippo83/redundanet/agent/internal/wire"
 )
 
 func aKey(t *testing.T) identity.Key {
@@ -99,5 +103,79 @@ func TestListedNodesJoinTheDevices(t *testing.T) {
 	}
 	if out := withListedNodes(nil, m, aKey(t), self); len(out) != 0 {
 		t.Fatalf("a member the manifest does not list got devices: %+v", out)
+	}
+}
+
+// A device hands a question about a bucket to its S3 interface, with the
+// device the connection verified; without the interface it answers none.
+// The asking side reads a device from before the question as one that
+// keeps no bucket, and any other refusal in its own words.
+func TestTheQuestionAboutABucketBetweenDevices(t *testing.T) {
+	ctx := context.Background()
+	member, asker, far := aKey(t), aKey(t), aKey(t)
+	answers := &remoteAnswers{}
+	h := answers.handler(member)
+	peer := identity.Peer{Device: asker, Member: member}
+	if _, err := h.Bucket(ctx, peer, []byte("q")); err == nil || !strings.Contains(err.Error(), "keeps no bucket") {
+		t.Fatalf("a device without the interface: %v", err)
+	}
+	var from identity.Key
+	answers.keep(func(_ context.Context, device identity.Key, ask []byte) ([]byte, error) {
+		from = device
+		return append([]byte("heard "), ask...), nil
+	})
+	over := func(handle func(identity.Peer, string, wire.Stream), m identity.Key) func(context.Context, identity.Key, []byte) ([]byte, error) {
+		return askKeeper(shareproto.NewClient(shareproto.LocalOpener(identity.Peer{Device: asker, Member: m}, handle)))
+	}
+	if b, err := over(shareproto.Serve(nil, h, nil), member)(ctx, far, []byte("q")); err != nil || string(b) != "heard q" || from != asker {
+		t.Fatalf("a question to the keeping device: %q %v, from %s", b, err, from.Short())
+	}
+	from = identity.Key{}
+	if _, err := over(shareproto.Serve(nil, h, nil), aKey(t))(ctx, far, []byte("q")); !errors.Is(err, s3.ErrRefuses) || !strings.Contains(err.Error(), "own member") || !from.IsZero() {
+		t.Fatalf("a question by another member's device: %v", err)
+	}
+	// From before the question: with a store it does not know the
+	// request, without one it is no storage node.
+	if _, err := over(shareproto.RefuseAll, member)(ctx, far, []byte("q")); !errors.Is(err, s3.ErrNotOffered) {
+		t.Fatalf("a device from before: %v", err)
+	}
+	if !olderDevice(&shareproto.StatusError{Status: shareproto.StatusBad, Message: "unknown request bucket"}) || olderDevice(errors.New("no connection")) ||
+		olderDevice(&shareproto.StatusError{Status: shareproto.StatusRefused, Message: "this device does not answer its member's other devices"}) {
+		t.Fatal("what an older device answers is not told from the rest")
+	}
+	// Started with --no-remote: refused, with the device's own words,
+	// and told from a device that is away.
+	if _, err := over(shareproto.Serve(nil, nil, nil), member)(ctx, far, []byte("q")); !errors.Is(err, s3.ErrRefuses) || errors.Is(err, s3.ErrNotOffered) || !strings.Contains(err.Error(), "does not answer its member's other devices") {
+		t.Fatalf("a device that answers nobody: %v", err)
+	}
+}
+
+// A device is named to the S3 commands as to `redundanet open`, and
+// --device may be given more than once.
+func TestTheDevicesOfTheS3Commands(t *testing.T) {
+	a, b, self := aKey(t).String(), aKey(t).String(), aKey(t).String()
+	known := &s3Devices{list: []api.Device{{Key: a, Name: "falcon"}, {Key: b}, {Key: self, Name: "this"}}, self: self}
+	for word, want := range map[string]string{"falcon": a, "FALCON": a, a: a, b[:12]: b} {
+		if got, err := known.key(word); err != nil || got != want {
+			t.Errorf("%q: %q %v", word, got, err)
+		}
+	}
+	for _, word := range []string{"", self, "this", self[:12], "nobody"} {
+		if got, err := known.key(word); err == nil {
+			t.Errorf("%q named %q", word, got)
+		}
+	}
+	if got := known.show(a); got != "falcon ("+a[:12]+")" {
+		t.Errorf("a device with a name is shown as %q", got)
+	}
+	if got := known.showAll([]string{b, a}); got != b[:12]+", falcon ("+a[:12]+")" {
+		t.Errorf("two devices are shown as %q", got)
+	}
+	var devices words
+	fs := flag.NewFlagSet("s3 share", flag.ContinueOnError)
+	fs.Var(&devices, "device", "")
+	pos, err := parseInterspersed(fs, []string{"bucket", "--device", "falcon", "--device=" + b[:12]})
+	if err != nil || len(pos) != 1 || pos[0] != "bucket" || len(devices) != 2 || devices[0] != "falcon" || devices[1] != b[:12] {
+		t.Fatalf("--device given twice: %v %v %v", pos, devices, err)
 	}
 }

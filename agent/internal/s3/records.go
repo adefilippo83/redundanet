@@ -119,13 +119,13 @@ func (g *Gateway) shorten(ctx context.Context, rec *record) error {
 		return nil
 	}
 	one := *e
-	one.Name, one.UTF8 = snapshot.MakeName("object")
+	one.Name, one.UTF8 = snapshot.MakeName(wrappedName)
 	capStr, err := g.putListing(ctx, []snapshot.Entry{one})
 	if err != nil {
 		return err
 	}
 	w := snapshot.Entry{Kind: snapshot.KindDir, Cap: capStr}
-	w.Name, w.UTF8 = snapshot.MakeName("object")
+	w.Name, w.UTF8 = snapshot.MakeName(wrappedName)
 	rec.Entry, rec.Flags = &w, rec.Flags|flagWrapped
 	return nil
 }
