@@ -523,7 +523,14 @@ func (b *breaking) Read(p []byte) (int, error) {
 // something else or nothing: none is left open.
 func TestARequestOpenedAheadIsUsedOrLetGo(t *testing.T) {
 	w := newWorld(t)
-	c, ctx, n := counted(t, w, w.server, w.server.dev.ID())
+	c, _, n := counted(t, w, w.server, w.server.dev.ID())
+	// Some six thousand requests, one after the other. On an emulated
+	// machine they take about the minute that counted gives a test, and
+	// on a slow day more. A request that was left open shows in the time
+	// one request is given below, so the test as a whole has time to
+	// spare.
+	ctx, cancel := context.WithTimeout(w.ctx, 10*time.Minute)
+	defer cancel()
 	peer := w.server.dev.ID()
 	o := held(t, w, c, ctx, 4*8192+100, 4)
 	si, geom := o.sd.Descriptor.StorageIndex, o.sd.Descriptor.Geometry()
