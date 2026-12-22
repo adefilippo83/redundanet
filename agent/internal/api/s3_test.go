@@ -22,6 +22,13 @@ type buckets struct {
 	cleanup bool              // the device's last cleanup waits for --force
 	more    []s3.State        // states of the bucket besides its one
 	list    []s3.BucketStatus // the buckets, when they are not the one
+
+	shared     []s3.SharedStatus   // the buckets it shares, as its status says
+	attached   []s3.AttachedStatus // the buckets it is attached to
+	sharingErr string              // why its list of the two does not read
+	left       []identity.Key      // who a bucket is still shared with after an unshare
+	answers    bool                // the device attached to answers: no warning
+	which      error               // what an attach that names no device is refused with
 }
 
 func (b *buckets) On(addr string) (string, s3.Keys, error) {
@@ -58,7 +65,8 @@ func (b *buckets) Status(context.Context) *s3.Status {
 	if b.list != nil {
 		list = b.list
 	}
-	return &s3.Status{On: b.on, Listening: b.on, Addr: s3.DefaultAddr, Buckets: list, Waiting: 2, CleanupWaits: b.cleanup}
+	return &s3.Status{On: b.on, Listening: b.on, Addr: s3.DefaultAddr, Buckets: list, Waiting: 2, CleanupWaits: b.cleanup,
+		Shared: b.shared, Attached: b.attached, SharingError: b.sharingErr}
 }
 
 func (b *buckets) History(_ context.Context, bucket string, days int) (*s3.History, error) {
@@ -100,13 +108,19 @@ func (b *buckets) Share(_ context.Context, bucket string, devices []identity.Key
 
 func (b *buckets) Unshare(bucket string, devices []identity.Key) ([]identity.Key, error) {
 	b.asked = append(b.asked, "unshare "+bucket+shorts(devices))
-	return nil, nil
+	return b.left, nil
 }
 
 func (b *buckets) Attach(_ context.Context, bucket string, from identity.Key) (*s3.Attachment, error) {
 	b.asked = append(b.asked, "attach "+bucket+" "+from.Short())
 	if from.IsZero() {
+		if b.which != nil {
+			return nil, b.which
+		}
 		return nil, errors.New("2 of your devices have a bucket of that name; --from names the one")
+	}
+	if b.answers {
+		return &s3.Attachment{Bucket: bucket, Device: from.String()}, nil
 	}
 	return &s3.Attachment{Bucket: bucket, Device: from.String(), Warning: "the device that keeps the bucket did not answer just now"}, nil
 }

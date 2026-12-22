@@ -469,6 +469,30 @@ type Attachment struct {
 	Warning string `json:"warning,omitempty"`
 }
 
+// ErrWhichDevice is what Attach answers when it was not told which
+// device keeps the bucket and could not tell by itself: no other device
+// of the member has a bucket of that name in its root, or more than one
+// has. The error itself is a WhichDevice.
+var ErrWhichDevice = errors.New("which device keeps the bucket is not known")
+
+// WhichDevice is that refusal. Its text is in the words of the command,
+// which name its flag; the page reads the devices and says it in its own.
+type WhichDevice struct {
+	// Devices are the member's devices that have a bucket of the name:
+	// none, or more than one.
+	Devices []identity.Key
+	text    string
+}
+
+func (e *WhichDevice) Error() string {
+	if e.text == "" {
+		return ErrWhichDevice.Error()
+	}
+	return e.text
+}
+
+func (e *WhichDevice) Is(target error) bool { return target == ErrWhichDevice }
+
 // probeFor is how long a look at whether the keeping device answers
 // waits.
 const probeFor = 10 * time.Second
@@ -505,7 +529,7 @@ func (s *Service) Attach(ctx context.Context, bucket string, from identity.Key) 
 		}
 		switch len(found) {
 		case 0:
-			return nil, errors.New("no other device of yours has a bucket of that name in its root; --from names the device")
+			return nil, &WhichDevice{text: "no other device of yours has a bucket of that name in its root; --from names the device"}
 		case 1:
 			from = found[0]
 		default:
@@ -513,7 +537,7 @@ func (s *Service) Attach(ctx context.Context, bucket string, from identity.Key) 
 			for _, k := range found {
 				names += " " + k.String()
 			}
-			return nil, fmt.Errorf("%d of your devices have a bucket of that name; --from names the one:%s", len(found), names)
+			return nil, &WhichDevice{Devices: found, text: fmt.Sprintf("%d of your devices have a bucket of that name; --from names the one:%s", len(found), names)}
 		}
 	}
 	out := &Attachment{Bucket: bucket, Device: from.String()}

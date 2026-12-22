@@ -1259,6 +1259,30 @@ func TestTheSharingIsAFileOfTheDevice(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.why) {
 			t.Errorf("%s: %+v %v, and not %q", what, at, err, c.why)
 		}
+		// Not told the device and unable to tell: the refusal says so to
+		// whoever reads it as a value, with the devices that have the
+		// bucket, and no other refusal does.
+		var which *WhichDevice
+		switch what {
+		case "a bucket no device has":
+			if !errors.Is(err, ErrWhichDevice) || !errors.As(err, &which) || len(which.Devices) != 0 {
+				t.Errorf("%s: %v is not the refusal that asks which device, with none", what, err)
+			}
+		case "a name two devices have":
+			if !errors.Is(err, ErrWhichDevice) || !errors.As(err, &which) || len(which.Devices) != 2 || which.Devices[0] == which.Devices[1] {
+				t.Errorf("%s: %v is not the refusal that asks which device, with the two", what, err)
+			} else {
+				for _, d := range which.Devices {
+					if !strings.Contains(err.Error(), d.String()) {
+						t.Errorf("%s: %v does not name %s", what, err, d)
+					}
+				}
+			}
+		default:
+			if errors.Is(err, ErrWhichDevice) {
+				t.Errorf("%s: %v asks which device", what, err)
+			}
+		}
 	}
 	if at, err := a.s.Attach(ctx, "twin", c.key); err != nil || at.Device != c.key.String() {
 		t.Fatalf("an attach to the one of two that was named: %+v %v", at, err)

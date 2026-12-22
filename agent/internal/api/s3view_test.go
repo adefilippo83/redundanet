@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"html/template"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -331,6 +332,20 @@ func TestTheS3ViewInEveryLanguage(t *testing.T) {
 		"nothing": {Status: st, Bucket: "old", Gone: true, Days: 7, MaxDays: s3.MaxHistoryDays, States: []s3State{{ID: "b", At: now, Kind: "deleted"}}},
 		"offline": {Status: s3.Status{}, Default: s3.DefaultAddr, Bucket: "restic", Days: 7, MaxDays: s3.MaxHistoryDays, States: []s3State{{ID: "a", At: now, Keys: 2}}},
 	}
+	// A bucket shared by the member's devices: the list on a device that
+	// shares one and is attached to two, one bucket shared with every
+	// device and one with the devices named.
+	known := []s3Device{{Key: "ne6ftzx2aaaaaaaaaaaaaaaa", Name: "falcon"}}
+	sharing := st
+	sharing.SharingError = "s3-shared.json does not read (a bucket it shares)"
+	sharing.Shared = []s3.SharedStatus{{Bucket: "restic", Every: true, Devices: []s3.SharedDevice{{Device: "ne6ftzx2aaaaaaaaaaaaaaaa", Changes: 12}}}}
+	sharing.Attached = []s3.AttachedStatus{{Bucket: "family", Device: "ne6ftzx2aaaaaaaaaaaaaaaa", Answers: true}, {Bucket: "photos", Device: "ikpijbsqaaaaaaaaaaaaaaaa", Error: "it has not answered yet"}}
+	some := st
+	some.Shared = []s3.SharedStatus{{Bucket: "restic", Devices: []s3.SharedDevice{{Device: "ne6ftzx2aaaaaaaaaaaaaaaa", Changes: 12}}}}
+	with := []s3SharedWith{{s3Device: known[0], Changes: 12}}
+	cases["sharing"] = &s3Data{Status: sharing, URL: "http://" + s3.DefaultAddr, Known: known}
+	cases["shared with every device"] = &s3Data{Status: sharing, Bucket: "restic", Now: &st.Buckets[0], Days: 7, MaxDays: s3.MaxHistoryDays, Known: known, IsShared: true, Every: true, With: with}
+	cases["shared with one device"] = &s3Data{Status: some, Bucket: "restic", Now: &st.Buckets[0], Days: 7, MaxDays: s3.MaxHistoryDays, Known: known, IsShared: true, With: with}
 	absolute := regexp.MustCompile(`(?:href|action|src)="(/[^"]*)"`)
 	// A style or a handler as an attribute, a style element, a script
 	// with a body: the content policy lets none of them through.
@@ -367,6 +382,43 @@ func TestTheS3ViewInEveryLanguage(t *testing.T) {
 			}
 			if inline.MatchString(page) {
 				t.Fatalf("%s, %s: the view carries a style or a script of its own", lang.Code, name)
+			}
+			// Every text of a shared bucket is there in the language, and a
+			// device is named by the name this one knows it under.
+			c := catalogs[lang.Code]
+			has := func(keys ...string) bool {
+				for _, k := range keys {
+					if !strings.Contains(page, template.HTMLEscapeString(c[k])) {
+						t.Errorf("%s, %s: the text %s is not on the page", lang.Code, name, k)
+						return false
+					}
+				}
+				return true
+			}
+			switch name {
+			case "sharing":
+				has("s3.sharing.error", "s3.sharing.error.text", "s3.shared", "s3.shared.every", "s3.attached", "s3.attached.text", "s3.attached.by", "s3.attached.now",
+					"s3.attached.answers", "s3.attached.silent", "s3.detach", "s3.attach", "s3.attach.name", "s3.attach.from", "s3.attach.find", "s3.device.key", "s3.attach.do", "s3.attach.text")
+				if !strings.Contains(page, "falcon (ne6ftzx2aaaa)") || !strings.Contains(page, "<td class=\"name\">ikpijbsqaaaa</td>") || !strings.Contains(page, "it has not answered yet") {
+					t.Fatalf("%s: the devices of the attached buckets: %s", lang.Code, page)
+				}
+			case "shared with every device":
+				has("s3.share.title", "s3.share.text", "s3.share.every", "s3.share.device", "s3.share.changes", "s3.unshare.all", "s3.unshare.text")
+				// Every device has it: there is no one to add and no one to take out.
+				if strings.Contains(page, `action="action/s3-share"`) || strings.Contains(page, `name="device" value="ne6ftzx2aaaaaaaaaaaaaaaa"`) {
+					t.Fatalf("%s: a bucket every device has, with a form for one device: %s", lang.Code, page)
+				}
+			case "shared with one device":
+				has("s3.share.some", "s3.share.with", "s3.share.all", "s3.share.do", "s3.unshare.one", "s3.device.key")
+				if !strings.Contains(page, `name="device" value="ne6ftzx2aaaaaaaaaaaaaaaa"`) || !strings.Contains(page, `<option value="ne6ftzx2aaaaaaaaaaaaaaaa">falcon (ne6ftzx2aaaa)</option>`) {
+					t.Fatalf("%s: the device a bucket is shared with: %s", lang.Code, page)
+				}
+			case "bucket":
+				has("s3.share.none")
+			case "on":
+				if strings.Contains(page, c["s3.shared"]+"</th>") {
+					t.Fatalf("%s: a column for sharing where nothing is shared", lang.Code)
+				}
 			}
 		}
 	}

@@ -370,7 +370,7 @@
 
 {{define "s3"}}{{with .S3}}
 <div class="head"><h1>{{$.T "s3.title"}}</h1><p class="muted">{{$.T "s3.intro"}}</p></div>
-<div class="stack" id="s3-notes" data-live>{{if .CleanupWaits}}<section class="callout callout-warn"><div class="grow"><h2>{{$.T "s3.cleanup.title"}}</h2><p>{{$.T "s3.cleanup.text"}}</p><p class="code">{{.Cleanup}}</p></div></section>{{end}}</div>
+<div class="stack" id="s3-notes" data-live>{{if .CleanupWaits}}<section class="callout callout-warn"><div class="grow"><h2>{{$.T "s3.cleanup.title"}}</h2><p>{{$.T "s3.cleanup.text"}}</p><p class="code">{{.Cleanup}}</p></div></section>{{end}}{{if .SharingError}}<section class="callout callout-warn"><div class="grow"><h2>{{$.T "s3.sharing.error"}}</h2><p>{{.SharingError}}</p><p class="muted">{{$.T "s3.sharing.error.text"}}</p></div></section>{{end}}</div>
 
 {{if not .Bucket}}
 <section class="card">
@@ -418,11 +418,29 @@
   <h2>{{$.T "s3.buckets"}}</h2>
   {{if .Error}}<p class="bad">{{.Error}}</p>
   {{else}}{{if .Buckets}}<div class="scroll"><table>
-    <thead><tr><th>{{$.T "s3.bucket"}}</th><th>{{$.T "s3.objects"}}</th><th>{{$.T "fact.size"}}</th><th>{{$.T "s3.changed"}}</th><th>{{$.T "s3.history"}}</th></tr></thead>
-    <tbody>{{range .Buckets}}<tr><td><a class="dir" href="s3?bucket={{.Name}}">{{.Name}}</a></td><td>{{.Keys}}</td><td>{{$.Bytes .Bytes}}</td><td>{{$.Since .Changed}}</td><td>{{$.T "s3.days" .HistoryDays}}</td></tr>{{end}}</tbody>
+    <thead><tr><th>{{$.T "s3.bucket"}}</th><th>{{$.T "s3.objects"}}</th><th>{{$.T "fact.size"}}</th><th>{{$.T "s3.changed"}}</th><th>{{$.T "s3.history"}}</th>{{if .Shared}}<th>{{$.T "s3.shared"}}</th>{{end}}</tr></thead>
+    <tbody>{{range .Buckets}}<tr><td><a class="dir" href="s3?bucket={{.Name}}">{{.Name}}</a></td><td>{{.Keys}}</td><td>{{$.Bytes .Bytes}}</td><td>{{$.Since .Changed}}</td><td>{{$.T "s3.days" .HistoryDays}}</td>{{if $.S3.Shared}}<td>{{with $.S3.SharedWith .Name}}{{if .Every}}{{$.T "s3.shared.every"}}{{else}}{{$.T "s3.shared.some" (len .Devices)}}{{end}}{{end}}</td>{{end}}</tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="muted">{{$.T "s3.buckets.none"}}</p>{{end}}
   <p class="muted">{{$.T "s3.waiting" .Waiting ($.Since .LastFold)}}</p>{{end}}
+</section>
+
+<section class="card">
+  <div><h2>{{$.T "s3.attached"}}</h2><p class="muted">{{$.T "s3.attached.text"}}</p></div>
+  <div id="s3-attached" data-live>{{if .Attached}}<div class="scroll"><table>
+    <thead><tr><th>{{$.T "s3.bucket"}}</th><th>{{$.T "s3.attached.by"}}</th><th>{{$.T "s3.attached.now"}}</th><th></th></tr></thead>
+    <tbody>{{range .Attached}}<tr><td class="name">{{.Bucket}}</td><td class="name">{{$.S3.Device .Device}}</td><td>{{if .Answers}}<span class="ok">{{$.T "s3.attached.answers"}}</span>{{else}}<span class="bad">{{$.T "s3.attached.silent"}}</span><br><span class="muted">{{.Error}}</span>{{end}}</td>
+      <td><form method="post" action="action/s3-detach">{{template "csrf" $}}<input type="hidden" name="bucket" value="{{.Bucket}}"><button class="btn">{{$.T "s3.detach"}}</button></form></td></tr>{{end}}</tbody>
+  </table></div>{{end}}</div>
+  <details{{if not .Attached}} open{{end}}><summary>{{$.T "s3.attach"}}</summary>
+    <form method="post" action="action/s3-attach" class="fields">{{template "csrf" $}}
+      <label>{{$.T "s3.attach.name"}}<input name="name" minlength="3" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+      <label>{{$.T "s3.attach.from"}}<select name="device"><option value="">{{$.T "s3.attach.find"}}</option>{{range .Known}}<option value="{{.Key}}">{{.Label}}</option>{{end}}</select></label>
+      <label>{{$.T "s3.device.key"}}<input name="key" minlength="52" maxlength="52" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <button class="btn">{{$.T "s3.attach.do"}}</button>
+      <p class="muted full">{{$.T "s3.attach.text"}}</p>
+    </form>
+  </details>
 </section>
 {{end}}
 
@@ -443,6 +461,29 @@
   </form>
   {{else}}<p class="muted">{{$.T "s3.nobucket"}}</p>{{end}}{{end}}
 </section>
+
+{{if and .Listening (or .Now .IsShared)}}
+<section class="card">
+  <div><h2>{{$.T "s3.share.title"}}</h2><p class="muted">{{$.T "s3.share.text"}}</p></div>
+  <div id="s3-shared" data-live class="stack">
+    {{if not .IsShared}}<p>{{$.T "s3.share.none"}}</p>{{else if .Every}}<p class="ok">{{$.T "s3.share.every"}}</p>{{else}}<p class="ok">{{$.T "s3.share.some"}}</p>{{end}}
+    {{if .With}}<div class="scroll"><table>
+      <thead><tr><th>{{$.T "s3.share.device"}}</th><th>{{$.T "s3.share.changes"}}</th><th></th></tr></thead>
+      <tbody>{{range .With}}<tr><td class="name">{{.Label}}</td><td>{{.Changes}}</td>
+        <td>{{if not $.S3.Every}}<form method="post" action="action/s3-unshare">{{template "csrf" $}}<input type="hidden" name="bucket" value="{{$.S3.Bucket}}"><input type="hidden" name="device" value="{{.Key}}"><button class="btn">{{$.T "s3.unshare.one"}}</button></form>{{end}}</td></tr>{{end}}</tbody>
+    </table></div>{{end}}
+  </div>
+  {{if not .Every}}<form method="post" action="action/s3-share" class="fields">{{template "csrf" $}}<input type="hidden" name="bucket" value="{{.Bucket}}">
+    <label>{{$.T "s3.share.with"}}<select name="device"><option value="">{{$.T "s3.share.all"}}</option>{{range .Known}}<option value="{{.Key}}">{{.Label}}</option>{{end}}</select></label>
+    <label>{{$.T "s3.device.key"}}<input name="key" minlength="52" maxlength="52" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <button class="btn primary">{{$.T "s3.share.do"}}</button>
+  </form>{{end}}
+  {{if .IsShared}}<details><summary>{{$.T "s3.unshare.all"}}</summary>
+    <p class="muted">{{$.T "s3.unshare.text"}}</p>
+    <form method="post" action="action/s3-unshare">{{template "csrf" $}}<input type="hidden" name="bucket" value="{{.Bucket}}"><button class="btn danger">{{$.T "s3.unshare.confirm" .Bucket}}</button></form>
+  </details>{{end}}
+</section>
+{{end}}
 
 {{if .States}}
 <section class="card">
