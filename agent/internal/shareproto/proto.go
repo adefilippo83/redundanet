@@ -33,6 +33,9 @@ const (
 	// answers, storage node or not: see Remote.
 	TypeView = "view" // this device's status and its last log lines
 	TypeAct  = "act"  // one of the few things a member may start from afar
+	// TypeBucket is a question about a bucket this device keeps for its
+	// member's other devices (RFC 0004): see Remote.Bucket.
+	TypeBucket = "bucket"
 )
 
 // Statuses a response carries; everything but StatusOK is a refusal the
@@ -84,6 +87,10 @@ type Request struct {
 	// Action names what an act asks for; the device decides which names
 	// it knows.
 	Action string `cbor:"action,omitempty"`
+	// Ask is the question of a bucket request, as the S3 interface of
+	// the two devices encodes it. The protocol carries it and reads
+	// nothing of it.
+	Ask []byte `cbor:"ask,omitempty"`
 	// Paged says the asker of get-roots reads the answer in pages: it may
 	// end before the member's last device with More set, and the asker
 	// asks again with AfterDevice, the last device it was given. A server

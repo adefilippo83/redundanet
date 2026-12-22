@@ -22,6 +22,21 @@ type S3 interface {
 	History(ctx context.Context, bucket string, days int) (*s3.History, error)
 	Copy(ctx context.Context, bucket, name, at string, device identity.Key) error
 	SetBack(ctx context.Context, bucket, at string) error
+	// A bucket shared by the member's devices (RFC 0004).
+	Share(ctx context.Context, bucket string, devices []identity.Key) ([]identity.Key, error)
+	Unshare(bucket string, devices []identity.Key) ([]identity.Key, error)
+	Attach(ctx context.Context, bucket string, from identity.Key) (*s3.Attachment, error)
+	Detach(bucket string) error
+}
+
+// S3Shared is the answer to sharing a bucket and to taking it back: who
+// it is shared with from now on.
+type S3Shared struct {
+	Bucket string `json:"bucket"`
+	// Every says it is shared with every device of the member. Devices
+	// is otherwise the devices, by their keys; none, it is not shared.
+	Every   bool     `json:"every_device"`
+	Devices []string `json:"devices"`
 }
 
 // S3On is the answer to turning the interface on, and to asking for the
@@ -185,6 +200,138 @@ func (s *Server) apiS3SetBack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"result": "bucket " + in.Bucket + " set back"})
+}
+
+// s3Devices reads a request that names a bucket and devices of the
+// member by their keys.
+func (s *Server) s3Devices(w http.ResponseWriter, r *http.Request) (bucket string, devices []identity.Key, ok bool) {
+	var in struct {
+		Bucket  string   `json:"bucket"`
+		Devices []string `json:"devices"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in); err != nil && err != io.EOF {
+		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
+		return "", nil, false
+	}
+	for _, d := range in.Devices {
+		k, err := identity.ParseKey(d)
+		if err != nil {
+			http.Error(w, "a device is named by its key", http.StatusBadRequest)
+			return "", nil, false
+		}
+		devices = append(devices, k)
+	}
+	return in.Bucket, devices, true
+}
+
+func s3Shared(bucket string, share bool, left []identity.Key) S3Shared {
+	out := S3Shared{Bucket: bucket, Every: share && len(left) == 0, Devices: []string{}}
+	for _, k := range left {
+		out.Devices = append(out.Devices, k.String())
+	}
+	return out
+}
+
+func (s *Server) apiS3Share(w http.ResponseWriter, r *http.Request) {
+	if !s.needS3(w, r) {
+		return
+	}
+	bucket, devices, ok := s.s3Devices(w, r)
+	if !ok {
+		return
+	}
+	with, err := s.s3().Share(r.Context(), bucket, devices)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, s3Shared(bucket, true, with))
+}
+
+func (s *Server) apiS3Unshare(w http.ResponseWriter, r *http.Request) {
+	if !s.needS3(w, r) {
+		return
+	}
+	bucket, devices, ok := s.s3Devices(w, r)
+	if !ok {
+		return
+	}
+	left, err := s.s3().Unshare(bucket, devices)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, s3Shared(bucket, false, left))
+}
+
+func (s *Server) apiS3Attach(w http.ResponseWriter, r *http.Request) {
+	if !s.needS3(w, r) {
+		return
+	}
+	var in struct {
+		Bucket string `json:"bucket"`
+		From   string `json:"from"`
+	}
+	if !s3Input(w, r, &in) {
+		return
+	}
+	var from identity.Key
+	if in.From != "" {
+		k, err := identity.ParseKey(in.From)
+		if err != nil {
+			http.Error(w, "the device is named by its key", http.StatusBadRequest)
+			return
+		}
+		from = k
+	}
+	a, err := s.s3().Attach(r.Context(), in.Bucket, from)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, a)
+}
+
+func (s *Server) apiS3Detach(w http.ResponseWriter, r *http.Request) {
+	if !s.needS3(w, r) {
+		return
+	}
+	var in struct {
+		Bucket string `json:"bucket"`
+	}
+	if !s3Input(w, r, &in) {
+		return
+	}
+	if err := s.s3().Detach(in.Bucket); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]string{"result": "detached"})
+}
+
+// S3Share shares a bucket this device keeps with the member's other
+// devices: all of them, or the ones named by their keys.
+func (c *Client) S3Share(ctx context.Context, bucket string, devices []string) (*S3Shared, error) {
+	var out S3Shared
+	return &out, c.doJSON(ctx, http.MethodPost, "/api/s3/share", map[string]any{"bucket": bucket, "devices": devices}, &out)
+}
+
+// S3Unshare takes a bucket back: from all, or from the devices named.
+func (c *Client) S3Unshare(ctx context.Context, bucket string, devices []string) (*S3Shared, error) {
+	var out S3Shared
+	return &out, c.doJSON(ctx, http.MethodPost, "/api/s3/unshare", map[string]any{"bucket": bucket, "devices": devices}, &out)
+}
+
+// S3Attach makes this device's interface answer a bucket another device
+// of the member keeps: the one named by its key, or the one found.
+func (c *Client) S3Attach(ctx context.Context, bucket, from string) (*s3.Attachment, error) {
+	var out s3.Attachment
+	return &out, c.doJSON(ctx, http.MethodPost, "/api/s3/attach", map[string]string{"bucket": bucket, "from": from}, &out)
+}
+
+// S3Detach makes this device's interface no longer answer it.
+func (c *Client) S3Detach(ctx context.Context, bucket string) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/s3/detach", map[string]string{"bucket": bucket}, nil)
 }
 
 // S3Status asks the agent how its S3 interface is.

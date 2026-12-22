@@ -26,7 +26,8 @@ The agent also answers the S3 protocol on a loopback port, off until
 `redundanet s3 on` or the page's S3 view turns it on, for tools such as
 restic and rclone (`internal/s3`,
 `rfcs/0003-s3-interface.md`, `docs/s3.md`): a bucket is a backup set named
-`s3:NAME`.
+`s3:NAME`. One device keeps a bucket; the member's other devices attach
+to it and write through that device (`rfcs/0004-shared-buckets.md`).
 `docs/install.sh` and `docs/install.ps1`, served at redundanet.com/install.sh
 and /install.ps1, are the one-line installers (sh for macOS and Linux,
 PowerShell for Windows); `redundanet setup` then takes a laptop through
@@ -144,19 +145,39 @@ that chain.
   agent. Every request is signed with the device's key pair (Signature
   Version 4, the Host header covered, 15 minutes): no anonymous access, no
   presigned URL, no CORS. Access from the LAN is a decision of its own
-  (RFC 0003), never a flag added in passing.
+  (RFC 0003), never a flag added in passing. That is so on every device,
+  attached to another's bucket or not: nothing of a shared bucket is a
+  reason to change it.
 - **An S3 client is told OK only when the network holds the change**: the
   object's bytes on the storage servers, the change in the tail, and the
   root that carries the tail confirmed by a majority. Nothing is answered
   from memory alone. The tail never passes its hard limit: a write that
   would is made after a fold or refused with `503 SlowDown`. Stopping the
   agent folds nothing.
+- **A device answers a question about a bucket only for a bucket of its
+  own that it shared with the asking device**, and only to a device of
+  its own member (`Service.Kept` in `internal/s3`, behind `Remote.serve`
+  in `internal/shareproto`, which refuses another member's). A bucket
+  that is not shared and one that is not there are answered alike. The
+  changes it makes for another device are those of an object and of an
+  upload in parts, in that bucket and in the form its own requests make
+  (`keptChange`): making, deleting and pointing a bucket cannot be asked.
+  The question and its answer have a version and are decoded strictly
+  (`TestTheQuestionAndItsAnswerArePinned`): a new field is a new version.
+  A question is bounded in size and in time on both sides. A device
+  started with `--no-remote` answers none.
+- **A device attached to a bucket tells its program OK only after the
+  keeping device answered that the network holds the change.** It keeps
+  no change to send later, and holds nothing of the bucket: no tree and
+  no tail. `s3-shared.json` is read strictly, and a list the agent does
+  not read shares nothing and is not written over.
 - **No bucket name and no key on the status page, in the log or in the
   diagnostics bundle.** `internal/s3` logs counts and codes
   (`TestTheLogNamesNoBucketAndNoKey` reads the log after every kind of
   request), and what a hub is told of a restore test is counts. A name is
   shown only where a file's path is: by the device's own page and
-  commands.
+  commands. Of a shared bucket that is so for both devices
+  (`TestTheLogOfNeitherDeviceNamesABucketOrAKey`).
 - **Deletion is two-phase** (7-day immunity on the server's clock, 30-day
   window, record kept after the purge so repair never fills a deleted
   object in). Do not shortcut it.

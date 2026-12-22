@@ -343,6 +343,10 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/s3/history", s.apiS3History)
 	mux.HandleFunc("POST /api/s3/copy", s.apiS3Copy)
 	mux.HandleFunc("POST /api/s3/set-back", s.apiS3SetBack)
+	mux.HandleFunc("POST /api/s3/share", s.apiS3Share)
+	mux.HandleFunc("POST /api/s3/unshare", s.apiS3Unshare)
+	mux.HandleFunc("POST /api/s3/attach", s.apiS3Attach)
+	mux.HandleFunc("POST /api/s3/detach", s.apiS3Detach)
 	s.srv = &http.Server{Handler: s.guard(keyed(mux)), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

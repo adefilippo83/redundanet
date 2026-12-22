@@ -15,6 +15,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/jobs"
 	"github.com/adefilippo83/redundanet/agent/internal/logbuf"
 	"github.com/adefilippo83/redundanet/agent/internal/manifest"
+	"github.com/adefilippo83/redundanet/agent/internal/s3"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
 	"github.com/adefilippo83/redundanet/agent/internal/update"
 )
@@ -59,6 +60,16 @@ type remoteAnswers struct {
 	mu   sync.Mutex
 	view func() ([]byte, error)
 	act  func(string) error
+	// bucket answers a question about a bucket this device keeps for its
+	// member's other devices (RFC 0004): the S3 interface's Kept. A
+	// device without the interface has none.
+	bucket func(ctx context.Context, device identity.Key, ask []byte) ([]byte, error)
+}
+
+func (a *remoteAnswers) keep(bucket func(ctx context.Context, device identity.Key, ask []byte) ([]byte, error)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.bucket = bucket
 }
 
 func (a *remoteAnswers) set(view func() ([]byte, error), act func(string) error) {
@@ -88,6 +99,17 @@ func (a *remoteAnswers) handler(member identity.Key) *shareproto.Remote {
 				return starting
 			}
 			return f(action)
+		},
+		Bucket: func(ctx context.Context, peer identity.Peer, ask []byte) ([]byte, error) {
+			a.mu.Lock()
+			f := a.bucket
+			a.mu.Unlock()
+			if f == nil {
+				return nil, errors.New("this device keeps no bucket for its member's other devices")
+			}
+			// The connection has verified the device and its member, and
+			// the protocol has refused another member's before this.
+			return f(ctx, peer.Device, ask)
 		}}
 }
 
@@ -133,19 +155,49 @@ func remoteAct(action string, runner *jobs.Runner, u *update.Updater, lg *slog.L
 	return nil
 }
 
+// olderDevice says whether a device refused a request because its
+// version is from before the request: it took it for one of a storage
+// server, which it then did not know, or was not.
+func olderDevice(err error) bool {
+	var se *shareproto.StatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	return se.Status == shareproto.StatusBad && strings.Contains(se.Message, "unknown request") ||
+		se.Status == shareproto.StatusRefused && strings.Contains(se.Message, "not a storage node")
+}
+
 // remoteError says in the member's terms why another device gave no view.
 func remoteError(err error) error {
 	var se *shareproto.StatusError
 	if errors.As(err, &se) {
 		switch {
-		case se.Status == shareproto.StatusBad && strings.Contains(se.Message, "unknown request"),
-			se.Status == shareproto.StatusRefused && strings.Contains(se.Message, "not a storage node"):
+		case olderDevice(err):
 			return errors.New("the device runs a version that does not offer this yet")
 		case se.Message != "":
 			return errors.New(se.Message)
 		}
 	}
 	return err
+}
+
+// askKeeper is this device's side of a bucket another device of the
+// member keeps: the question goes over the share client and the answer
+// comes back as that device encoded it.
+func askKeeper(client *shareproto.Client) func(ctx context.Context, device identity.Key, ask []byte) ([]byte, error) {
+	return func(ctx context.Context, device identity.Key, ask []byte) ([]byte, error) {
+		body, err := client.Bucket(ctx, device, ask)
+		var se *shareproto.StatusError
+		switch {
+		case olderDevice(err):
+			return nil, s3.ErrNotOffered
+		case errors.As(err, &se) && se.Status == shareproto.StatusRefused:
+			// It answers none of the member's devices, or is another
+			// member's: how things are, and not an absence.
+			return nil, fmt.Errorf("%w; it says: %s", s3.ErrRefuses, se.Message)
+		}
+		return body, remoteError(err)
+	}
 }
 
 // askRemote is this device's side: the page's two actions over the share

@@ -10,13 +10,77 @@ import (
 	"strings"
 	"time"
 
+	"github.com/adefilippo83/redundanet/agent/internal/api"
 	"github.com/adefilippo83/redundanet/agent/internal/release"
 )
 
-// ---- s3 on | off | status | key | history | copy | set-back ----
+// ---- s3 on | off | status | key | history | copy | set-back | share | unshare | attach | detach ----
+
+// words is a flag that may be given more than once.
+type words []string
+
+func (w *words) String() string     { return strings.Join(*w, " ") }
+func (w *words) Set(s string) error { *w = append(*w, s); return nil }
+
+// s3Devices is the member's devices as this device knows them, to name
+// one by and to show one as.
+type s3Devices struct {
+	list []api.Device
+	self string
+}
+
+func knownDevices(ctx context.Context, c *api.Client) (*s3Devices, error) {
+	snap, err := c.Status(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the agent did not answer: %w", err)
+	}
+	return &s3Devices{list: snap.Devices, self: snap.Device}, nil
+}
+
+// key is the key of the device a word names, as `redundanet open` reads
+// one: a name, a whole key, or the start of a key.
+func (d *s3Devices) key(word string) (string, error) {
+	if word == "" {
+		return "", errors.New("a device is named by the name this device knows it under, or by its key")
+	}
+	if word == d.self {
+		return "", errors.New("that is this device")
+	}
+	k, err := ownDevice(d.list, d.self, word)
+	if err != nil {
+		return "", err
+	}
+	if k == d.self {
+		return "", errors.New("that is this device")
+	}
+	return k, nil
+}
+
+// show is a device by its name, when it has one here, and the start of
+// its key.
+func (d *s3Devices) show(key string) string {
+	short := key
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	for _, dev := range d.list {
+		if dev.Key == key && dev.Name != "" {
+			return dev.Name + " (" + short + ")"
+		}
+	}
+	return short
+}
+
+func (d *s3Devices) showAll(keys []string) string {
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = d.show(k)
+	}
+	return strings.Join(out, ", ")
+}
 
 func runS3(args []string) error {
-	const subs = "on, off, status, key, history, copy, set-back"
+	const subs = "on, off, status, key, history, copy, set-back, share, unshare, attach, detach"
 	if len(args) == 0 {
 		return errors.New("s3: a subcommand is needed: " + subs)
 	}
@@ -26,10 +90,19 @@ func runS3(args []string) error {
 	renew := fs.Bool("new", false, "key: replace the key pair; a tool that has the old one is refused from then on")
 	days := fs.Int("days", 0, "history: for how many days the bucket keeps its earlier states")
 	at := fs.String("at", "", "copy, set-back: the earlier state, by its name in `redundanet s3 history`")
-	device := fs.String("device", "", "copy: the device of the member whose bucket it is, by its key in `redundanet restore list`")
+	var devices words
+	fs.Var(&devices, "device", "copy: the device of the member whose bucket it is, by its key in `redundanet restore list`; share, unshare: a device of yours, by its name or its key, and the flag again for another")
+	from := fs.String("from", "", "attach: the device of yours that keeps the bucket, by its name or its key")
 	pos, err := parseInterspersed(fs, args[1:])
 	if err != nil {
 		return err
+	}
+	if len(devices) > 1 && args[0] != "share" && args[0] != "unshare" {
+		return errors.New("s3 " + args[0] + ": --device is given once")
+	}
+	device := new(string)
+	if len(devices) == 1 {
+		*device = devices[0]
 	}
 	c, err := localClient(*dir)
 	if err != nil {
@@ -109,6 +182,45 @@ func runS3(args []string) error {
 		if st.CleanupWaits {
 			fmt.Println("The last cleanup refused to delete so large a share of what you store. If a large bucket was deleted, that is right: redundanet backup cleanup --force")
 		}
+		if len(st.Shared)+len(st.Attached) == 0 {
+			return nil
+		}
+		// The names the devices have here; without them, their keys.
+		known, err := knownDevices(ctx, c)
+		if err != nil {
+			known = &s3Devices{}
+		}
+		if len(st.Shared) > 0 {
+			fmt.Println("buckets this device keeps for your other devices (the changes are those made since the agent started):")
+		}
+		for _, sh := range st.Shared {
+			with := "every device of yours"
+			if !sh.Every {
+				with = fmt.Sprintf("%d of your devices", len(sh.Devices))
+			}
+			fmt.Printf("  %-24s shared with %s\n", sh.Bucket, with)
+			for _, d := range sh.Devices {
+				fmt.Printf("    %-34s %8d changes\n", known.show(d.Device), d.Changes)
+			}
+			if !st.Listening {
+				fmt.Println("    not answered while the interface is off")
+			}
+		}
+		if len(st.Attached) > 0 {
+			fmt.Println("buckets another device of yours keeps, which this interface answers too:")
+		}
+		for _, a := range st.Attached {
+			answers := "it answers"
+			switch {
+			case !st.Listening:
+				answers = "not asked while the interface is off"
+			case !a.Answers && a.Error != "":
+				answers = "it does not answer: " + a.Error
+			case !a.Answers:
+				answers = "it does not answer"
+			}
+			fmt.Printf("  %-24s kept by %s, %s\n", a.Bucket, known.show(a.Device), answers)
+		}
 		return nil
 	case "history":
 		if len(pos) != 1 {
@@ -164,6 +276,78 @@ func runS3(args []string) error {
 			return err
 		}
 		fmt.Printf("Bucket %s is what it was at %s. What it was until now is kept for its history days: redundanet s3 history %s\n", pos[0], *at, pos[0])
+		return nil
+	case "share", "unshare":
+		if len(pos) != 1 {
+			return fmt.Errorf("usage: s3 %s BUCKET [--device DEVICE ...]", args[0])
+		}
+		known, err := knownDevices(ctx, c)
+		if err != nil {
+			return err
+		}
+		var keys []string
+		for _, word := range devices {
+			k, err := known.key(word)
+			if err != nil {
+				return err
+			}
+			keys = append(keys, k)
+		}
+		if args[0] == "unshare" {
+			left, err := c.S3Unshare(ctx, pos[0], keys)
+			if err != nil {
+				return err
+			}
+			if len(left.Devices) == 0 {
+				fmt.Printf("Bucket %s is shared with no device any more. A request that was being answered ended, and the next is refused. Nothing on the network changed.\n", pos[0])
+			} else {
+				fmt.Printf("Bucket %s is still shared with: %s. For the others, a request that was being answered ended, and the next is refused.\n", pos[0], known.showAll(left.Devices))
+			}
+			return nil
+		}
+		sh, err := c.S3Share(ctx, pos[0], keys)
+		if err != nil {
+			return err
+		}
+		if sh.Every {
+			fmt.Printf("Bucket %s is shared with every device of yours.\n", pos[0])
+		} else {
+			fmt.Printf("Bucket %s is shared with: %s.\n", pos[0], known.showAll(sh.Devices))
+		}
+		fmt.Printf("On such a device, with its own S3 interface on: redundanet s3 attach %s\n", pos[0])
+		fmt.Println("This device keeps the bucket: the others store their bytes themselves and ask it for every change, so they write only while it runs with its interface on.")
+		return nil
+	case "attach":
+		if len(pos) != 1 {
+			return errors.New("usage: s3 attach BUCKET [--from DEVICE]")
+		}
+		known, err := knownDevices(ctx, c)
+		if err != nil {
+			return err
+		}
+		key := ""
+		if *from != "" {
+			if key, err = known.key(*from); err != nil {
+				return err
+			}
+		}
+		a, err := c.S3Attach(ctx, pos[0], key)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Bucket %s, which %s keeps, is answered by this device's S3 interface too, with this device's address and key pair.\n", pos[0], known.show(a.Device))
+		if a.Warning != "" {
+			fmt.Printf("Warning: %s. Until it does, a tool is told to ask again (503).\n", a.Warning)
+		}
+		return nil
+	case "detach":
+		if len(pos) != 1 {
+			return errors.New("usage: s3 detach BUCKET")
+		}
+		if err := c.S3Detach(ctx, pos[0]); err != nil {
+			return err
+		}
+		fmt.Printf("Bucket %s is no longer answered by this device's S3 interface. The bucket is as it was, on the device that keeps it.\n", pos[0])
 		return nil
 	}
 	return fmt.Errorf("s3: unknown subcommand %q; there are: %s", args[0], subs)

@@ -419,7 +419,8 @@ Each ends with something that runs.
    others attached again; one device reached only through the relay; an
    agent of the release before, asked; everything under "not tried"
    tried. It is released on the early channel first, and on the stable
-   channel once this exit is met.
+   channel once this exit is met. Built: "Step 2 as built", below. Its
+   exit is not tried yet.
 3. **The page.** Shared and attached buckets on the agent's page, in its
    ten languages.
 4. **Later, each its own decision:** an attachment that only reads; reads
@@ -472,9 +473,137 @@ tighter: the more devices write small objects into the folders of one
 bucket, the more often its listings are written again. It was mended
 before step 2 rather than carried into it: a folder is stored in pages,
 and with a build of that change the same 100,000 keys were stored on a
-test network at about 460 bytes of allocation each where they had cost 7
+test network at about 400 bytes of allocation each where they had cost 7
 kB (RFC 0003, "Listings in pages, as built"). What is left of it is in
 the limits of both documents.
+
+## Step 2 as built
+
+Built in December 2026 as the design above says. What follows is where the
+code decided something the design had left open, or does it another way.
+
+**The question.** One type more in the protocol between a member's devices
+(`bucket`), which carries the question and reads nothing of it. The
+question and its answer are the S3 interface's own records, with a version:
+a device refuses a version it does not know (`501`), and both are decoded
+strictly, since a change is an entry that goes into a listing and a field
+one side does not know must not be dropped on the way. A known-answer test
+pins both.
+
+**Who is answered** is decided in one place, before anything is read of
+the bucket: the bucket is on this device's list of shared buckets, for
+every device or for the asking one. A bucket that is not shared and a
+bucket that is not there are answered alike (`403`), so a device learns
+nothing of the buckets it was not given.
+
+**What is made.** A put, a deletion, and the three changes of an upload in
+parts, in the bucket the question names. Everything else is refused, and
+so is a change in a form the device's own requests do not make: an entry
+that is not an object's (a folder, a link, a name of its own, bytes it
+does not name), metadata over the bounds of a request's headers, a flag
+other than the one for a wrapped entry, a part or a completing put for an
+upload of another bucket. The listing of a wrapped entry is read and held
+to the same form. Several changes in one question are deletions, which is
+what a tool's deletion of many keys sends; when one of them is refused the
+attached device asks each by itself, so each key gets its own answer.
+
+**The bounds.** A question carries at most 1,000 changes of at most 16 KiB
+each. A listing's answer ends at 384 KiB and says more follow, so a page
+through an attached device may hold fewer keys than were asked for, as S3
+allows. An upload's parts and a bucket's uploads in progress come in
+answers of that length too. The keeping device gives a question two
+minutes; it ends before that when the asking device closes its side, which
+it does when its program's request ends, when the bucket is taken back,
+and when the keeping device's interface is turned off. The asking device
+waits fifteen seconds longer than the two minutes and no more, whatever
+its program's patience.
+
+**The entry too long for a message.** An entry over 900 KiB, an object of
+about 30 GiB, is answered as the name of a listing of that one entry,
+which the keeping device stores for the answer and the attached device
+reads from the network. The listing is used again for a day. Nothing names
+it, so a cleanup takes it after the servers' seven days, and until its
+purge it counts against the allocation as deleted data does. The design
+said "the listing that holds the entry"; the folder's own listing would
+have meant telling a stored page from a folder changed in memory, and this
+does not.
+
+**The list of what is shared** is `s3-shared.json` in the data directory,
+beside `s3.json` and not in it: an agent from before this, saving its
+settings, would drop what it does not know. It is read strictly. A file
+this version does not read is left as it is, the device shares nothing and
+is attached to nothing, and `s3 status` says why; its own buckets are
+answered as before. A bucket that is deleted is taken off the list.
+
+**The commands** are as the table above says, with these additions.
+`share` without `--device` is for every device of the member, the ones
+added later too, and `unshare --device` on such a bucket is refused with
+the two commands that do it. `attach` asks the keeping device once before
+it attaches: a device that does not answer is attached to, with a warning,
+one that says the bucket is not shared with this device is not, and
+neither is one from before this or one started with `--no-remote`. `attach` with another `--from` moves the
+attachment, which is how the others follow a take-over. On an attached
+device a tool that makes its bucket is told the bucket is there, deleting
+the bucket is `403`, and `copy` refuses its name.
+
+**The status** counts, for a bucket a device keeps, the changes each
+device made since the agent started. For a bucket a device is attached to
+it asks the keeping device for one name when its last word is older than
+thirty seconds, or five after a failure, and waits three seconds: the page
+reads the status each time it is shown.
+
+**What it is tested on.** Two and three devices of one member on the
+engine fake, each a whole service with its interface listening, asking
+each other through the protocol's own framing over a stream of the
+process: every kind of request through an attached device against the
+same request on the keeping device, an upload in parts with parts from
+both and a restart of each in the middle, the keeping device away, its
+interface off, a bucket taken back in the middle of a question, a
+program's request that ends in the middle of one, more than sixty
+questions that must be refused, and the log of both devices read for a bucket's name
+or a key.
+
+**Tried on a test network, with builds of this change.** On 22 December
+2026: three devices of one member on a network of three storage servers at
+1-of-2, two Linux machines and one macOS, restic 0.20.0 and rclone 1.76.1.
+One of the Linux devices reached the keeping device through the relay
+alone, for all of it. These were builds of the change and not released
+binaries, so this is not the exit.
+
+| What was tried | What happened |
+| --- | --- |
+| An agent from before, asked | `attach` was refused: the device runs a version that keeps no bucket for the member's other devices. |
+| restic from two machines | The repository was made through an attached device. A backup from each machine went into it, and `restic check --read-data` on the third device, which had written nothing, found no errors. Each machine's snapshot was restored on another device, identical. Second backups, then a forget and a prune from the attached device and a check on the keeping one. |
+| rclone the same | 69 files and an upload in parts (23 MB in parts of 5 MB) from the attached device and from the keeping one into one bucket: check, a sync that sends nothing, a copy back, metadata, a ranged read, a copy made by the server, 60 keys deleted in one request. Each one's files read through another device were identical, and the whole listing, with sizes and hashes, was the same on the three devices. |
+| A bucket of 100,000 keys | Listed through an attached device in 26 s, over the relay, and in 5 s on the keeping one: the same listing. |
+| The keeping device killed | 44 times, under changes of every kind through an attached device: 14 times 5 to 22 seconds after it answered again, 30 times 1 to 4 seconds after. 531 changes were told OK (348 puts, 69 deletions, 85 copies, 29 uploads in parts) and 66 were refused. Every key told OK was there with its content, every key told deleted was gone, and every upload in parts read back whole, on both devices. A change that came while the device was starting again waited for it and was told OK, or was refused. |
+| The keeping device away and back | With its interface off, the attached device answered `503` at once, with that reason. With its agent stopped, `503` after 12 to 45 seconds, the time the device waits for a connection, and `restore list` on the attached device listed the bucket all the while. Back, the first write was told OK, with no restart of the attached device. |
+| A bucket taken back | From one device of two: `403` on that one, the other went on. In the middle of an upload in parts of 40 MB: the upload ended with `403`, and went through once the bucket was shared again. |
+| A take-over | The keeping device was killed for good with 41 changes waiting in its root and an upload in parts open. An attached device detached, took both buckets over and shared them, and the third attached with `--from`. Everything told OK in both rounds of kills was there, restic found no errors on either device, and both listed the same. With the lost device back, two devices had a bucket of the name, and `attach` without `--from` named both. |
+| `--no-remote` | Such a device refused to share, an `attach` to it was refused in its own words, and it went on writing through the device that keeps the bucket. |
+| A bandwidth cap | 100 kB/s both ways on the keeping device: a backup through the attached one and a check passed. |
+| The logs | Of the three devices, for the whole trial: no line names a bucket or a key. |
+
+The trial changed two things. An `attach` to a device started with
+`--no-remote` went through with a warning, and is refused now. And the
+documents said a device is named by the start of its key: that is so only
+for a device this one knows, as for `redundanet open`.
+
+**Not tried.** The exit of this step, which is with released binaries. A
+keeping device that is a storage server. An entry too long for a message
+on a network: it takes an object of about 30 GiB, and the tests make the
+limit small. Windows.
+
+**Limits this adds.**
+
+- A device put back to an agent from before this does not know the bucket
+  it was attached to and answers that there is none. A tool that makes
+  the bucket it does not find would make one of that device's own. Once
+  the device is updated again its own bucket is the one its tools are
+  answered with, and `s3 status` says so and how to mend it.
+- An object over about 30 GiB that is read through an attached device
+  costs a listing of up to 1 MiB a day on the network.
+- The page shows none of this (step 3).
 
 ## What this changes in RFC 0003 and RFC 0001
 

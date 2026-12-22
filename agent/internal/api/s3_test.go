@@ -82,6 +82,40 @@ func (b *buckets) SetBack(_ context.Context, bucket, at string) error {
 	return nil
 }
 
+func shorts(devices []identity.Key) string {
+	out := ""
+	for _, d := range devices {
+		out += " " + d.Short()
+	}
+	return out
+}
+
+func (b *buckets) Share(_ context.Context, bucket string, devices []identity.Key) ([]identity.Key, error) {
+	b.asked = append(b.asked, "share "+bucket+shorts(devices))
+	if bucket != "restic" {
+		return nil, errors.New("this device has no bucket of that name")
+	}
+	return devices, nil
+}
+
+func (b *buckets) Unshare(bucket string, devices []identity.Key) ([]identity.Key, error) {
+	b.asked = append(b.asked, "unshare "+bucket+shorts(devices))
+	return nil, nil
+}
+
+func (b *buckets) Attach(_ context.Context, bucket string, from identity.Key) (*s3.Attachment, error) {
+	b.asked = append(b.asked, "attach "+bucket+" "+from.Short())
+	if from.IsZero() {
+		return nil, errors.New("2 of your devices have a bucket of that name; --from names the one")
+	}
+	return &s3.Attachment{Bucket: bucket, Device: from.String(), Warning: "the device that keeps the bucket did not answer just now"}, nil
+}
+
+func (b *buckets) Detach(bucket string) error {
+	b.asked = append(b.asked, "detach "+bucket)
+	return nil
+}
+
 // The interface's commands take the same guards as every other of the
 // local API, change nothing on a GET, and answer the key pair to a POST
 // alone.
@@ -99,14 +133,15 @@ func TestTheS3CommandsThroughTheAPI(t *testing.T) {
 	h.srv.Attach(rt)
 
 	// No token, no answer, on every one of them.
-	for _, route := range []string{"GET /api/s3/status", "POST /api/s3/on", "POST /api/s3/off", "POST /api/s3/key", "GET /api/s3/history?bucket=restic", "POST /api/s3/history", "POST /api/s3/copy", "POST /api/s3/set-back"} {
+	for _, route := range []string{"GET /api/s3/status", "POST /api/s3/on", "POST /api/s3/off", "POST /api/s3/key", "GET /api/s3/history?bucket=restic", "POST /api/s3/history", "POST /api/s3/copy", "POST /api/s3/set-back",
+		"POST /api/s3/share", "POST /api/s3/unshare", "POST /api/s3/attach", "POST /api/s3/detach"} {
 		method, path, _ := strings.Cut(route, " ")
 		if r := h.req(method, path, nil, ""); r.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("%s without a token: %d", route, r.StatusCode)
 		}
 	}
 	// No GET changes anything, or answers the key pair.
-	for _, path := range []string{"/api/s3/on", "/api/s3/off", "/api/s3/key", "/api/s3/copy", "/api/s3/set-back"} {
+	for _, path := range []string{"/api/s3/on", "/api/s3/off", "/api/s3/key", "/api/s3/copy", "/api/s3/set-back", "/api/s3/share", "/api/s3/unshare", "/api/s3/attach", "/api/s3/detach"} {
 		if r := h.req("GET", path, auth, ""); r.StatusCode != http.StatusMethodNotAllowed && r.StatusCode != http.StatusNotFound {
 			t.Fatalf("GET %s: %d", path, r.StatusCode)
 		}
@@ -162,11 +197,39 @@ func TestTheS3CommandsThroughTheAPI(t *testing.T) {
 	if err := c.S3SetBack(ctx, "restic", "2026-12-18T12:00:00.000Z"); err != nil {
 		t.Fatal(err)
 	}
+	// A bucket shared by the member's devices: with all of them, with
+	// the ones named, and a device named by something that is no key.
+	if sh, err := c.S3Share(ctx, "restic", nil); err != nil || !sh.Every || len(sh.Devices) != 0 || sh.Bucket != "restic" {
+		t.Fatalf("share with every device: %+v %v", sh, err)
+	}
+	if sh, err := c.S3Share(ctx, "restic", []string{dev.String()}); err != nil || sh.Every || len(sh.Devices) != 1 || sh.Devices[0] != dev.String() {
+		t.Fatalf("share with one device: %+v %v", sh, err)
+	}
+	if _, err := c.S3Share(ctx, "nobody", nil); err == nil || !strings.Contains(err.Error(), "no bucket of that name") {
+		t.Fatalf("a share of a bucket that is not there: %v", err)
+	}
+	if _, err := c.S3Share(ctx, "restic", []string{"falcon"}); err == nil || !strings.Contains(err.Error(), "by its key") {
+		t.Fatalf("a share with a device that is no key: %v", err)
+	}
+	if sh, err := c.S3Unshare(ctx, "restic", nil); err != nil || sh.Every || len(sh.Devices) != 0 {
+		t.Fatalf("unshare: %+v %v", sh, err)
+	}
+	if a, err := c.S3Attach(ctx, "restic", dev.String()); err != nil || a.Device != dev.String() || a.Warning == "" {
+		t.Fatalf("attach: %+v %v", a, err)
+	}
+	if _, err := c.S3Attach(ctx, "restic", ""); err == nil || !strings.Contains(err.Error(), "--from") {
+		t.Fatalf("an attach that found two: %v", err)
+	}
+	if err := c.S3Detach(ctx, "restic"); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.S3Off(ctx); err != nil {
 		t.Fatal(err)
 	}
+	var none identity.Key
 	want := []string{"status", "status", "on 127.0.0.1:4472", "on ", "key", "key new", "history restic", "history restic days", "history nobody",
-		"copy restic copy 2026-12-18T12:00:00.000Z " + dev.Short(), "set-back restic 2026-12-18T12:00:00.000Z", "off"}
+		"copy restic copy 2026-12-18T12:00:00.000Z " + dev.Short(), "set-back restic 2026-12-18T12:00:00.000Z",
+		"share restic", "share restic " + dev.Short(), "share nobody", "unshare restic", "attach restic " + dev.Short(), "attach restic " + none.Short(), "detach restic", "off"}
 	if strings.Join(fake.asked, "|") != strings.Join(want, "|") {
 		t.Fatalf("what the interface was asked:\n%v\nand not\n%v", fake.asked, want)
 	}

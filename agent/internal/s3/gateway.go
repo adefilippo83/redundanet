@@ -85,8 +85,16 @@ type Config struct {
 	Pages bool
 	// Budget, when set, refuses a write for a used-up allocation.
 	Budget func(ctx context.Context) error
-	Log    *slog.Logger
-	Now    func() time.Time
+	// Attached, when set, is the Keeper of a bucket another device of
+	// the member keeps and this one is attached to (RFC 0004), and nil
+	// for any other name. AttachedList lists those buckets.
+	Attached     func(bucket string) Keeper
+	AttachedList func() []AttachedBucket
+	// Deleted, when set, is told that a bucket of this device was
+	// deleted: what was shared of it is shared no longer.
+	Deleted func(bucket string)
+	Log     *slog.Logger
+	Now     func() time.Time
 }
 
 // DefaultHistoryDays is for how many days a bucket keeps its earlier
@@ -110,6 +118,9 @@ type bucket struct {
 	// keep says the bucket was set back since its newest snapshot was
 	// written: the next fold keeps that snapshot for the history days.
 	keep bool
+	// keeper, when set, is the device that keeps this bucket: this
+	// device is attached to it and holds none of the fields above.
+	keeper Keeper
 }
 
 // state is the buckets and the uploads in progress as the index and the
@@ -167,6 +178,9 @@ type Gateway struct {
 	clock   uint64
 	// lastRefused is when a refused request was last noted in the log.
 	lastRefused time.Time
+	// long is the listings made for entries too long for a message to
+	// another device of the member (keeper.go), by the entry's hash.
+	long map[string]*longEntry
 
 	queue chan *pending
 	sem   chan struct{}

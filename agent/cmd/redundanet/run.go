@@ -549,7 +549,7 @@ func runAgent(args []string) error {
 	storageFloor := fs.Int64("storage-floor-gb", 10, "free gigabytes below which the store refuses writes")
 	channel := fs.String("channel", release.ChannelStable, "release channel for self-update: stable or early")
 	noUpdate := fs.Bool("no-update", false, "do not check for releases")
-	noRemote := fs.Bool("no-remote", false, "do not answer the member's other devices: no status and no action from afar")
+	noRemote := fs.Bool("no-remote", false, "do not answer the member's other devices: no status, no action from afar and no bucket kept for them")
 	probation := fs.Bool("probation", false, "run as an update candidate: report on stdout when healthy, for the supervising agent")
 	probationPeers := fs.String("probation-peers", "", "device keys the previous agent had sessions with; the candidate passes when it reaches them: all, or after 30 s at least half of all and at least half of the storage devices among them")
 	trialDay := fs.Duration("trial-day", 0, trialDayUsage)
@@ -850,6 +850,10 @@ func runAgent(args []string) error {
 		// the backup runs and the conversions change one root between
 		// them.
 		buckets, err = s3.NewService(s3.ServiceConfig{DataDir: rc.dataDir, Engine: eng, Head: hd, Member: rc.state.Member, Device: rc.device, Log: rc.log,
+			// A bucket shared by the member's devices: what this device
+			// asks the one that keeps a bucket, and whether it answers
+			// the others at all.
+			Ask: askKeeper(client), NoRemote: *noRemote,
 			Budget: func(ctx context.Context) error {
 				if runner == nil {
 					return nil
@@ -1043,6 +1047,9 @@ func runAgent(args []string) error {
 		buckets.Start(ctx)
 		defer buckets.Stop()
 		s3Commands = buckets
+		// It answers the member's other devices about the buckets it
+		// shares with them, and about no other.
+		answers.keep(buckets.Kept)
 	}
 	answers.set(func() ([]byte, error) {
 		s := rc.snapshot(current(), getU(), worker)
