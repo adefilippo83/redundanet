@@ -249,6 +249,17 @@ the hash they have, and builds nothing from source. It is for a pod, where
 the agent runs beside a program that stores to S3; laptops and storage
 nodes stay host services.
 
+The Helm chart `agent/deploy/chart/redundanet-backup` puts that image in
+a pod with restic and `kubectl`, to back up one namespace
+(`docs/kubernetes.md`, which says what was tried on a cluster and gives
+the way back as it was run: a change to the chart is tried on a cluster
+before the page says it works). `agent/deploy/chart/check.sh` is what CI
+checks of it without a cluster (the workflow `chart`). The pod sets no
+`fsGroup`, which would change the group of the files it backs up; the
+service account's token is in the `kubectl` container alone and reads
+only; the agent and `kubectl` are sidecar containers so that restic is
+stopped before them.
+
 ## Conventions
 
 - Go 1.27 or later, no cgo. CI runs `gofmt -l`, `go vet`, `go test -race`

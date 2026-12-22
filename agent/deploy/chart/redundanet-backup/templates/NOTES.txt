@@ -1,0 +1,27 @@
+{{- $n := include "rb.name" . -}}
+{{- $k := printf "kubectl -n %s" .Release.Namespace -}}
+{{ $n }} backs up the namespace {{ .Release.Namespace }}:
+{{- if .Values.backup.objects }} its objects{{ end }}
+{{- if and .Values.backup.objects .Values.backup.volumes }} and{{ end }}
+{{- if .Values.backup.volumes }} the volumes {{ join ", " .Values.backup.volumes }}{{ end }}.
+{{ if .Values.restore }}
+It is in restore mode: no backup is made, and the volumes are mounted
+writable. docs/kubernetes.md, "The namespace is gone", is the way through.
+{{- else if .Values.identity.phraseSecret }}
+The device takes its identity from the Secret {{ .Values.identity.phraseSecret }}, once.
+When the pod runs, delete it:
+
+  {{ $k }} delete secret {{ .Values.identity.phraseSecret }}
+{{- else }}
+A new device has no identity, and the agent waits for one. From a device
+of yours that has its identity:
+
+  {{ $k }} exec -it deploy/{{ $n }} -c agent -- redundanet identity pair
+
+shows a code, and `redundanet device pair` on your device asks for it
+and for your phrase. A device that has its identity goes on by itself.
+{{- end }}
+
+  {{ $k }} logs deploy/{{ $n }} -c restic          what the backups did
+  {{ $k }} exec deploy/{{ $n }} -c restic -- restic snapshots
+  {{ $k }} exec deploy/{{ $n }} -c agent -- redundanet status
