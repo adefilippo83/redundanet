@@ -102,25 +102,10 @@ func networkJoin(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dd, 0o700); err != nil {
-		return err
-	}
-	// A descriptor a person gives here, like the built-in one, may replace
-	// the operator keys the device pinned: the way back from a stolen key.
-	m, err := membership.Open(membership.Config{DataDir: dd, Descriptor: d, Anchor: true, Version: version.Version, Log: quietLog()})
+	st, err := anchorNetwork(dd, d, fs.NArg() == 0)
 	if err != nil {
 		return err
 	}
-	// A descriptor given by hand is pinned; the built-in one follows releases.
-	if fs.NArg() == 0 {
-		_ = os.WriteFile(filepath.Join(dd, builtinMarker), []byte(version.Network), 0o644)
-	} else {
-		_ = os.Remove(filepath.Join(dd, builtinMarker))
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	m.Refresh(ctx)
-	st := m.Status()
 	if st.LastError != "" {
 		return fmt.Errorf("descriptor saved, but the first fetch failed: %s", st.LastError)
 	}
@@ -184,6 +169,33 @@ func openMembership(ctx context.Context, dd, network string, onApply func(*manif
 // rotated operator key) is followed; absent, the descriptor given to
 // `network join` or handed over by pairing is pinned until the next one.
 const builtinMarker = "network.builtin"
+
+// anchorNetwork joins a data directory to the network a descriptor names
+// and fetches its member list once: what `network join` does, and what a
+// container does at its first start with --join. A first fetch that
+// failed is in the status and is no error: the descriptor is saved, and
+// the agent fetches again.
+func anchorNetwork(dd string, d *membership.Descriptor, builtin bool) (membership.Status, error) {
+	if err := os.MkdirAll(dd, 0o700); err != nil {
+		return membership.Status{}, err
+	}
+	// A descriptor a person gives here, like the built-in one, may replace
+	// the operator keys the device pinned: the way back from a stolen key.
+	m, err := membership.Open(membership.Config{DataDir: dd, Descriptor: d, Anchor: true, Version: version.Version, Log: quietLog()})
+	if err != nil {
+		return membership.Status{}, err
+	}
+	// A descriptor given by hand is pinned; the built-in one follows releases.
+	if builtin {
+		_ = os.WriteFile(filepath.Join(dd, builtinMarker), []byte(version.Network), 0o644)
+	} else {
+		_ = os.Remove(filepath.Join(dd, builtinMarker))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	m.Refresh(ctx)
+	return m.Status(), nil
+}
 
 // membershipConfig opens the network a device joined: the descriptor saved
 // in the data directory, or, when there is none for the built-in network

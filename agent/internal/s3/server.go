@@ -127,8 +127,15 @@ type ServiceConfig struct {
 	// NoRemote says the agent answers none of the member's other
 	// devices (--no-remote): it then shares no bucket with them.
 	NoRemote bool
-	Log      *slog.Logger
-	Now      func() time.Time
+	// Credentials, when set, is a file the device's key pair is also
+	// written to, in the form of an AWS credentials file and for the
+	// owner alone (--s3-credentials): for a program of this machine that
+	// is not given the data directory, such as the other container of a
+	// pod. It is written when the agent starts, when the pair is made
+	// and when it is renewed.
+	Credentials string
+	Log         *slog.Logger
+	Now         func() time.Time
 	// Tune changes the gateway's own settings before it is made; a test's.
 	Tune func(*Config)
 }
@@ -207,6 +214,7 @@ func (s *Service) Start(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.base = ctx
+	s.export()
 	if !s.set.On {
 		return
 	}
@@ -400,6 +408,9 @@ func (s *Service) On(addr string) (string, Keys, error) {
 		s.set = was
 		return "", Keys{}, err
 	}
+	if s.set.Access != was.Access || s.set.Secret != was.Secret {
+		s.export()
+	}
 	return s.run.addr, Keys{Access: s.set.Access, Secret: s.set.Secret}, nil
 }
 
@@ -438,8 +449,33 @@ func (s *Service) Keys(renew bool) (Keys, error) {
 		if s.run != nil {
 			s.run.g.SetKeys(k)
 		}
+		s.export()
 	}
 	return Keys{Access: s.set.Access, Secret: s.set.Secret}, nil
+}
+
+// export writes the device's key pair to the file --s3-credentials
+// names, when there is one and the device has a pair. A program reads it
+// by its path (AWS_SHARED_CREDENTIALS_FILE), as it would read the file an
+// AWS command line keeps. A file that cannot be written is logged and
+// stops nothing: the interface answers whoever has the pair. The caller
+// holds the lock.
+func (s *Service) export() {
+	path := s.cfg.Credentials
+	if path == "" || s.set.Access == "" || s.set.Secret == "" {
+		return
+	}
+	text := "[default]\naws_access_key_id = " + s.set.Access + "\naws_secret_access_key = " + s.set.Secret + "\n"
+	tmp := path + ".tmp"
+	err := os.WriteFile(tmp, []byte(text), 0o600)
+	if err == nil {
+		if err = os.Rename(tmp, path); err != nil {
+			_ = os.Remove(tmp)
+		}
+	}
+	if err != nil {
+		s.log.Error("the key pair could not be written to the file --s3-credentials names; a program that reads it has none, or the one before", "err", err)
+	}
 }
 
 // BucketStatus is one bucket as Status gives it.

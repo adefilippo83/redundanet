@@ -1,0 +1,338 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/adefilippo83/redundanet/agent/internal/enrol"
+	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/membership"
+	"github.com/adefilippo83/redundanet/agent/internal/release"
+	"github.com/adefilippo83/redundanet/agent/internal/version"
+)
+
+// runPod is `redundanet pod`: the agent as a container runs it, and what
+// the image starts. A container has no installer, no service manager and
+// often no terminal, so what those do for a laptop is done here, at every
+// start, and then the agent takes this process's place:
+//
+//   - The network, when it is not the one built in: --join DESCRIPTOR is
+//     taken once, by a volume that has joined none. It is never taken
+//     again: a descriptor given at every start would put back, at every
+//     start, the operator keys of the day it was written.
+//   - The identity, where nobody types: --phrase-file FILE makes this
+//     device one more device of the member whose phrase the file holds,
+//     once, when the volume has no identity. Without it the agent waits,
+//     as it does on a laptop, for `redundanet identity pair` or `identity
+//     init --from-phrase` run in the container from a terminal: a pairing
+//     code is shown there and not in the log, which more people read.
+//   - The agent's own copy. An agent updates itself by replacing the file
+//     it runs from, and an image's file is the image's. So the device
+//     keeps its copy on its volume, DATA/bin/redundanet, put there from
+//     the image the first time and again when the image's is the later
+//     one, and that copy is what runs. With --no-update the image's runs
+//     and nothing is copied, for whoever pins the image; it refuses a
+//     volume whose copy is the later one, since a device is not put back
+//     to an earlier agent without a word.
+//   - A place for temporary files, which an empty image does not have:
+//     DATA/tmp, when the container has no other.
+//
+// Before any of it the container takes the volume for itself, and waits
+// while another container has it (podLock): a device is one agent.
+//
+// Every other argument is the agent's and is given to it as it is.
+func runPod(args []string) error {
+	p, err := splitPodArgs(args)
+	if err != nil {
+		return err
+	}
+	d, err := dataDir(p.dir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return fmt.Errorf("pod: the device's volume: %w", err)
+	}
+	lg := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	// Before anything on the volume is read or changed.
+	if err := podLock(d, lg); err != nil {
+		return err
+	}
+	if p.join != "" {
+		if err := podJoin(d, p.join, lg); err != nil {
+			return err
+		}
+	}
+	network := p.network
+	if network == "" {
+		network = networkOf(d)
+	}
+	if network == "" {
+		return errors.New("this build has no network built in: --join DESCRIPTOR names the one to join")
+	}
+	if _, err := os.Stat(identityPath(d)); errors.Is(err, os.ErrNotExist) {
+		if p.phraseFile != "" {
+			if err := podIdentity(d, network, p.phraseFile, lg); err != nil {
+				return err
+			}
+		} else {
+			const how = "this device has no identity yet, and the agent waits for one. From a terminal, in this container: `redundanet identity pair` shows a code for a device of yours that has its identity, and `redundanet identity init --from-phrase` asks for your phrase"
+			if host, err := os.Hostname(); err == nil && os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+				lg.Info(how, "kubernetes", "kubectl exec -it "+host+" -c CONTAINER -- redundanet identity pair")
+			} else {
+				lg.Info(how)
+			}
+		}
+	} else if err != nil {
+		return err
+	}
+	bin, err := podBinary(d, p.noUpdate, lg)
+	if err != nil {
+		return err
+	}
+	argv := []string{bin, "agent", "--data-dir", d}
+	if p.network != "" {
+		argv = append(argv, "--network", p.network)
+	}
+	if p.noUpdate {
+		argv = append(argv, "--no-update")
+	}
+	argv = append(argv, p.agent...)
+	return podExec(bin, argv, podEnv(d, os.Environ(), lg))
+}
+
+// podArgs is the command line of `pod`: its own flags, the three it
+// shares with the agent, and every other argument, which is the agent's.
+type podArgs struct {
+	dir, network     string
+	join, phraseFile string
+	noUpdate         bool
+	agent            []string
+}
+
+// splitPodArgs takes `pod`'s flags out of a command line and leaves the
+// rest for the agent, so a flag the agent gains later needs nothing here.
+// A flag may come as --name value or --name=value.
+func splitPodArgs(args []string) (podArgs, error) {
+	var p podArgs
+	values := map[string]*string{"data-dir": &p.dir, "network": &p.network, "join": &p.join, "phrase-file": &p.phraseFile}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, value, has := "", "", false
+		if strings.HasPrefix(a, "-") && a != "-" && a != "--" {
+			name = strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
+			if eq := strings.IndexByte(name, '='); eq >= 0 {
+				name, value, has = name[:eq], name[eq+1:], true
+			}
+		}
+		switch {
+		case values[name] != nil:
+			if !has {
+				if i+1 >= len(args) {
+					return p, fmt.Errorf("pod: --%s needs a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			if value == "" {
+				return p, fmt.Errorf("pod: --%s needs a value", name)
+			}
+			*values[name] = value
+		case name == "no-update":
+			p.noUpdate = true
+			if has {
+				b, err := strconv.ParseBool(value)
+				if err != nil {
+					return p, fmt.Errorf("pod: --no-update=%s is neither true nor false", value)
+				}
+				p.noUpdate = b
+			}
+		case name == "probation" || name == "probation-peers":
+			// The agent gives these to the candidate of an update, which
+			// it runs as `agent`: nobody starts a container as one.
+			return p, fmt.Errorf("pod: --%s is the agent's own, for the candidate of an update", name)
+		default:
+			p.agent = append(p.agent, a)
+		}
+	}
+	return p, nil
+}
+
+// podJoin takes a network's descriptor on a volume that has joined none.
+// On one that has joined that network it does nothing, and on one that
+// has joined another it refuses.
+func podJoin(d, text string, lg *slog.Logger) error {
+	text = strings.TrimSpace(text)
+	if enrol.IsInvite(text) {
+		return errors.New("pod: --join takes a network's descriptor, and this is an invite: a device that joins by invite asks for its place, which a container does not do yet")
+	}
+	desc, err := membership.ParseDescriptor(text)
+	if err != nil {
+		return fmt.Errorf("pod: --join: %w", err)
+	}
+	have, err := membership.LoadDescriptor(filepath.Join(d, membership.DescriptorFile))
+	switch {
+	case err == nil && have.Network == desc.Network:
+		return nil
+	case err == nil:
+		return fmt.Errorf("pod: this device's volume has joined %q, and --join names %q: a device belongs to one network", have.Network, desc.Network)
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("pod: the network this device's volume has joined does not read: %w", err)
+	}
+	st, err := anchorNetwork(d, desc, false)
+	if err != nil {
+		return err
+	}
+	if st.LastError != "" {
+		lg.Warn("the network's descriptor is saved, and its member list could not be fetched yet; the agent fetches it again", "network", desc.Network, "err", st.LastError)
+		return nil
+	}
+	lg.Info("joined the network", "network", st.Network, "revision", st.Revision, "members", st.Members, "hubs", st.Hubs)
+	return nil
+}
+
+// podIdentity makes this device one more device of the member whose
+// phrase a file holds, as `identity init --from-phrase` does of a phrase
+// typed. Nothing of the phrase is logged, and an error names the file and
+// never a word of it.
+func podIdentity(d, network, file string, lg *slog.Logger) error {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("pod: this device has no identity, and the phrase file does not read: %w", err)
+	}
+	seed, err := identity.ParsePhrase(strings.Fields(string(b)))
+	for i := range b {
+		b[i] = 0
+	}
+	if err != nil {
+		return fmt.Errorf("pod: the phrase in %s: %w", file, err)
+	}
+	defer seed.Zero()
+	st, err := createIdentity(d, network, seed, false, restoreSerial(), nil)
+	if err != nil {
+		return err
+	}
+	lg.Info("this device has its identity, made from the member's phrase. The phrase is not read again: it need not stay where this container can read it",
+		"network", network, "member", identity.DisplayCode(st.Member), "device", st.Certificate.Certificate.Device.String())
+	return nil
+}
+
+// The image's agent, its version and the question put to a copy of it
+// are variables for the tests, which run no program of their own.
+var (
+	podSelf = func() (string, error) {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(exe)
+	}
+	podVersionOf = func(exe string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return versionOf(ctx, exe)
+	}
+	podImage = func() string { return version.Version }
+)
+
+// podBinary is the agent a container runs: the device's own copy on its
+// volume, which is the image's the first time and whenever the image's is
+// the later one, or with --no-update the image's.
+func podBinary(d string, noUpdate bool, lg *slog.Logger) (string, error) {
+	self, err := podSelf()
+	if err != nil {
+		return "", err
+	}
+	image := podImage()
+	own := filepath.Join(d, "bin", "redundanet")
+	a, errA := os.Stat(self)
+	b, errB := os.Stat(own)
+	if errA == nil && errB == nil && os.SameFile(a, b) {
+		return own, nil // started from the volume: there is no other copy
+	}
+	if errB != nil && !errors.Is(errB, os.ErrNotExist) {
+		return "", fmt.Errorf("pod: the agent's copy on this device's volume: %w", errB)
+	}
+	has := errB == nil
+	// A build of the source tree never updates itself: it runs as it is.
+	if noUpdate || image == "dev" {
+		if has && image != "dev" {
+			if v, err := podVersionOf(own); err == nil && v != "dev" && release.Less(image, v) {
+				return "", fmt.Errorf("pod: this device has run agent %s, which it keeps at %s, and this image's is %s: a device is not put back to an earlier agent. Use an image of %s or later, or start without --no-update and the device's own copy runs", v, own, image, v)
+			}
+		}
+		return self, nil
+	}
+	if has {
+		v, err := podVersionOf(own)
+		switch {
+		case err != nil:
+			// One made for another kind of machine, on a volume that
+			// moved, or one that was cut short: it runs nowhere.
+			lg.Warn("the agent's copy on this device's volume did not say its version, and the image's takes its place", "copy", own, "image", image, "err", err)
+		case v == "dev" || release.Less(v, image):
+			lg.Info("the image's agent is later than the device's own copy and takes its place", "copy", v, "image", image)
+		default:
+			if v != image {
+				lg.Info("the device's own copy of the agent is later than the image's, and runs", "copy", v, "image", image)
+			}
+			return own, nil
+		}
+		// The copy that is replaced stays beside the new one as the
+		// version before it, as after an update the agent made itself.
+		_ = os.Remove(own + ".old")
+		if err := os.Rename(own, own+".old"); err != nil {
+			return "", fmt.Errorf("pod: move the device's copy of the agent aside: %w", err)
+		}
+	}
+	if err := copyExecutable(self, own); err != nil {
+		if has {
+			_ = os.Rename(own+".old", own)
+		}
+		return "", fmt.Errorf("pod: the agent's copy on this device's volume, which is what updates itself (--no-update runs the image's and needs none): %w", err)
+	}
+	if !has {
+		lg.Info("the agent is copied to this device's volume, where it updates itself", "copy", own, "version", image)
+	}
+	return own, nil
+}
+
+// podTempOK says whether the container has a place for temporary files.
+var podTempOK = func() bool {
+	t, err := os.MkdirTemp("", "rn-pod-")
+	if err != nil {
+		return false
+	}
+	_ = os.Remove(t)
+	return true
+}
+
+// podEnv is the agent's environment: the container's, with a directory of
+// the device's volume for temporary files when the container has none, as
+// an empty image has not. What an earlier run left there is removed: the
+// directory is this command's and holds nothing that is kept.
+func podEnv(d string, env []string, lg *slog.Logger) []string {
+	if podTempOK() {
+		return env
+	}
+	tmp := filepath.Join(d, "tmp")
+	_ = os.RemoveAll(tmp)
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		lg.Warn("this container has no place for temporary files and one could not be made on the device's volume; a restore test will fail", "err", err)
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "TMPDIR=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "TMPDIR="+tmp)
+}

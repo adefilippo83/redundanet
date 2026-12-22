@@ -7,7 +7,7 @@ with README.md and docs/README.md.
 ## What this is
 
 RedundaNet 3: community-run encrypted backup. One static Go binary,
-`redundanet`, in the module `agent/` (no cgo, no containers): the agent on
+`redundanet`, in the module `agent/` (no cgo, and it needs no container): the agent on
 every member device (client and storage roles), the hub on a server (relay,
 census collector, status page), and the CLI over the agent's local API on
 127.0.0.1:4470. Objects are encrypted on the device and erasure coded k-of-n
@@ -240,6 +240,14 @@ published it are gone from the tree and live in the history at the tag
 
 The Raspberry Pi image is built by `build-rpi-image.yml` after a stable
 agent release. Images are 64-bit only.
+
+The container image (`agent/deploy/image`: the released binary and a
+certificate file on an empty base, started as `redundanet pod`) is built
+by `agent-image.yml` when a stable release is published, which is after
+its index is signed: it takes only archives the signed index lists with
+the hash they have, and builds nothing from source. It is for a pod, where
+the agent runs beside a program that stores to S3; laptops and storage
+nodes stay host services.
 
 ## Conventions
 

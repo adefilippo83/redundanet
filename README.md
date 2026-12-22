@@ -11,7 +11,7 @@ Community-run encrypted backup. Members give each other disk; everyone's data is
 
 RedundaNet 3 is a backup network run by its members. Each member runs one program, the `redundanet` agent, on the devices they want backed up and on the machines they contribute disk from. The agent scans your folders every day, encrypts every file on your device, splits it into erasure-coded shares, and places the shares on other members' storage servers. Nobody but you can read your data: not the storage servers, not the hub, not the maintainer. You get an allocation on the network in proportion to the disk you contribute.
 
-RedundaNet 3 is one static binary, written in Go, with no containers, no Python and no Docker. It runs as a user service on a laptop and as a system service on a storage node. Membership is a signed file in this repository; releases are listed in a signed index; the agent updates itself from that index and rolls back on its own if a new version does not come up. The network is small, with one maintainer, and this README says so where it matters.
+RedundaNet 3 is one static binary, written in Go, with no containers, no Python and no Docker. It runs as a user service on a laptop and as a system service on a storage node. Where a container is the only way to run a program, in a Kubernetes pod, there is an image that holds that binary and nothing else ([agent/deploy/image](agent/deploy/image/README.md)). Membership is a signed file in this repository; releases are listed in a signed index; the agent updates itself from that index and rolls back on its own if a new version does not come up. The network is small, with one maintainer, and this README says so where it matters.
 
 ## How it works
 

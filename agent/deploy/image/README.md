@@ -1,0 +1,249 @@
+# The RedundaNet 3 agent in a container
+
+The agent needs no container: on a laptop and on a storage node it is one
+binary under a service. This image is for the place where a container is
+the only way to run a program: a pod, where the agent runs beside a
+program that stores to S3, such as restic, and that program's backups
+leave the pod encrypted and erasure coded like any other backup of the
+member.
+
+The image holds the released binary, at `/usr/local/bin/redundanet`, and
+the certificate authorities the agent checks an HTTPS answer against, at
+`/etc/ssl/certs/ca-certificates.crt`. There is no shell and no package in
+it. It runs as user and group 65532, and what it starts is `redundanet
+pod` ([cli.md](../../../docs/cli.md#node-commands)), which makes the
+container a device and then runs the agent.
+
+```
+ghcr.io/adefilippo83/redundanet:VERSION     # from 3.0.80, amd64 and arm64
+ghcr.io/adefilippo83/redundanet:latest      # the newest stable release
+```
+
+The workflow `agent image` builds it when a stable release is published,
+from that release's own Linux archives, and only when the signed release
+index lists them with the hash they have. A release that is withdrawn
+later keeps its image under its version, and `latest` moves on with the
+next stable release.
+
+## A pod
+
+The agent's container and the program's share the pod's loopback, which
+is the only place the S3 interface listens. Nothing outside the pod
+reaches it.
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: redundanet-device}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: backup}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: backup}}
+  template:
+    metadata: {labels: {app: backup}}
+    spec:
+      securityContext: {fsGroup: 65532}
+      containers:
+      - name: redundanet
+        image: ghcr.io/adefilippo83/redundanet:3.0.80
+        args: ["--s3", "--s3-credentials", "/rn/credentials"]
+        securityContext:
+          runAsUser: 65532
+          runAsGroup: 65532
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        volumeMounts:
+        - {name: device, mountPath: /data}
+        - {name: s3, mountPath: /rn}
+      - name: tool                      # yours: restic, a database's own backup, anything that stores to S3
+        image: YOUR-TOOL
+        env:
+        - {name: AWS_SHARED_CREDENTIALS_FILE, value: /rn/credentials}
+        - {name: RESTIC_REPOSITORY, value: "s3:http://127.0.0.1:4471/my-backups"}
+        volumeMounts:
+        - {name: s3, mountPath: /rn, readOnly: true}
+      volumes:
+      - name: device
+        persistentVolumeClaim: {claimName: redundanet-device}
+      - name: s3
+        emptyDir: {medium: Memory}
+```
+
+`/data` is the device: its identity, with the member's secret, its
+settings, and its own copy of the agent. Only the agent's container
+mounts it. It needs a volume that outlives the pod; without one the
+device is new at every start.
+
+`--s3` turns the S3 interface on at each start, as `redundanet s3 on`
+does, and `--s3-credentials` writes the device's S3 key pair to a file in
+the form of an AWS credentials file, for its owner alone. The tool reads
+it through `AWS_SHARED_CREDENTIALS_FILE` (restic does, tried with 0.20.0)
+and is never given the device's volume: it holds the key pair of the
+pod's port and nothing of the member. The file is the agent's user's, so
+the tool runs as that user or as root. restic makes its bucket at `init`;
+[s3.md](../../../docs/s3.md) says what the interface answers.
+
+The volume has to be writable by user 65532. `fsGroup` sees to that on
+the volumes that take it.
+
+## One pod for a device
+
+A device is one agent: only one process writes a device's root. A
+container takes a lock on its volume before it touches it, and a second
+container on the same volume waits, and says so in its log, until the
+first is gone. So a rolling update, which starts the new pod before it
+stops the old one, hands the device over by itself, and a second replica
+waits for as long as the first runs. `replicas: 1` and `strategy:
+Recreate` say what happens anyway. Two pods that should both run need a
+volume each, and are two devices.
+
+The lock is an advisory lock on the file `pod.lock` of the volume. A
+volume that takes no such lock is said in the log and is not refused:
+there, see that one pod mounts it (`ReadWriteOncePod` does that where the
+cluster has it).
+
+A device is started over by deleting its volume: the next pod is a new
+device. `redundanet reset` is for a device whose agent a service runs.
+
+## The identity
+
+A device belongs to a member. A new container has no identity, and gets
+one in one of three ways. None of them puts the phrase or a pairing code
+in the pod's log.
+
+**By pairing, from a device you have.** The agent starts and waits. In
+the container, from your terminal:
+
+```bash
+kubectl exec -it deploy/backup -c redundanet -- redundanet identity pair
+```
+
+shows a code, and `redundanet device pair` on a device of yours that has
+its identity asks for the code and for your phrase. The agent that waited
+goes on by itself. The phrase never comes near the cluster. The code is
+shown on your terminal and not in the log, because whoever reads a code
+before you use it can make the pod a device of their own member.
+
+**By the phrase, typed.** The same, with
+
+```bash
+kubectl exec -it deploy/backup -c redundanet -- redundanet identity init --from-phrase
+```
+
+which asks for the twelve words and keeps none of them.
+
+**By the phrase, from a Secret.** For a pod nobody attends, and for a
+cluster that is made again from nothing. The Secret holds the twelve
+words under the key `phrase`:
+
+```yaml
+        args: ["--phrase-file", "/phrase/phrase", "--s3", "--s3-credentials", "/rn/credentials"]
+        volumeMounts:
+        - {name: phrase, mountPath: /phrase, readOnly: true}
+      volumes:
+      - name: phrase
+        secret: {secretName: redundanet-phrase, optional: true}
+```
+
+The file is read once, by a volume that has no identity, and makes the
+pod one more device of the phrase's member. It is not read again, so the
+Secret can be deleted once the pod runs (`optional: true` lets the pod
+start without it). Whoever can read that Secret while it is there can
+read everything the member has stored: keep it for as short a time as
+the cluster allows.
+
+A new member is not made by `pod`: its phrase would have to be shown
+somewhere. Make the member on a machine with a screen (`redundanet
+setup`), and use its phrase or a pairing here. `--phrase-file` makes a
+device with the client role.
+
+## Another network
+
+The image belongs to the network built into the binary. For another one,
+`--join DESCRIPTOR` is added to the arguments: a volume that has joined
+no network takes the descriptor at its first start. It is not taken
+again at a later start, when the volume keeps the operator keys it has,
+and a volume that has joined another network is refused. An invite is
+not taken.
+
+## Updates
+
+An agent updates itself by replacing the file it runs from, and the
+image's file is the image's. So the device keeps its own copy at
+`/data/bin/redundanet`: the image's the first time, the image's again
+whenever the image's is the later one (the copy it replaces stays as
+`redundanet.old`), and otherwise the copy as the agent's own updates left
+it. That copy is what runs, and it updates itself from the signed
+release index as an agent on a laptop does: when it has installed a
+release it exits, and the container's restart runs the new one. An image
+tag therefore says where a device starts, not what it runs a month
+later: `redundanet version` in the container is the image's, and
+`redundanet status` says what runs.
+
+To have the image decide, add `--no-update`: the image's own binary runs,
+nothing is copied, and the agent looks for no release. A volume whose
+copy is later than such an image's is refused, with both versions named:
+a device is not put back to an earlier agent without a word.
+
+## What an empty image lacks
+
+The root can be read-only. The agent writes to `/data` alone; its
+temporary files, which an empty image has no place for, go to
+`/data/tmp`, emptied at each start. A container that has a writable
+temporary directory keeps it.
+
+The agent's commands run in the container by their name, with no shell:
+`kubectl exec deploy/backup -c redundanet -- redundanet status`, `s3
+status`, `restore list`. The page is on the pod's loopback: `kubectl
+port-forward` reaches it, and `redundanet open --print` in the container
+gives its link.
+
+A pod whose `securityContext` names no group runs the agent with group 0,
+since Kubernetes takes the user from the image and not the group;
+`runAsGroup: 65532` as above gives it its own.
+
+## By hand
+
+`context.sh` beside this file makes the build context from a release's
+two Linux archives, and takes an archive only when its hash is the one
+the release index gives for that version and platform. Check the index's
+signature first:
+
+```bash
+redundanet release verify --index releases/index.yaml
+bash agent/deploy/image/context.sh 3.0.80 releases/index.yaml context
+docker build --platform linux/amd64 --build-arg VERSION=3.0.80 -t redundanet:3.0.80 -f agent/deploy/image/Dockerfile context
+```
+
+It downloads the archives with `gh`, or takes them from the directory
+`ARCHIVES` names; the certificate file is this machine's, or the one
+`CA_FILE` names. The workflow runs the same script. The binary in a
+published image is the release's own, byte for byte:
+
+```bash
+id=$(docker create ghcr.io/adefilippo83/redundanet:3.0.80)
+docker cp "$id":/usr/local/bin/redundanet . && docker rm "$id"
+sha256sum redundanet    # and the same of the file in the release's archive
+```
+
+## Not built
+
+- A new member made by `pod`, and a request to join by invite from a
+  container.
+- A storage device in a container has not been tried.
+- Access to the S3 interface from another pod: it listens on loopback,
+  here as everywhere.
+- Several pods on one bucket without a person: a bucket is kept by one
+  device, and the others attach to it with `redundanet s3 attach`
+  ([s3.md](../../../docs/s3.md#a-bucket-shared-by-your-devices)).
+- Windows containers.
