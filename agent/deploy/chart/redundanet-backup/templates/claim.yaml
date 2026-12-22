@@ -1,0 +1,20 @@
+{{- if not .Values.device.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "rb.claim" . }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+  annotations:
+    # The device is this volume: `helm uninstall` leaves it, and the same
+    # release installed again is the same device.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.device.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.device.size | quote }}
+{{- end }}

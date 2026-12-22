@@ -1,0 +1,3 @@
+#!/bin/sh
+# A backup now: kubectl exec deploy/RELEASE -c restic -- backup
+exec /bin/sh /scripts/backup.sh

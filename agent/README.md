@@ -58,6 +58,8 @@ the website is the join path). The agent is a host service and needs no
 container; for a pod, where a container is the only way to run a program,
 an image of the binary alone is built from each stable release, and
 `redundanet pod` is what it starts ([deploy/image](deploy/image/README.md)).
+A Helm chart puts that image in a pod with restic, to back up a namespace
+of a cluster ([deploy/chart](deploy/chart/redundanet-backup/README.md)).
 
 ## Running it today
 

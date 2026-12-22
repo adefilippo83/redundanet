@@ -1,0 +1,69 @@
+# One release backs up the namespace it is installed in.
+# docs/kubernetes.md in the repository is the page that goes with this file.
+
+# The agent's image. The tag is where the device starts: the agent then
+# updates itself on its volume. Empty: the chart's appVersion.
+image:
+  repository: ghcr.io/adefilippo83/redundanet
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# false: the image decides the version. The agent runs the image's own
+# binary and looks for no release (`--no-update`).
+selfUpdate: true
+
+network:
+  # Another network than the one built into the agent: its descriptor, the
+  # line that begins with rn3:net: and that `redundanet network join` takes.
+  descriptor: ""
+
+identity:
+  # A Secret of this namespace that holds the twelve words under the key
+  # "phrase". It is read once, by a device that has no identity: delete it
+  # when the pod runs. Empty: the agent waits, and you give it its identity
+  # through `kubectl exec` (the notes after the install say how).
+  phraseSecret: ""
+
+# The device's volume: its identity, its settings and its own copy of the
+# agent. It has to outlive the pod, and only the agent's container mounts it.
+device:
+  size: 1Gi
+  storageClass: ""
+  # A claim made by hand, in place of the chart's.
+  existingClaim: ""
+
+backup:
+  # The S3 bucket restic keeps its repository in. The device makes it at
+  # its first backup and keeps it.
+  bucket: cluster
+  # A backup when the pod starts, and then one this long after the last one
+  # ended: 30m, 6h, 1d.
+  every: 6h
+  # The namespace's objects. true gives the pod the right to read every
+  # object of this namespace, Secrets included.
+  objects: true
+  # Claims of this namespace to back up, by name. Each is mounted read-only.
+  volumes: []
+  # What restic keeps, as the flags of `restic forget`, for example
+  # "--keep-daily 14 --keep-weekly 8". Empty: every backup is kept.
+  keep: ""
+
+# true: no backup is made, and the volumes are mounted writable. For
+# bringing a namespace back (docs/kubernetes.md).
+restore: false
+
+# The tools beside the agent: restic's own image, and the kubectl image of
+# the Kubernetes project, which answers the pod's loopback (`kubectl proxy`).
+restic:
+  image: restic/restic:0.20.0
+  resources: {}
+kubectl:
+  image: registry.k8s.io/kubectl:v1.37.4
+  resources: {}
+agent:
+  resources: {}
+
+imagePullSecrets: []
+nodeSelector: {}
+tolerations: []
+affinity: {}

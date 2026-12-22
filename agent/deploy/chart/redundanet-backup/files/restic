@@ -1,0 +1,6 @@
+#!/bin/sh
+# restic as this pod uses it. The repository has no password of its own:
+# the agent encrypts what leaves the pod, and the member's twelve words
+# are what reads it back. restic takes "no password" as a flag alone, so
+# this file stands before restic on the PATH and adds it.
+exec /usr/bin/restic --insecure-no-password "$@"
