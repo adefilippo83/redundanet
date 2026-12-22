@@ -3,9 +3,9 @@
 One device keeps a bucket. The member's other devices write and read it
 through their own agents.
 
-- Status: Draft
-- Version: 1
-- Date: 2026-12-21
+- Status: Draft. Steps 1 to 3 are built; step 2 is released (3.0.78) and its exit tried
+- Version: 2
+- Date: 2026-12-22
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -418,11 +418,13 @@ Each ends with something that runs.
    kind of change; the keeping device away and back; a take-over and the
    others attached again; one device reached only through the relay; an
    agent of the release before, asked; everything under "not tried"
-   tried. It is released on the early channel first, and on the stable
-   channel once this exit is met. Built: "Step 2 as built", below. Its
-   exit is not tried yet.
+   tried. Planned for the early channel first and the stable one once
+   this exit was met; the maintainer released it on the stable channel,
+   in 3.0.78, on 22 December 2026. Built: "Step 2 as built", below. Its
+   exit was tried that day with the released binaries: "The exit of step
+   2, as tried".
 3. **The page.** Shared and attached buckets on the agent's page, in its
-   ten languages.
+   ten languages. Built: "Step 3 as built", below.
 4. **Later, each its own decision:** an attachment that only reads; reads
    while the keeping device is away, from its root; a hand-over that needs
    no person; what a cluster of containers needs on top (an image, and
@@ -589,10 +591,11 @@ The trial changed two things. An `attach` to a device started with
 documents said a device is named by the start of its key: that is so only
 for a device this one knows, as for `redundanet open`.
 
-**Not tried.** The exit of this step, which is with released binaries. A
-keeping device that is a storage server. An entry too long for a message
-on a network: it takes an object of about 30 GiB, and the tests make the
-limit small. Windows.
+**Not tried** with these builds: released binaries, and a keeping device
+that is a storage server. Both were tried since ("The exit of step 2, as
+tried"). An entry too long for a message on a network, which takes an
+object of about 30 GiB while the tests make the limit small, and Windows
+are not tried, at the maintainer's decision.
 
 **Limits this adds.**
 
@@ -603,7 +606,122 @@ limit small. Windows.
   answered with, and `s3 status` says so and how to mend it.
 - An object over about 30 GiB that is read through an attached device
   costs a listing of up to 1 MiB a day on the network.
-- The page shows none of this (step 3).
+- The page showed none of this until step 3.
+
+## The exit of step 2, as tried
+
+Tried on 22 December 2026 with the released 3.0.78 on every device: two
+Linux laptops, a Mac, and a storage node, all of one member, on a test
+network at 1-of-2 whose fourth storage server the node is. restic 0.20.0
+and rclone 1.76.1. One laptop reached the keeping laptop through the
+relay alone, for all of it, and the storage node through the relay at
+first and directly after.
+
+| What the exit asks | What happened |
+| --- | --- |
+| An agent of the release before, asked | A device on 3.0.77 was asked by one on 3.0.78: `attach` was refused, in the words for a device whose version keeps no bucket for the member's others. On the 3.0.77 device its own buckets were answered as before. |
+| restic from two machines, checked from a third | The repository was made through an attached laptop, in a bucket the other laptop kept. A backup from each went into it. `restic check --read-data` on the Mac, which had written nothing, read every pack and found no errors, and the Mac restored each laptop's backup, identical. |
+| rclone the same | 69 files and an upload in parts (23 MB in parts of 5 MB) from each laptop into one bucket: check, a sync that sends nothing, a copy back, metadata, a ranged read, a copy made by the server, 60 keys deleted in one request. Each one's files read through the other laptop and through the Mac were identical, and the whole listing, with sizes and hashes, was the same. The bucket was shared with one device by name: the Mac's `attach` was refused until it was shared with the Mac too. |
+| The keeping device killed in the middle of each kind of change | A laptop that kept the bucket, 16 times, 6 to 20 seconds after it answered again, under puts, deletions, copies and uploads in parts through the other laptop: 328 changes were told OK and 8 were refused. Every key told OK was there with its content, every key told deleted was gone, and every upload in parts read back whole, on both devices. |
+| The keeping device away and back | With its interface off, the attached device answered `503` at once, with that reason. With its agent stopped, `503` after 12 to 45 seconds, and `restore list` on the attached device listed the buckets all the while. Two seconds after the agent started again a write was told OK, with no restart of the attached device. |
+| A take-over, and the others attached again | The keeping laptop was killed for good with 27 changes waiting in its root and four uploads in parts open. The other laptop detached, took both buckets over and shared them, and the Mac attached with `--from`. Everything told OK under the kills was there, restic read every pack on both devices with no errors, and both listed the same 392 keys. Writes went on from both. With the lost laptop back, two devices had a bucket of the name, and `attach` named both and asked for `--from`. |
+| One device reached only through the relay | The keeping laptop, by the laptop that wrote through it: the restic and rclone cycles, the kills and the time away were all over the relay. |
+| A keeping device that is a storage server | The node made two buckets and shared them with every device. Both laptops and the Mac attached. restic: the repository made through a laptop, a backup from each, every pack checked from the other laptop and from the Mac. rclone from both laptops as above, each one's files read through the other, identical. Then the node's agent was killed 12 times under changes through a laptop: 242 were told OK and 3 refused, and everything told OK was there, read through both laptops, with the same listing of 438 keys on the three devices and the node. |
+| A keeping device under a bandwidth cap | 100 kB/s both ways on a keeping laptop: a backup through the attached one and a check of every pack passed. |
+| A folder of very many names through an attached device | A bucket of 100,000 keys, listed whole in 21 s through an attached device, over the relay, and in 2 s on the keeping one: the same listing. |
+| The uploads in progress, through an attached device | One was begun on each laptop and left open. Each laptop listed both. |
+| A bucket taken back | The Mac's writes and listings were answered `403`, with the reason, and went through once the bucket was shared again. |
+| The logs | Of the four devices, for the whole of it: no line names a bucket or a key. |
+
+Not tried, at the maintainer's decision of that day: an object of about
+30 GiB, whose entry is too long for one message, and Windows.
+
+**What the exit showed.** One put, of about 700 changes made while a
+keeping device was killed 36 times, was not told OK and was in the bucket
+all the same. The keeping device had made the change and was killed before
+its answer left. The attached device cannot tell that from a change that
+was not made, and answers `503`. So "an answer that is not OK means the
+change was not made", which RFC 0003 says of a device's own bucket, is not
+so on an attached device, and the documents say so now. Nothing follows
+for the data: nothing told OK was missing, and a tool's second try settles
+the rest. A put and a delete asked twice through an attached device left
+what the first left. The completing of an upload in parts, asked again
+after it had gone through, was answered `404 NoSuchUpload`, with the
+object there. In a round made for it, 120 puts under 8 kills, four were
+answered `503` and none of the four was there.
+
+The first round counted one copy more as told OK than the bucket held. It
+was a copy of a key whose own put had been refused: the tool had nothing to
+copy and called that done. The check holds a copy to its source since.
+
+## Step 3 as built
+
+The S3 view of the agent's page (RFC 0003, "Step 4 as built") shows and
+changes what the four commands do, in the page's ten languages.
+
+- **On the device that keeps a bucket**, the bucket's view has a part for
+  the member's other devices: not shared, shared with every device, or
+  shared with the devices listed, each with the changes made for it since
+  the agent started and a form that takes the bucket back from that one.
+  A form shares it, with every device or with one, and another takes it
+  back from all. A bucket every device has offers no form for one device:
+  there is nobody to add, and taking one out is refused by the agent. The
+  list of buckets says in a word with whom each is shared, in a column
+  that is there once a bucket is shared.
+- **On the other devices**, the view lists the buckets the device is
+  attached to below its own: the device that keeps each, whether it
+  answers, and the reason when it does not, as `s3 status` has them, with
+  a form that detaches. A form attaches a bucket by its name; the device
+  that keeps it is found, or chosen. An attached bucket has no view of
+  its own: its history, a copy and a set-back are the keeping device's.
+- **A device is chosen** from the ones this device knows, which are the
+  ones it paired and the member's storage nodes the manifest lists, by
+  name and the start of its key, or given by its whole key. The page
+  reads no name and no start of a key from a text field: a text that is
+  not a whole device key is refused before anything is asked, so that a
+  slip never shares a bucket with every device.
+- **A refusal is in the agent's words**, as on the rest of the view, but
+  one: an `attach` that names no device, where no other device or more
+  than one has a bucket of the name, is answered by the command with its
+  flag, and by the page with what the form has (`WhichDevice` in
+  `internal/s3`). When more than one has it, as after a take-over, the
+  page names them: a device its choice offers as the choice does, any
+  other by its whole key, which the form's other field takes.
+- **The same guards.** The four forms are forms of the page: the session,
+  its token, no address that changes anything when it is read. The parts
+  that the page refreshes by itself hold no field a person types into.
+  A status asks the keeping devices for a word when its last one is old
+  and waits three seconds at most, so a keeping device that is away does
+  not hold the page.
+- **A list that does not read** (`s3-shared.json`) is said at the top of
+  the view, with the agent's reason.
+
+Taking over a bucket of another device stays a command.
+
+Tried: the page's tests, with a browser's session on a stand-in for the
+interface, and the view in every language with every part shown. And on
+22 December 2026 in a browser, with a build of this change on a Mac of
+the test network and the released 3.0.78 on the other devices. A bucket
+was shared from the page with a device given by its key, which attached
+by command and wrote three objects: the page counted them by itself.
+Then with the storage node, chosen by its name, taken back from that one,
+shared with every device, and taken back from all. A key cut short was
+stopped by the browser, and by the agent in the tests. A bucket was
+detached and attached again from the page: with two devices having a
+bucket of that name, the page named both, and with the one given by its
+key the bucket was attached and a program wrote through it. With the
+keeping device's interface off, the list said that it does not answer,
+and why: at the next refresh for three buckets, and for the one just
+written to once its last answer was 30 seconds old, which is when a
+status asks again. The log of that agent names no bucket and no key.
+
+The trial changed two things. An `attach` that could not tell the device
+said only that none or more than one has a bucket of the name; it says
+which of the two now, and names the devices. And in the list of attached
+buckets a name and a device stay on one line beside a long reason.
+
+Not tried: the page of a storage node, Windows, and the nine translations
+read by speakers.
 
 ## What this changes in RFC 0003 and RFC 0001
 

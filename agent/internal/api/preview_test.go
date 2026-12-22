@@ -116,6 +116,14 @@ func TestPreview(t *testing.T) {
 	tools := &buckets{on: state != "empty", cleanup: state == "attention", keys: s3.Keys{Access: "RN4F2A9C0D1E7B3A5C6D8E", Secret: "-Qm3vX9tL0pKz7wB2nR5sY8uC1dF4gH6jA0eI3oT"},
 		list: []s3.BucketStatus{{Name: "restic", Keys: 3204, Bytes: 18_400_000_000, Changed: now.Add(-40 * time.Minute), HistoryDays: 7}, {Name: "rclone-photos", Keys: 1608, Bytes: 193_600_000_000, Changed: now.Add(-26 * time.Hour), HistoryDays: 30}},
 		more: []s3.State{{ID: "2026-12-18T13:00:00.000Z", At: now.Add(-3 * time.Hour), Keys: 3180, Bytes: 18_100_000_000, Kind: "replaced"}, {ID: "2026-12-18T14:00:00.000Z", At: now.Add(-2 * time.Hour), Keys: 3204, Bytes: 18_400_000_000}}}
+	if state != "empty" {
+		// One bucket shared with a device, one with every device, and two
+		// buckets another device keeps, one of which does not answer.
+		tools.shared = []s3.SharedStatus{{Bucket: "restic", Devices: []s3.SharedDevice{{Device: "ikpijbsqaaaaaaaa", Changes: 214}}},
+			{Bucket: "rclone-photos", Every: true, Devices: []s3.SharedDevice{{Device: "ne6ftzx2aaaaaaaa", Changes: 12}, {Device: "ikpijbsqaaaaaaaa", Changes: 1608}}}}
+		tools.attached = []s3.AttachedStatus{{Bucket: "family", Device: "ne6ftzx2aaaaaaaa", Answers: true},
+			{Bucket: "work", Device: "ne6ftzx2aaaaaaaa", Error: "the device that keeps the bucket did not answer; ask again"}}
+	}
 	cfg := Config{Addr: addr, DataDir: dataDir, Jobs: runner, Logs: buf, Log: lg, Version: "3.0.12", Snapshot: snap, S3: tools,
 		Actions: Actions{CheckUpdate: func(context.Context) (string, error) { return "", nil }, ApplyUpdate: func(context.Context) error { return errors.New("this is the preview") },
 			RetryUpdate: func(context.Context, string) error { return nil }, SetChannel: func(string) error { return nil },

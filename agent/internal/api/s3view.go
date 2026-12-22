@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -15,6 +16,13 @@ import (
 // The S3 view: the interface on and off, what a tool is given to reach it,
 // the buckets, and one bucket with its earlier states, a copy and a
 // set-back. Reading is a GET that changes nothing; every change is a form.
+//
+// A bucket shared by the member's devices (RFC 0004) is on the view too:
+// on the device that keeps it, with whom it is shared and the forms that
+// change that; on a device attached to it, the device that keeps it and
+// whether it answers. A device is named as the commands name it, by the
+// name this device knows it under and the start of its key, and chosen
+// from the devices this one knows or given by its whole key.
 //
 // The key pair is in no page that is merely read. A form asks for it, and
 // the one page read after that form shows it: a reload does not, and the
@@ -44,6 +52,32 @@ type s3State struct {
 	Kind  string // "", "replaced" or "deleted", as s3.State has it
 }
 
+// s3Device is a device of the member as the view names it.
+type s3Device struct {
+	Key  string
+	Name string // as this device knows it; none for a device it only has the key of
+}
+
+// Label is the device's name here, when it has one, and the start of its
+// key, as `redundanet s3 status` shows a device.
+func (d s3Device) Label() string {
+	short := d.Key
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	if d.Name != "" {
+		return d.Name + " (" + short + ")"
+	}
+	return short
+}
+
+// s3SharedWith is one device a bucket is shared with, or one that asked
+// about a bucket shared with every device.
+type s3SharedWith struct {
+	s3Device
+	Changes int64 // made for it since the agent started
+}
+
 // s3Data is what the S3 view shows: the interface and its buckets, or one
 // bucket.
 type s3Data struct {
@@ -61,6 +95,34 @@ type s3Data struct {
 	Days    int
 	MaxDays int
 	States  []s3State // newest first
+
+	Known []s3Device // the member's other devices this one knows, to share with and to attach to
+	// The bucket shown, as this device shares it: with every device of
+	// the member, or with the devices in With. With every device, With
+	// is the ones that asked.
+	IsShared bool
+	Every    bool
+	With     []s3SharedWith
+}
+
+// Device is a device of the member by its key, as the view names it.
+func (d *s3Data) Device(key string) string {
+	for _, k := range d.Known {
+		if k.Key == key {
+			return k.Label()
+		}
+	}
+	return s3Device{Key: key}.Label()
+}
+
+// SharedWith is how a bucket of the list is shared: nil when it is not.
+func (d *s3Data) SharedWith(bucket string) *s3.SharedStatus {
+	for i := range d.Shared {
+		if d.Shared[i].Bucket == bucket {
+			return &d.Shared[i]
+		}
+	}
+	return nil
 }
 
 // Pickable says whether the bucket has an earlier state to copy or to be
@@ -113,6 +175,12 @@ func (s *Server) s3View(r *http.Request, keys, live bool) *s3Data {
 	if d.Listening {
 		d.URL = "http://" + d.Addr
 	}
+	snap := s.snapshot()
+	for _, dev := range snap.Devices {
+		if dev.Key != snap.Device {
+			d.Known = append(d.Known, s3Device{Key: dev.Key, Name: dev.Name})
+		}
+	}
 	if keys && d.Listening {
 		if k, err := b.Keys(false); err == nil {
 			d.Keys, d.Tools = &k, s3Tools(runtime.GOOS, d.URL, k)
@@ -132,6 +200,19 @@ func (s *Server) s3View(r *http.Request, keys, live bool) *s3Data {
 			d.Now = &d.Buckets[i]
 		}
 	}
+	if sh := d.SharedWith(name); sh != nil {
+		d.IsShared, d.Every = true, sh.Every
+		for _, dev := range sh.Devices {
+			d.With = append(d.With, s3SharedWith{s3Device: s3Device{Key: dev.Device}, Changes: dev.Changes})
+		}
+		for i := range d.With {
+			for _, k := range d.Known {
+				if k.Key == d.With[i].Key {
+					d.With[i].Name = k.Name
+				}
+			}
+		}
+	}
 	if live {
 		return d
 	}
@@ -149,6 +230,55 @@ func (s *Server) s3View(r *http.Request, keys, live bool) *s3Data {
 	// states: it was deleted, and a set-back brings it back.
 	d.Gone = d.Listening && d.Error == "" && d.Now == nil && len(d.States) > 0
 	return d
+}
+
+// s3FormDevice is the device a form names: the whole key typed into it,
+// or else the one chosen from the devices this one knows. None is the
+// zero key. A text that is not a device key is an error, so that a slip
+// in the key never shares a bucket with every device.
+func s3FormDevice(r *http.Request) (identity.Key, bool, error) {
+	word := strings.TrimSpace(r.FormValue("key"))
+	if word == "" {
+		word = strings.TrimSpace(r.FormValue("device"))
+	}
+	if word == "" {
+		return identity.Key{}, false, nil
+	}
+	k, err := identity.ParseKey(word)
+	return k, err == nil, err
+}
+
+// s3Labels names devices as the view does, for the word after a form.
+func (s *Server) s3Labels(devices []identity.Key) string {
+	snap := s.snapshot()
+	out := make([]string, len(devices))
+	for i, k := range devices {
+		dev := s3Device{Key: k.String()}
+		for _, known := range snap.Devices {
+			if known.Key == dev.Key {
+				dev.Name = known.Name
+			}
+		}
+		out[i] = dev.Label()
+	}
+	return strings.Join(out, ", ")
+}
+
+// s3Which names the devices that have a bucket of one name, for the
+// person who has to pick one: a device the form's choice offers by its
+// label there, and any other by its whole key, which the form takes.
+func (s *Server) s3Which(devices []identity.Key) string {
+	snap := s.snapshot()
+	out := make([]string, len(devices))
+	for i, k := range devices {
+		out[i] = k.String()
+		for _, known := range snap.Devices {
+			if known.Key == out[i] {
+				out[i] = s3Device{Key: known.Key, Name: known.Name}.Label()
+			}
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // s3Act is the page action behind the S3 view's forms. The reason of a
@@ -215,6 +345,65 @@ func (s *Server) s3Act(r *http.Request, name string, l tr) (string, bool) {
 			return failed(err)
 		}
 		return l.T("msg.s3.setback", bucket), false
+	case "s3-share", "s3-unshare":
+		dev, named, err := s3FormDevice(r)
+		if err != nil {
+			return l.T("msg.s3.device"), true
+		}
+		var devices []identity.Key
+		if named {
+			devices = []identity.Key{dev}
+		}
+		if name == "s3-share" {
+			with, err := b.Share(ctx, bucket, devices)
+			if err != nil {
+				return failed(err)
+			}
+			if len(with) == 0 {
+				return l.T("msg.s3.share.every", bucket), false
+			}
+			return l.T("msg.s3.share", bucket, s.s3Labels(with)), false
+		}
+		left, err := b.Unshare(bucket, devices)
+		if err != nil {
+			return failed(err)
+		}
+		if len(left) == 0 {
+			return l.T("msg.s3.unshare", bucket), false
+		}
+		return l.T("msg.s3.unshare.left", bucket, s.s3Labels(left)), false
+	case "s3-attach":
+		from, _, err := s3FormDevice(r)
+		if err != nil {
+			return l.T("msg.s3.device"), true
+		}
+		a, err := b.Attach(ctx, strings.TrimSpace(r.FormValue("name")), from)
+		var which *s3.WhichDevice
+		if errors.As(err, &which) {
+			// The command's words name its flag; the form has a choice. A
+			// device the choice does not offer is named by its whole key,
+			// which is what the form's other field takes.
+			if len(which.Devices) == 0 {
+				return l.T("msg.s3.attach.none"), true
+			}
+			return l.T("msg.s3.attach.several", s.s3Which(which.Devices)), true
+		}
+		if err != nil {
+			return failed(err)
+		}
+		keeper := a.Device
+		if k, err := identity.ParseKey(a.Device); err == nil {
+			keeper = s.s3Labels([]identity.Key{k})
+		}
+		if a.Warning != "" {
+			return l.T("msg.s3.attach.warn", a.Bucket, keeper, a.Warning), false
+		}
+		return l.T("msg.s3.attach", a.Bucket, keeper), false
+	case "s3-detach":
+		if err := b.Detach(bucket); err != nil {
+			return failed(err)
+		}
+		return l.T("msg.s3.detach", bucket), false
 	}
 	return "", true
 }

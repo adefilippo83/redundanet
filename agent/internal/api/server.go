@@ -1156,7 +1156,7 @@ func (s *Server) runPageAction(r *http.Request, name string, l tr) (msg string, 
 	switch name {
 	case "remote-act":
 		return s.remoteAct(r, l)
-	case "s3-on", "s3-off", "s3-key", "s3-key-new", "s3-history", "s3-copy", "s3-set-back":
+	case "s3-on", "s3-off", "s3-key", "s3-key-new", "s3-history", "s3-copy", "s3-set-back", "s3-share", "s3-unshare", "s3-attach", "s3-detach":
 		return s.s3Act(r, name, l)
 	case "device-pair":
 		if s.actions().PairDevice == nil {

@@ -3,9 +3,9 @@
 A backup tool that speaks S3 stores into RedundaNet through the agent on the
 same machine.
 
-- Status: Draft
-- Version: 2
-- Date: 2026-12-18
+- Status: Closed on 22 December 2026. Steps 1 to 4 are built and released; what was left open is under "The steps, in order"
+- Version: 3
+- Date: 2026-12-22
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -534,6 +534,12 @@ step 3's build either: they are its exit, with released binaries, and
 ## The steps, in order
 
 Each ends with something that runs.
+
+The maintainer closed this document on 22 December 2026, as it stands.
+Steps 1 to 4 are built and released. Of the exit of step 3, Windows was
+not tried. Step 5 was not waited for. What step 6 lists is not planned:
+each would be a decision and a document of its own. A bucket shared by a
+member's devices, which came after, is RFC 0004.
 
 1. **One writer of the root.** `internal/head`, with a backup run and a
    conversion publishing through it, and a hard rule in `CLAUDE.md`: only

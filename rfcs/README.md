@@ -21,5 +21,5 @@ the RFC's next version carries the consequences and links the record.
 | --- | --- | --- |
 | [0001](0001-redundanet-3.md) | RedundaNet 3: one binary on Windows, macOS and Linux, with a native storage engine | Draft, version 4; [G0 passed](0001-g0-decision.md); [phase 2 plan](0001-phase-2-plan.md) |
 | [0002](0002-maintainer-quorum.md) | A quorum of maintainers: two of three people sign the member list and the releases | Draft, version 1 |
-| [0003](0003-s3-interface.md) | An S3 interface on the agent: a backup tool that speaks S3 stores into RedundaNet through the agent on the same machine | Draft, version 2 |
-| [0004](0004-shared-buckets.md) | A bucket shared by a member's devices: one device keeps a bucket, the member's other devices write and read it through their own agents | Draft, version 1 |
+| [0003](0003-s3-interface.md) | An S3 interface on the agent: a backup tool that speaks S3 stores into RedundaNet through the agent on the same machine | Closed on 22 December 2026: steps 1 to 4 built and released |
+| [0004](0004-shared-buckets.md) | A bucket shared by a member's devices: one device keeps a bucket, the member's other devices write and read it through their own agents | Draft, version 2; steps 1 to 3 built, step 2 released in 3.0.78 |

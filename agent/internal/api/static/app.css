@@ -127,6 +127,7 @@ a.dir { font-weight: 600 }
 table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 14px }
 th, td { text-align: left; padding: 8px; border-top: 1px solid var(--line); vertical-align: top }
 thead th { border-top: 0; color: var(--muted); font-weight: 500; font-size: 13px }
+td.name { white-space: nowrap }
 pre { margin: 0; background: var(--sunk); border-radius: 10px; padding: 14px; font-size: 12.5px; line-height: 1.6; overflow: auto; max-height: 340px }
 .flash { padding: 12px 16px; border-radius: 10px; font-weight: 500; overflow-wrap: anywhere }
 .flash-ok { background: var(--info-bg) }
