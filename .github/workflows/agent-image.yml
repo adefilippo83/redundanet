@@ -85,12 +85,26 @@ jobs:
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # The registry now and then answers that it does not have a layer
+          # it has just taken, and the push stops there ("unknown blob": two
+          # of the first three pushes of 3.0.80). A push that is made again
+          # sends only the layers that are missing, so one is tried up to
+          # six times; what is pushed is the image built once, above it.
+          again() {
+            local n
+            for n in 1 2 3 4 5 6; do
+              if "$@"; then return 0; fi
+              echo "::warning::try $n of 6 failed: $1 $2"
+              if [ "$n" -lt 6 ]; then sleep $((n * 10)); fi
+            done
+            return 1
+          }
           for arch in amd64 arm64; do
             docker build --platform "linux/$arch" --provenance=false --sbom=false --build-arg "VERSION=$VERSION" \
               -t "$image:$VERSION-$arch" -f agent/deploy/image/Dockerfile context
-            docker push "$image:$VERSION-$arch"
+            again docker push "$image:$VERSION-$arch"
           done
           tags=(-t "$image:$VERSION")
           if [ "$LATEST" = yes ]; then tags+=(-t "$image:latest"); fi
-          docker buildx imagetools create "${tags[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+          again docker buildx imagetools create "${tags[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
           docker buildx imagetools inspect "$image:$VERSION"
