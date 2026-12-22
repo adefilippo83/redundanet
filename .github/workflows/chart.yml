@@ -1,0 +1,33 @@
+# The Helm chart that backs up a namespace, agent/deploy/chart: what can be
+# checked of it without a cluster. helm and jq are the runner image's own,
+# so nothing is downloaded; a runner without them fails at the first line
+# that calls one. What was tried on a cluster is in docs/kubernetes.md.
+name: chart
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "agent/deploy/chart/**"
+      - ".github/workflows/chart.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "agent/deploy/chart/**"
+      - ".github/workflows/chart.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    name: chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tools the check runs with
+        run: |
+          helm version --short
+          jq --version
+      - name: The chart renders and its jq program gives known answers
+        run: bash agent/deploy/chart/check.sh

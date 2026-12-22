@@ -31,6 +31,11 @@ The agent's container and the program's share the pod's loopback, which
 is the only place the S3 interface listens. Nothing outside the pod
 reaches it.
 
+For backing up a namespace there is a chart that writes such a pod, with
+restic in it and a schedule: [deploy/chart](../chart/redundanet-backup/README.md),
+and [kubernetes.md](../../../docs/kubernetes.md) for its use. What
+follows is the pod by hand, for any other program.
+
 ```yaml
 apiVersion: v1
 kind: PersistentVolumeClaim

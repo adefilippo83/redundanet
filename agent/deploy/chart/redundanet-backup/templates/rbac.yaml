@@ -1,0 +1,36 @@
+{{- if .Values.backup.objects }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "rb.name" . }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Reading, in this namespace alone: every object of it, Secrets included.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "rb.name" . }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "rb.name" . }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "rb.name" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rb.name" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

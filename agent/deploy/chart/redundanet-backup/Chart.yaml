@@ -1,0 +1,16 @@
+apiVersion: v2
+name: redundanet-backup
+description: Backs up one namespace, its objects and the volumes you name, with restic beside a RedundaNet agent in one pod. What leaves the pod is encrypted by the agent, and twelve words bring it back.
+type: application
+# The chart's own version, raised when the chart changes.
+version: 0.1.0
+# The agent's image the pod starts from when image.tag is empty. The agent
+# then updates itself on its volume, so this says where a device starts.
+appVersion: "3.0.80"
+# The agent and kubectl run as sidecar containers, which start before
+# restic and stop after it: Kubernetes has them from 1.29.
+kubeVersion: ">=1.29.0-0"
+home: https://redundanet.com
+sources:
+  - https://github.com/adefilippo83/redundanet
+keywords: [backup, restic, s3]

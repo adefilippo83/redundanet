@@ -1,0 +1,192 @@
+{{- /* A restore begins without the volumes, which are not there yet. */ -}}
+{{- if and (not .Values.backup.objects) (not .Values.backup.volumes) (not .Values.restore) }}
+{{- fail "nothing to back up: backup.objects is false and backup.volumes is empty" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "rb.name" . }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+spec:
+  # One pod for a device: a second one would wait for the device's volume.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "rb.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "rb.selector" . | nindent 8 }}
+      annotations:
+        checksum/scripts: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      # No fsGroup: it would change the group of every file on the volumes
+      # that are backed up. The device's volume is given to the agent's
+      # user by the first container below.
+      automountServiceAccountToken: false
+      {{- if .Values.backup.objects }}
+      serviceAccountName: {{ include "rb.name" . }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: device
+          image: {{ .Values.restic.image }}
+          command: ["/bin/sh", "-c", "chown 65532:65532 /data && chmod 0700 /data"]
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            capabilities: {drop: [ALL], add: [CHOWN, FOWNER]}
+            {{- include "rb.confined" . | nindent 12 }}
+          volumeMounts:
+            - {name: device, mountPath: /data}
+        # A sidecar (restartPolicy: Always): it starts before restic and is
+        # stopped after it, so that restic, told to stop, still reaches the
+        # bucket and takes its lock off the repository.
+        - name: agent
+          restartPolicy: Always
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            {{- with .Values.network.descriptor }}
+            - --join
+            - {{ . | quote }}
+            {{- end }}
+            {{- if .Values.identity.phraseSecret }}
+            - --phrase-file
+            - /phrase/phrase
+            {{- end }}
+            {{- if not .Values.selfUpdate }}
+            - --no-update
+            {{- end }}
+            - --s3
+            - --s3-credentials
+            - /rn/credentials
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+            {{- include "rb.confined" . | nindent 12 }}
+          {{- with .Values.agent.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: device, mountPath: /data}
+            - {name: rn, mountPath: /rn}
+            {{- if .Values.identity.phraseSecret }}
+            - {name: phrase, mountPath: /phrase, readOnly: true}
+            {{- end }}
+        {{- if .Values.backup.objects }}
+        # Answers the pod's loopback with the service account's rights, and
+        # is the one container that holds the account's token. A sidecar
+        # too.
+        - name: kubectl
+          restartPolicy: Always
+          image: {{ .Values.kubectl.image }}
+          args: ["proxy", "--address=127.0.0.1", "--port=8001", "--reject-methods=POST,PUT,PATCH,DELETE"]
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+            {{- include "rb.confined" . | nindent 12 }}
+          {{- with .Values.kubectl.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: account, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+        {{- end }}
+      containers:
+        # Root, to read files of any owner on the volumes and the key pair
+        # the agent wrote for itself, and with no other right than reading.
+        # A restore also sets owners and modes.
+        - name: restic
+          image: {{ .Values.restic.image }}
+          command: ["/bin/sh", "/scripts/run.sh"]
+          env:
+            - {name: PATH, value: "/scripts:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+            - {name: HOME, value: /work}
+            - {name: TMPDIR, value: /work/tmp}
+            - {name: RESTIC_CACHE_DIR, value: /work/cache}
+            - {name: RESTIC_REPOSITORY, value: "s3:http://127.0.0.1:4471/{{ .Values.backup.bucket }}"}
+            - {name: RESTIC_HOST, value: {{ .Release.Namespace | quote }}}
+            - {name: AWS_SHARED_CREDENTIALS_FILE, value: /rn/credentials}
+            - {name: NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - {name: RELEASE, value: {{ .Release.Name | quote }}}
+            - {name: CHART, value: {{ .Chart.Name | quote }}}
+            - {name: EVERY, value: {{ .Values.backup.every | quote }}}
+            - {name: RETRY, value: "10m"}
+            - {name: KEEP, value: {{ .Values.backup.keep | quote }}}
+            - {name: OBJECTS, value: {{ .Values.backup.objects | quote }}}
+            - {name: RESTORE, value: {{ .Values.restore | quote }}}
+            - {name: PHRASE_SECRET, value: {{ .Values.identity.phraseSecret | quote }}}
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            capabilities:
+              drop: [ALL]
+              add: [{{ if .Values.restore }}CHOWN, DAC_OVERRIDE, FOWNER, {{ end }}DAC_READ_SEARCH]
+            {{- include "rb.confined" . | nindent 12 }}
+          {{- with .Values.restic.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: rn, mountPath: /rn, readOnly: true}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: work, mountPath: /work}
+            {{- if .Values.backup.objects }}
+            - {name: objects, mountPath: /backup/objects}
+            {{- end }}
+            {{- range $i, $claim := .Values.backup.volumes }}
+            - {name: volume-{{ $i }}, mountPath: {{ printf "/backup/volumes/%s" $claim | quote }}, readOnly: {{ not $.Values.restore }}}
+            {{- end }}
+      volumes:
+        - name: device
+          persistentVolumeClaim: {claimName: {{ include "rb.claim" . }}}
+        # The key pair of the pod's S3 port, in memory: the agent writes it
+        # and restic reads it.
+        - name: rn
+          emptyDir: {medium: Memory}
+        - name: work
+          emptyDir: {}
+        - name: scripts
+          configMap: {name: {{ include "rb.name" . }}-scripts, defaultMode: 0555}
+        {{- if .Values.identity.phraseSecret }}
+        - name: phrase
+          secret: {secretName: {{ .Values.identity.phraseSecret | quote }}, optional: true}
+        {{- end }}
+        {{- if .Values.backup.objects }}
+        - name: objects
+          emptyDir: {}
+        - name: account
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+              - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+        {{- end }}
+        {{- range $i, $claim := .Values.backup.volumes }}
+        - name: volume-{{ $i }}
+          persistentVolumeClaim: {claimName: {{ $claim | quote }}, readOnly: {{ not $.Values.restore }}}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
