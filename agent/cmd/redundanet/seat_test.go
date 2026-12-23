@@ -501,7 +501,9 @@ func TestWhatAnAgentOnASeatLeavesOut(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(b)
+		// A checkout on Windows ends its lines with CR LF, and the lines
+		// below are held whole.
+		return strings.ReplaceAll(string(b), "\r\n", "\n")
 	}
 	// body is a function of a file, from its first line to the next
 	// function.
