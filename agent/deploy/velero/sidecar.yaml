@@ -1,0 +1,51 @@
+# The agent beside Velero's server, in the same pod:
+#
+#   kubectl -n velero patch deployment velero --patch-file sidecar.yaml
+#
+# on a Velero that was installed with its AWS plugin, --no-secret and
+# s3Url=http://127.0.0.1:4471. docs/kubernetes.md has the whole install.
+#
+# The agent runs as the user of Velero's image, so that Velero reads the
+# file the agent writes its S3 key pair to, which is for its owner alone.
+# Velero 1.19 runs as user 1002 and group 1001; for an image that runs as
+# another, the three numbers below are that image's.
+spec:
+  # One pod is one device: the old pod goes before the new one comes.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  template:
+    spec:
+      securityContext:
+        fsGroup: 1001
+      initContainers:
+      - name: redundanet
+        image: ghcr.io/adefilippo83/redundanet:3.0.81
+        # A sidecar: it starts before Velero and stops after it.
+        restartPolicy: Always
+        args: ["--phrase-file", "/phrase/phrase", "--s3", "--s3-credentials", "/rn/credentials"]
+        securityContext:
+          runAsUser: 1002
+          runAsGroup: 1001
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        volumeMounts:
+        - {name: redundanet-device, mountPath: /data}
+        - {name: redundanet-s3, mountPath: /rn}
+        - {name: redundanet-phrase, mountPath: /phrase, readOnly: true}
+      containers:
+      - name: velero
+        env:
+        - {name: AWS_SHARED_CREDENTIALS_FILE, value: /rn/credentials}
+        volumeMounts:
+        - {name: redundanet-s3, mountPath: /rn, readOnly: true}
+      volumes:
+      - name: redundanet-device
+        persistentVolumeClaim: {claimName: redundanet-device}
+      - name: redundanet-s3
+        emptyDir: {medium: Memory}
+      - name: redundanet-phrase
+        secret: {secretName: redundanet-phrase, optional: true}

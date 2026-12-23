@@ -341,6 +341,26 @@
             .page-header h1 { font-size: 2rem; }
             .nav-links { gap: 12px 18px; order: 3; width: 100%; }
         }
+
+        /* The language picker keeps its place at the right of the first row:
+           where a language's links do not fit beside it, they wrap among
+           themselves and the picker stays where it is. */
+        nav.top .nav-container { flex-wrap: nowrap; }
+        .logo, .lang-switcher { flex: 0 0 auto; }
+        .nav-links { flex: 0 1 auto; min-width: 0; justify-content: center; gap: 8px 22px; }
+        @media (max-width: 1100px) {
+            .nav-links { gap: 8px 14px; }
+            .nav-links a { font-size: 0.9rem; }
+            nav .lang-switcher { margin-left: 0; }
+        }
+        @media (max-width: 768px) {
+            nav.top .nav-container { flex-wrap: wrap; }
+            .nav-links { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 12px 18px; }
+        }
+        /* A button's text wraps where its box is narrower than the text, and
+           a long word breaks before it leaves the screen. */
+        .btn { white-space: normal; max-width: 100%; text-align: center; }
+        h1, h2, h3, h4, summary { overflow-wrap: break-word; }
     </style>
 </head>
 <body>
@@ -376,6 +396,7 @@
                 <li><a href="#quick" data-i18n="dl.toc.quick">One line</a></li>
                 <li><a href="#builds" data-i18n="dl.toc.builds">Builds</a></li>
                 <li><a href="#verify" data-i18n="dl.toc.verify">Verify a download</a></li>
+                <li><a href="#image" data-i18n="dl.toc.image">Container image</a></li>
                 <li><a href="#channels" data-i18n="dl.toc.channels">Channels</a></li>
                 <li><a href="#signing" data-i18n="dl.toc.signing">Code signing</a></li>
                 <li><a href="#updates" data-i18n="dl.toc.updates">Self-update</a></li>
@@ -473,6 +494,14 @@ curl -fsSL https://raw.githubusercontent.com/adefilippo83/redundanet/main/releas
                 </ul>
             </section>
 
+            <section id="image">
+                <h2 data-i18n="dl.image.title">Container image, for Kubernetes</h2>
+                <p data-i18n="dl.image.desc">On a computer or a server the agent needs no container. For a Kubernetes pod there is an image that holds the released binary and a file of certificate authorities, and nothing else: no shell, no package. It is built when a stable release is published, only from the Linux archives the signed index lists, for x86-64 and ARM64, from 3.0.80 on.</p>
+                <pre><code>ghcr.io/adefilippo83/redundanet:latest     # the newest stable release
+ghcr.io/adefilippo83/redundanet:3.0.80     # one release</code></pre>
+                <p data-i18n="dl.image.links">In a pod the agent runs beside a program that stores to S3, such as restic or Velero, and a cluster that is lost comes back from twelve words: <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/kubernetes.md">back up a Kubernetes cluster</a>. The image itself: <a href="https://github.com/adefilippo83/redundanet/blob/main/agent/deploy/image/README.md">agent/deploy/image</a>.</p>
+            </section>
+
             <section id="channels">
                 <h2 data-i18n="dl.channels.title">Channels</h2>
                 <p data-i18n="dl.channels.intro">Each release in the index belongs to a channel. The agent follows the channel it was installed with.</p>
@@ -509,7 +538,7 @@ sudo systemctl restart redundanet-agent</code></pre>
 
             <section id="signing">
                 <h2 data-i18n="dl.signing.title">Code signing</h2>
-                <p data-i18n="info.signing.desc">Windows signing through SignPath and macOS notarization are set up in the release workflow but not yet active (accounts pending); until then every binary is unsigned and the signed release index is the way to verify a download on every platform. Linux binaries are never code-signed; the index covers them.</p>
+                <p data-i18n="info.signing.desc">Windows signing through SignPath and macOS notarization are set up in the release workflow but not active yet: every binary released so far is unsigned, and the signed release index is the way to verify a download on every platform. Linux binaries are never code-signed; the index covers them.</p>
                 <p data-i18n="dl.signing.policy">The policy, the team and what a signature would say are in the <a href="https://github.com/adefilippo83/redundanet#code-signing-policy">code signing policy</a> of the README. Each release page states whether its binaries are signed.</p>
             </section>
 
@@ -525,9 +554,12 @@ sudo systemctl restart redundanet-agent</code></pre>
         <div class="container">
             <div class="footer-links">
                 <a href="./" data-i18n="nav.home">Home</a>
+                <a href="download.html" data-i18n="footer.download">Download</a>
                 <a href="installation.html" data-i18n="footer.install">Install</a>
                 <a href="join.html" data-i18n="footer.join">Join</a>
+                <a href="news/" data-i18n="footer.news">News</a>
                 <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
                 <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
             </div>

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RedundaNet: give disk, get backup</title>
-    <meta name="description" content="RedundaNet is backup run by its members: give disk, get backup. Every file is encrypted on your device and kept on other members' machines. Open source, no company, no subscription, nothing collected.">
+    <meta name="description" content="RedundaNet is backup run by its members: give disk, get backup. Every file is encrypted on your device and kept on other members' machines. It backs up laptops, servers and Kubernetes clusters. Open source, no company, no subscription, nothing collected.">
     <link rel="canonical" href="https://redundanet.com/">
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://redundanet.com/">
@@ -633,6 +633,67 @@
         #join .join-step { background: var(--bg-card); }
         #more.info { background: var(--bg-card); }
         #more .info-item { background: var(--bg-dark); }
+
+        /* The language picker keeps its place at the right of the first row:
+           where a language's links do not fit beside it, they wrap among
+           themselves and the picker stays where it is. */
+        nav .container { flex-wrap: nowrap; }
+        .logo, .lang-switcher { flex: 0 0 auto; }
+        .nav-links { flex: 0 1 auto; min-width: 0; justify-content: center; gap: 8px 22px; }
+        @media (max-width: 1100px) {
+            .nav-links { gap: 8px 14px; }
+            .nav-links a { font-size: 0.9rem; }
+            nav .lang-switcher { margin-left: 0; }
+        }
+        @media (max-width: 768px) {
+            nav .container { flex-wrap: wrap; }
+            .nav-links { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 12px 18px; }
+        }
+        /* A button's text wraps where its box is narrower than the text, and
+           a long word breaks before it leaves the screen. */
+        .btn { white-space: normal; max-width: 100%; text-align: center; }
+        h1, h2, h3, h4, summary { overflow-wrap: break-word; }
+
+        @media (max-width: 768px) {
+            .section-title h2, .give h2 { font-size: 2rem; }
+        }
+        @media (max-width: 480px) {
+            .section-title h2, .give h2 { font-size: 1.75rem; }
+            .hero-badge { border-radius: 18px; }
+        }
+        /* On a phone the first row of the diagram is a column, as the S3 one is. */
+        @media (max-width: 640px) {
+            .flow-diagram > .flow-row:first-child { flex-direction: column; }
+            .flow-diagram > .flow-row:first-child .flow-arrow { transform: rotate(90deg); }
+        }
+        /* On a phone a row of "what each part can see" is a block, with the
+           column's name over each cell. */
+        .cell-label { display: none; }
+        @media (max-width: 640px) {
+            table.see thead { display: none; }
+            table.see, table.see tbody, table.see tr, table.see tbody th, table.see td { display: block; width: auto; }
+            table.see tr { padding: 14px 0; border-bottom: 1px solid var(--border); }
+            table.see tr:last-child { border-bottom: none; }
+            table.see tbody th, table.see td { border-bottom: none; padding: 4px 18px; }
+            table.see tbody th { font-size: 1.05rem; }
+            .cell-label { display: block; margin-top: 8px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #a5b4fc; }
+        }
+        /* The install lines wrap in the card: at a space, or after the site's name. */
+        .join-step pre { white-space: pre-wrap; overflow-wrap: break-word; font-size: 0.8rem; padding: 14px; }
+        .info-item a:not(.btn) { color: #a5b4fc; text-decoration: underline; }
+
+        /* Kubernetes */
+        .hero p.hero-also { margin: 28px auto 0; font-size: 0.95rem; max-width: none; }
+        .hero-also a { display: inline-block; padding: 8px 18px; border-radius: 18px; background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.5); color: var(--text); text-decoration: none; transition: background 0.2s; }
+        .hero-also a:hover { background: rgba(34, 197, 94, 0.2); }
+        .hero-also strong { color: var(--secondary); margin-right: 6px; }
+        .hero-also + .hero-meta { margin-top: 20px !important; }
+        .band.feature { background: #131a36; border-top: 1px solid rgba(99, 102, 241, 0.4); border-bottom: 1px solid rgba(99, 102, 241, 0.4); }
+        .band.feature .s3-label { background: #131a36; }
+        #kubernetes pre { max-width: 860px; margin: 32px auto 0; }
+        #kubernetes p.center { margin-top: 24px; }
+        #kubernetes p.center a { color: #a5b4fc; }
+        #kubernetes p.note { max-width: 760px; margin-left: auto; margin-right: auto; }
     </style>
 </head>
 <body>
@@ -666,7 +727,8 @@
                 <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="hero.statusBtn">See the live network</a>
                 <a href="#how-it-works" class="btn btn-secondary" data-i18n="hero.howBtn">How it works</a>
             </div>
-            <p class="hero-meta" data-i18n="hero.meta">GPL-3.0 &middot; Linux, macOS, Windows, Raspberry Pi &middot; S3 for restic and rclone &middot; one program that updates itself</p>
+            <p class="hero-also"><a href="#kubernetes" data-i18n="hero.k8s"><strong>Kubernetes</strong> Back up a cluster, and get it back from twelve words &#8594;</a></p>
+            <p class="hero-meta" data-i18n="hero.meta">GPL-3.0 &middot; Linux, macOS, Windows, Raspberry Pi, Kubernetes &middot; S3 for restic, rclone and Velero &middot; one program that updates itself</p>
         </div>
     </section>
 
@@ -817,14 +879,14 @@
                     </div>
                     <div class="flow-row">
                         <div class="flow-nodes">
-                            <div class="flow-node"><span data-i18n="how.flow.share">Share</span> 1<br><span data-i18n="how.flow.member">Member</span> A</div>
-                            <div class="flow-node"><span data-i18n="how.flow.share">Share</span> 2<br><span data-i18n="how.flow.member">Member</span> B</div>
-                            <div class="flow-node"><span data-i18n="how.flow.share">Share</span> 3<br><span data-i18n="how.flow.member">Member</span> C</div>
-                            <div class="flow-node"><span data-i18n="how.flow.share">Share</span> 4<br><span data-i18n="how.flow.member">Member</span> D</div>
+                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 1<br><span data-i18n="how.flow.member">Member</span> A</div>
+                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 2<br><span data-i18n="how.flow.member">Member</span> B</div>
+                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 3<br><span data-i18n="how.flow.member">Member</span> C</div>
+                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 4<br><span data-i18n="how.flow.member">Member</span> D</div>
                         </div>
                     </div>
                     <p class="flow-note" data-i18n="how.flow.note">
-                        <strong>On the live network any 2 of the 4 shares rebuild the object</strong>; the two numbers are a setting of each network. Storage servers hold ciphertext only; file names and folder structure are inside encrypted objects too.
+                        <strong>On the live network any 2 of the 4 pieces rebuild the object</strong>; the two numbers are a setting of each network. Storage servers hold ciphertext only; file names and folder structure are inside encrypted objects too.
                     </p>
                 </div>
             </div>
@@ -913,6 +975,63 @@ restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
         </div>
     </section>
 
+    <section class="band feature" id="kubernetes">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="k8s.title">It backs up Kubernetes</h2>
+                <p data-i18n="k8s.subtitle">Lose a namespace or the whole cluster, and get it back from twelve words</p>
+            </div>
+            <div class="s3-flow">
+                <div class="s3-machine">
+                    <span class="s3-label" data-i18n="k8s.flow.pod">A pod in your cluster</span>
+                    <div class="flow-row">
+                        <div class="flow-box">
+                            <h5 data-i18n="k8s.flow.tool">The backup tool</h5>
+                            <p>restic, Velero</p>
+                        </div>
+                        <span class="flow-arrow">&#8594;</span>
+                        <div class="flow-box">
+                            <h5 data-i18n="k8s.flow.agent">The agent, in the same pod</h5>
+                            <p><code>127.0.0.1:4471</code></p>
+                        </div>
+                        <span class="flow-arrow">&#8594;</span>
+                        <div class="flow-box highlight">
+                            <h5 data-i18n="s3.flow.encrypt">Encrypt and split</h5>
+                            <p data-i18n="k8s.flow.encryptDesc">Before anything leaves the pod</p>
+                        </div>
+                    </div>
+                </div>
+                <span class="flow-arrow">&#8595;</span>
+                <div class="flow-box">
+                    <h5 data-i18n="s3.flow.grid">Other members' storage servers</h5>
+                    <p data-i18n="s3.flow.gridDesc">Encrypted pieces only</p>
+                </div>
+            </div>
+            <div class="grid-3">
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg></div>
+                    <h3 data-i18n="k8s.ns.title">A namespace, with its volumes</h3>
+                    <p data-i18n="k8s.ns.desc">A Helm chart runs the agent and restic in one pod. On a schedule it stores the namespace's objects, Secrets included, and the files of the volumes you name.</p>
+                </div>
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7"/></svg></div>
+                    <h3 data-i18n="k8s.velero.title">A whole cluster, with Velero</h3>
+                    <p data-i18n="k8s.velero.desc">Velero keeps its backups in a bucket of the agent that runs beside its server: the objects of every namespace and of the cluster itself. The files of volumes are the chart's part.</p>
+                </div>
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></div>
+                    <h3 data-i18n="k8s.back.title">Back from twelve words</h3>
+                    <p data-i18n="k8s.back.desc">Outside the cluster you keep twelve words. On a new cluster they make a new device, which takes over the lost one's backups, and the restore runs. In a trial, a test cluster wiped whole had its programs running again 99 seconds after Velero was installed on a new one.</p>
+                </div>
+            </div>
+<pre><code>git clone https://github.com/adefilippo83/redundanet
+helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
+  --set backup.bucket=web --set 'backup.volumes={web-data}'</code></pre>
+            <p class="center muted note" data-i18n="k8s.note">Tried on a small test cluster, up to the loss of the whole cluster. A pod with the agent is a device of a member, and what it stores counts against that member's allocation.</p>
+            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/kubernetes.md" data-i18n="k8s.link">Back up a cluster, step by step</a></p>
+        </div>
+    </section>
+
     <section class="band alt" id="many">
         <div class="container">
             <div class="section-title">
@@ -952,10 +1071,10 @@ restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
                         <tr><th></th><th data-i18n="see.col.can">Can see</th><th data-i18n="see.col.cannot">Cannot see or do</th></tr>
                     </thead>
                     <tbody>
-                        <tr><th data-i18n="see.device.part">Your devices</th><td data-i18n="see.device.can">Everything you back up, and your phrase only when you type it</td><td data-i18n="see.device.cannot">Another member's files</td></tr>
-                        <tr><th data-i18n="see.servers.part">Other members' storage servers</th><td data-i18n="see.servers.can">Encrypted pieces, their sizes, your member key, when you store</td><td data-i18n="see.servers.cannot">File names, folders or contents; change a piece without it being noticed</td></tr>
-                        <tr><th data-i18n="see.hub.part">A hub</th><td data-i18n="see.hub.can">Device keys, IP addresses, which devices are online, sizes and timing</td><td data-i18n="see.hub.cannot">Your files, their names, or any key that opens them</td></tr>
-                        <tr><th data-i18n="see.maint.part">The maintainer</th><td data-i18n="see.maint.can">The public list of members and storage servers, and the signature that admits them</td><td data-i18n="see.maint.cannot">Read your data, install software on your devices, or delete anything within the grace period</td></tr>
+                        <tr><th data-i18n="see.device.part">Your devices</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.device.can">Everything you back up, and your phrase only when you type it</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.device.cannot">Another member's files</span></td></tr>
+                        <tr><th data-i18n="see.servers.part">Other members' storage servers</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.servers.can">Encrypted pieces, their sizes, your member key, when you store</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.servers.cannot">File names, folders or contents; change a piece without it being noticed</span></td></tr>
+                        <tr><th data-i18n="see.hub.part">A hub</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.hub.can">Device keys, IP addresses, which devices are online, sizes and timing</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.hub.cannot">Your files, their names, or any key that opens them</span></td></tr>
+                        <tr><th data-i18n="see.maint.part">The maintainer</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.maint.can">The public list of members and storage servers, and the signature that admits them</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.maint.cannot">Read your data, install software on your devices, or delete anything within the grace period</span></td></tr>
                     </tbody>
                 </table>
             </div>
@@ -1034,10 +1153,10 @@ restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
                     </div>
                     <p data-i18n="joinp.s1.desc">One line installs the agent on your laptop and opens its page; the page creates your identity and links to the join form filled in. The phrase is shown once; write it down. The network is built in: nothing to paste.</p>
                     <pre><code># macOS and Linux
-curl -fsSL https://redundanet.com/install.sh | sh
+curl -fsSL https://redundanet.com/<wbr>install.sh | sh
 
 # Windows, in PowerShell
-irm https://redundanet.com/install.ps1 | iex</code></pre>
+irm https://redundanet.com/<wbr>install.ps1 | iex</code></pre>
                 </div>
 
                 <div class="join-step">
@@ -1090,7 +1209,7 @@ irm https://redundanet.com/install.ps1 | iex</code></pre>
                 </div>
                 <div class="info-item">
                     <h4><svg class="ico" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/></svg> <span data-i18n="info.docs.title">Documentation</span></h4>
-                    <p data-i18n="info.docs.desc">Install, join, backups, the S3 interface, configuration, operators, security, architecture, every command and the FAQ, as Markdown in the repository.</p>
+                    <p data-i18n="info.docs.desc">Install, join, backups, the S3 interface, Kubernetes, configuration, operators, security, architecture, every command and the FAQ, as Markdown in the repository.</p>
                     <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" class="btn btn-secondary" data-i18n="info.docs.btn">Docs index &#8594;</a>
                 </div>
                 <div class="info-item">

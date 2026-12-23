@@ -4,7 +4,7 @@ RedundaNet 3 as it runs today. The design is [RFC 0001](../rfcs/0001-redundanet-
 
 ## One binary, three modes
 
-`redundanet` is one static Go binary with no cgo. It runs as the **agent** on every member device (client role, storage role, or both), as the **hub** on a server, and as the **CLI**, which talks to the local agent's API. Everything a device does happens inside the one agent process: there are no containers and no external daemons. On a node that still has the RedundaNet 2 Docker stack the agent runs on the host beside it, on the host's network, and never talks to it.
+`redundanet` is one static Go binary with no cgo. It runs as the **agent** on every member device (client role, storage role, or both), as the **hub** on a server, and as the **CLI**, which talks to the local agent's API. Everything a device does happens inside the one agent process: there are no containers and no external daemons. The one place the agent runs in a container is a Kubernetes pod, from an image that holds the same binary and nothing else, beside a program that stores to S3 ([kubernetes.md](kubernetes.md)). On a node that still has the RedundaNet 2 Docker stack the agent runs on the host beside it, on the host's network, and never talks to it.
 
 ## The pieces
 

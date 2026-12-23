@@ -658,6 +658,28 @@ func asError(e *apiError) error {
 	return errors.New(e.Message)
 }
 
+// Make makes an empty bucket, for a tool that stores to a bucket and
+// does not make one. A bucket of that name that is there already is left
+// as it is, and made says which it was. A name this device is attached
+// to is there, as a request to the interface is told.
+func (s *Service) Make(ctx context.Context, name string) (made bool, err error) {
+	g, _ := s.running()
+	if g == nil {
+		return false, ErrOff
+	}
+	if !IsBucketName(name) {
+		return false, errors.New("a bucket's name is 3 to 63 lower-case letters, digits, dots and hyphens, beginning and ending with a letter or a digit")
+	}
+	if s.keeperOf(name) != nil {
+		return false, nil
+	}
+	e := g.MakeBucket(ctx, name)
+	if e != nil && e.Code == "BucketAlreadyOwnedByYou" {
+		return false, nil
+	}
+	return e == nil, asError(e)
+}
+
 // Copy makes a new bucket that is another bucket as it is now, or as it
 // was at an earlier state, or a bucket of another device of the member
 // (taking it over). No bytes move.

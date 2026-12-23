@@ -20,6 +20,7 @@ type S3 interface {
 	Keys(renew bool) (s3.Keys, error)
 	Status(ctx context.Context) *s3.Status
 	History(ctx context.Context, bucket string, days int) (*s3.History, error)
+	Make(ctx context.Context, bucket string) (made bool, err error)
 	Copy(ctx context.Context, bucket, name, at string, device identity.Key) error
 	SetBack(ctx context.Context, bucket, at string) error
 	// A bucket shared by the member's devices (RFC 0004).
@@ -153,6 +154,24 @@ func (s *Server) apiS3History(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, h)
+}
+
+func (s *Server) apiS3Make(w http.ResponseWriter, r *http.Request) {
+	if !s.needS3(w, r) {
+		return
+	}
+	var in struct {
+		Bucket string `json:"bucket"`
+	}
+	if !s3Input(w, r, &in) {
+		return
+	}
+	made, err := s.s3().Make(r.Context(), in.Bucket)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]bool{"made": made})
 }
 
 func (s *Server) apiS3Copy(w http.ResponseWriter, r *http.Request) {
@@ -369,6 +388,16 @@ func (c *Client) S3History(ctx context.Context, bucket string, days int) (*s3.Hi
 
 // S3Copy makes the bucket name from a bucket: as it is, as it was at a
 // state, or from another device of the member.
+// S3Make makes an empty bucket. made is false when a bucket of that
+// name was there already.
+func (c *Client) S3Make(ctx context.Context, bucket string) (made bool, err error) {
+	var out struct {
+		Made bool `json:"made"`
+	}
+	err = c.doJSON(ctx, http.MethodPost, "/api/s3/make", map[string]string{"bucket": bucket}, &out)
+	return out.Made, err
+}
+
 func (c *Client) S3Copy(ctx context.Context, bucket, name, at, device string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/s3/copy", map[string]string{"bucket": bucket, "name": name, "at": at, "device": device}, nil)
 }

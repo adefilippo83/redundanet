@@ -80,6 +80,14 @@ func (b *buckets) History(_ context.Context, bucket string, days int) (*s3.Histo
 	return &s3.History{Bucket: bucket, Days: 7 + days, States: append([]s3.State{{ID: "2026-12-18T12:00:00.000Z", At: time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC), Keys: 3}}, b.more...)}, nil
 }
 
+func (b *buckets) Make(_ context.Context, bucket string) (bool, error) {
+	b.asked = append(b.asked, "make "+bucket)
+	if !s3.IsBucketName(bucket) {
+		return false, errors.New("a bucket's name is 3 to 63 lower-case letters, digits, dots and hyphens")
+	}
+	return bucket != "restic", nil
+}
+
 func (b *buckets) Copy(_ context.Context, bucket, name, at string, device identity.Key) error {
 	b.asked = append(b.asked, "copy "+bucket+" "+name+" "+at+" "+device.Short())
 	return nil
@@ -200,6 +208,17 @@ func TestTheS3CommandsThroughTheAPI(t *testing.T) {
 	if _, err := c.S3History(ctx, "nobody", 0); err == nil || !strings.Contains(err.Error(), "no bucket of that name") {
 		t.Fatalf("history of a bucket that is not there: %v", err)
 	}
+	// A bucket made for a tool that makes none, one that was there, and
+	// a name that is no bucket's.
+	if made, err := c.S3Make(ctx, "velero"); err != nil || !made {
+		t.Fatalf("a bucket made: %v %v", made, err)
+	}
+	if made, err := c.S3Make(ctx, "restic"); err != nil || made {
+		t.Fatalf("a bucket that was there: %v %v", made, err)
+	}
+	if _, err := c.S3Make(ctx, "No"); err == nil || !strings.Contains(err.Error(), "name") {
+		t.Fatalf("a name that is no bucket's: %v", err)
+	}
 	var dev identity.Key
 	dev[0], dev[1] = 7, 9
 	if err := c.S3Copy(ctx, "restic", "copy", "2026-12-18T12:00:00.000Z", dev.String()); err != nil {
@@ -241,7 +260,7 @@ func TestTheS3CommandsThroughTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var none identity.Key
-	want := []string{"status", "status", "on 127.0.0.1:4472", "on ", "key", "key new", "history restic", "history restic days", "history nobody",
+	want := []string{"status", "status", "on 127.0.0.1:4472", "on ", "key", "key new", "history restic", "history restic days", "history nobody", "make velero", "make restic", "make No",
 		"copy restic copy 2026-12-18T12:00:00.000Z " + dev.Short(), "set-back restic 2026-12-18T12:00:00.000Z",
 		"share restic", "share restic " + dev.Short(), "share nobody", "unshare restic", "attach restic " + dev.Short(), "attach restic " + none.Short(), "detach restic", "off"}
 	if strings.Join(fake.asked, "|") != strings.Join(want, "|") {

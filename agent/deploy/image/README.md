@@ -33,7 +33,9 @@ reaches it.
 
 For backing up a namespace there is a chart that writes such a pod, with
 restic in it and a schedule: [deploy/chart](../chart/redundanet-backup/README.md),
-and [kubernetes.md](../../../docs/kubernetes.md) for its use. What
+and [kubernetes.md](../../../docs/kubernetes.md) for its use. For Velero
+there is a patch that puts the agent beside its server:
+[deploy/velero](../velero/README.md). What
 follows is the pod by hand, for any other program.
 
 ```yaml
@@ -96,6 +98,8 @@ it through `AWS_SHARED_CREDENTIALS_FILE` (restic does, tried with 0.20.0)
 and is never given the device's volume: it holds the key pair of the
 pod's port and nothing of the member. The file is the agent's user's, so
 the tool runs as that user or as root. restic makes its bucket at `init`;
+for a tool that expects its bucket to be there, `redundanet s3 make NAME`
+in the agent's container makes it (from 3.0.81).
 [s3.md](../../../docs/s3.md) says what the interface answers.
 
 The volume has to be writable by user 65532. `fsGroup` sees to that on

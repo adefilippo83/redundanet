@@ -260,6 +260,13 @@ service account's token is in the `kubectl` container alone and reads
 only; the agent and `kubectl` are sidecar containers so that restic is
 stopped before them.
 
+`agent/deploy/velero` is a patch that puts the agent beside Velero's
+server, for Velero's backups of a cluster's objects (`docs/kubernetes.md`,
+"With Velero", tried the same way). The agent runs there as the user of
+Velero's image, because the S3 key file is for its owner alone, and Velero
+is given no Secret with the key pair. Velero's volume data, which runs in
+pods Velero makes itself, is not built.
+
 ## Conventions
 
 - Go 1.27 or later, no cgo. CI runs `gofmt -l`, `go vet`, `go test -race`

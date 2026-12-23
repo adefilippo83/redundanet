@@ -60,6 +60,8 @@ an image of the binary alone is built from each stable release, and
 `redundanet pod` is what it starts ([deploy/image](deploy/image/README.md)).
 A Helm chart puts that image in a pod with restic, to back up a namespace
 of a cluster ([deploy/chart](deploy/chart/redundanet-backup/README.md)).
+A patch puts it beside Velero's server, for Velero's backups of a
+cluster's objects ([deploy/velero](deploy/velero/README.md)).
 
 ## Running it today
 
