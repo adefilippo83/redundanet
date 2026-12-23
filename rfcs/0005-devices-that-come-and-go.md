@@ -4,7 +4,7 @@ A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside, and so does
 every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is built and was tried with a build of it; its exit, which takes released agents, is not run. No command makes a seat, and no agent runs as one
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. No command makes a seat, and no agent runs as one
 - Version: 3
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
@@ -241,12 +241,57 @@ object of version 2 read by a device of the member; such an object
 repaired by a storage node at the hub's word, with no key. Each rule was
 taken out in turn, and each time a test failed.
 
-Not tried, of step 3: released agents, which is its exit. Several
-machines. A device of the member reading a seat's object with the agent's
-own commands, which need a network that was joined: the trial ran from a
-manifest file, and the tests read one. A revocation that a seat hands to
-a hub, which the tests cover: a hub that runs from a manifest file keeps
-none.
+Not tried in that trial: released agents and several machines, which are
+step 3's exit, below. A device of the member reading a seat's object with
+the agent's own commands, which need a network that was joined: the trial
+ran from a manifest file, and the tests read one. A revocation that a
+seat hands to a hub, which the tests cover: a hub that runs from a
+manifest file keeps none.
+
+### Step 3's exit, with released binaries
+
+The same day, after 3.0.83 was released. First the same network on one
+machine's loopback, from the released binaries of 3.0.83 and 3.0.82,
+each checked against the signed index: a hub, two storage servers and the
+member's device on 3.0.83, a hub and a storage server on 3.0.82. The tool
+of the trial, built from the tag of 3.0.83, made the seat again and asked
+for everything, as the seat and as a device of the member that is no
+seat.
+
+| Asked by the seat | Answered |
+| --- | --- |
+| A channel to the hub on 3.0.83 | Up. The hub's page lists the other device, which sent the same report, and not the seat. |
+| A channel to the hub on 3.0.82 | Refused: "bad certificate". |
+| The two storage servers on 3.0.83: the four requests a seat may make | Taken, each: a share of an object of version 2 that it signed stored, found and read, and a share of an object of its member read. |
+| The same servers: the eight other requests | Refused, each, in the words of the table above. |
+| The storage server on 3.0.82 | No session. |
+| The device of its member, on 3.0.83: its status, and something to start | Refused, each. |
+| The same device: the listing of a bucket shared with every device | Answered as for a bucket that is not there. The other device was given the listing. |
+
+The device that is no seat was given each, or was refused for a reason
+that is not the role, as before.
+
+Then on a test network that was joined, whose storage servers are on
+another machine and update themselves. The tool made a seat for a member
+of that network from the member's phrase, which is a trial's, and ran
+from a laptop. It reached the storage servers through a hub's relay. At
+its first run, seventeen minutes after the release, one of the four had
+taken 3.0.83; the three others followed at their next hourly look.
+
+| Asked by the seat | Answered |
+| --- | --- |
+| The storage server that had taken 3.0.83 | Held to the list, request by request: the four taken, the eight refused in the same words. |
+| The three storage servers still on 3.0.82, and a device of its member on 3.0.82 | No session, each. |
+| The four servers 37 minutes later, all on 3.0.83 | Held to the list, each, the same. |
+| The device of its member, by then on 3.0.83: its status, and something to start | Refused, each. The device that is no seat was given the status. |
+| All of it once more with the seat's channels to the hubs on TCP | The same, every answer. |
+
+Not tried, of step 3. A device of the member reading a seat's object with
+the agent's own commands: an object comes into a bucket through the
+device that keeps it, which is step 4. A seat that an agent made: no
+agent makes one yet, so the certificate came from the tool and the device
+behind it was the tool. A device of the member on Windows asked by a
+seat: the tests run there, and no trial did.
 
 ## What binds the design
 
@@ -733,14 +778,15 @@ Each ends with something that runs.
    build of it: "Step 2, with no script", above. Exit, with released
    binaries on a test cluster: met the same day, "Step 2's exit, with
    released binaries", above.
-3. **The network knows a seat.** Built. The role, and the list a seat is
-   held to, on storage servers, hubs and devices; version 2 of the
-   descriptor, read by every agent. No command makes a seat, and an agent
-   does not start on a seat's identity. Tried on 23 December 2026 with a
-   build of it: "A seat held to its list", above. Exit, not run: on a
+3. **The network knows a seat.** Released in 3.0.83. The role, and the
+   list a seat is held to, on storage servers, hubs and devices; version
+   2 of the descriptor, read by every agent. No command makes a seat, and
+   an agent does not start on a seat's identity. Tried on 23 December
+   2026 with a build of it: "A seat held to its list", above. Exit: on a
    test network of released agents, a certificate with the role, made for
    the test, is held to the list by every server, hub and device, request
-   by request; an agent of the release before refuses it whole.
+   by request; an agent of the release before refuses it whole. Met the
+   same day: "Step 3's exit, with released binaries", above.
 4. **Seats.** `seats make`, `lend`, `end`, `revoke`, `identity take`,
    `pod --seat-file`, `pod --seats`, and the agent that runs as a seat.
    Exit, with released binaries and the keeping device on another
