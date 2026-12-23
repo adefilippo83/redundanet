@@ -80,7 +80,7 @@ func (d *s3Devices) showAll(keys []string) string {
 }
 
 func runS3(args []string) error {
-	const subs = "on, off, status, key, make, history, copy, set-back, share, unshare, attach, detach"
+	const subs = "on, off, status, ready, key, make, history, copy, set-back, share, unshare, attach, detach"
 	if len(args) == 0 {
 		return errors.New("s3: a subcommand is needed: " + subs)
 	}
@@ -103,6 +103,12 @@ func runS3(args []string) error {
 	device := new(string)
 	if len(devices) == 1 {
 		*device = devices[0]
+	}
+	if args[0] == "ready" {
+		if len(pos) != 0 {
+			return errors.New("usage: s3 ready")
+		}
+		return s3Ready(*dir)
 	}
 	c, err := localClient(*dir)
 	if err != nil {
@@ -181,6 +187,16 @@ func runS3(args []string) error {
 		}
 		if st.CleanupWaits {
 			fmt.Println("The last cleanup refused to delete so large a share of what you store. If a large bucket was deleted, that is right: redundanet backup cleanup --force")
+		}
+		if len(st.Awaited) > 0 {
+			fmt.Println("buckets the agent was started to attach to by itself (--s3-attach) and has not attached to yet; a tool that asks for one is told to ask again (503):")
+		}
+		for _, a := range st.Awaited {
+			why := a.Why
+			if why == "" {
+				why = "the device that keeps it is being looked for"
+			}
+			fmt.Printf("  %-24s %s\n", a.Bucket, why)
 		}
 		if len(st.Shared)+len(st.Attached) == 0 {
 			return nil
@@ -365,6 +381,30 @@ func runS3(args []string) error {
 		return nil
 	}
 	return fmt.Errorf("s3: unknown subcommand %q; there are: %s", args[0], subs)
+}
+
+// s3Ready is `redundanet s3 ready`: it ends with 0 when a program beside
+// the agent may start, and otherwise with 1 and one line that says what
+// is in the way, the first thing only. It is what a startup probe runs,
+// or a script that waits: it asks once and waits for nothing, and
+// whatever asks, asks again. An agent that is not running, and one that
+// does not answer, are not ready. The line names no bucket.
+func s3Ready(dir string) error {
+	c, err := localClient(dir)
+	if err != nil {
+		return fmt.Errorf("not ready: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := c.S3Ready(ctx)
+	if err != nil {
+		return fmt.Errorf("not ready: the agent did not say: %w", err)
+	}
+	if !r.Ready {
+		return errors.New("not ready: " + r.Missing)
+	}
+	fmt.Println("ready")
+	return nil
 }
 
 func when(t time.Time) string {

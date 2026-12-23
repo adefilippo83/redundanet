@@ -167,7 +167,10 @@ words under the key `phrase`:
 The file is read once, by a volume that has no identity, and makes the
 pod one more device of the phrase's member. It is not read again, so the
 Secret can be deleted once the pod runs (`optional: true` lets the pod
-start without it). Whoever can read that Secret while it is there can
+start without it). A pod that has no identity and finds no file there
+waits for it and does not end (from 3.0.82): it goes on when the Secret
+is made, or when the device is given its identity from a terminal in the
+container. Whoever can read that Secret while it is there can
 read everything the member has stored: keep it for as short a time as
 the cluster allows.
 

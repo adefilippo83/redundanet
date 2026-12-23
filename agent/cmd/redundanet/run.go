@@ -552,12 +552,29 @@ func runAgent(args []string) error {
 	noRemote := fs.Bool("no-remote", false, "do not answer the member's other devices: no status, no action from afar and no bucket kept for them")
 	s3On := fs.Bool("s3", false, "turn the S3 interface on at start, as `redundanet s3 on` does: for a device set up by its command line, such as a container")
 	s3Credentials := fs.String("s3-credentials", "", "also write the S3 key pair to this `file`, as an AWS credentials file for the owner alone: for a program of this machine that is not given the data directory")
+	var s3Attach words
+	fs.Var(&s3Attach, "s3-attach", "attach at start to this `bucket`, which another device of yours keeps and shares, and keep to it: for a device nobody types at, such as a container that lives for an hour. Until it is attached a tool that asks for it is told to ask again, and `redundanet s3 ready` says no. BUCKET=DEVICE names the device that keeps it by its key; the flag again for another bucket")
 	probation := fs.Bool("probation", false, "run as an update candidate: report on stdout when healthy, for the supervising agent")
 	probationPeers := fs.String("probation-peers", "", "device keys the previous agent had sessions with; the candidate passes when it reaches them: all, or after 30 s at least half of all and at least half of the storage devices among them")
 	trialDay := fs.Duration("trial-day", 0, trialDayUsage)
 	verbose := fs.Bool("v", false, "debug logging")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	// The buckets to attach to at start: a name that cannot be one is a
+	// mistake of the command line, and is said before anything starts.
+	var attachAtStart []s3.AutoAttach
+	for _, word := range s3Attach {
+		a, err := s3.ParseAutoAttach(word)
+		if err != nil {
+			return err
+		}
+		for _, have := range attachAtStart {
+			if have.Bucket == a.Bucket {
+				return errors.New("--s3-attach names a bucket once")
+			}
+		}
+		attachAtStart = append(attachAtStart, a)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -856,7 +873,7 @@ func runAgent(args []string) error {
 			// asks the one that keeps a bucket, and whether it answers
 			// the others at all.
 			Ask: askKeeper(client), NoRemote: *noRemote,
-			Credentials: *s3Credentials,
+			Credentials: *s3Credentials, AttachAtStart: attachAtStart,
 			Budget: func(ctx context.Context) error {
 				if runner == nil {
 					return nil
@@ -1060,8 +1077,8 @@ func runAgent(args []string) error {
 		// It answers the member's other devices about the buckets it
 		// shares with them, and about no other.
 		answers.keep(buckets.Kept)
-	} else if *s3On {
-		rc.log.Error("the S3 interface is not turned on at start (--s3): its settings did not read")
+	} else if *s3On || len(attachAtStart) > 0 {
+		rc.log.Error("the S3 interface is not turned on at start (--s3) and attaches to no bucket (--s3-attach): its settings did not read")
 	}
 	answers.set(func() ([]byte, error) {
 		s := rc.snapshot(current(), getU(), worker)

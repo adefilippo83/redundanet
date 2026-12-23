@@ -112,6 +112,7 @@ type shareNet struct {
 	away    map[identity.Key]bool
 	old     map[identity.Key]bool
 	refuses map[identity.Key]bool
+	silent  map[identity.Key]bool // takes a question and never answers it
 }
 
 // sharer is one of the devices: its service, and a client that signs for
@@ -159,9 +160,12 @@ func (n *shareNet) ask(from identity.Key) func(context.Context, identity.Key, []
 	m, _ := ids()
 	return func(ctx context.Context, to identity.Key, raw []byte) ([]byte, error) {
 		n.mu.Lock()
-		s, away, old, refuses := n.svc[to], n.away[to], n.old[to], n.refuses[to]
+		s, away, old, refuses, silent := n.svc[to], n.away[to], n.old[to], n.refuses[to], n.silent[to]
 		n.mu.Unlock()
 		switch {
+		case silent:
+			<-ctx.Done()
+			return nil, ctx.Err()
 		case old:
 			return nil, ErrNotOffered
 		case refuses:

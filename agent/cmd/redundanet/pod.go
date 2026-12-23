@@ -29,7 +29,9 @@ import (
 //     start, the operator keys of the day it was written.
 //   - The identity, where nobody types: --phrase-file FILE makes this
 //     device one more device of the member whose phrase the file holds,
-//     once, when the volume has no identity. Without it the agent waits,
+//     once, when the volume has no identity. While that file is not
+//     there the container waits for it (podAwaitPhrase), and does not
+//     end. Without the flag the agent waits,
 //     as it does on a laptop, for `redundanet identity pair` or `identity
 //     init --from-phrase` run in the container from a terminal: a pairing
 //     code is shown there and not in the log, which more people read.
@@ -79,8 +81,14 @@ func runPod(args []string) error {
 	}
 	if _, err := os.Stat(identityPath(d)); errors.Is(err, os.ErrNotExist) {
 		if p.phraseFile != "" {
-			if err := podIdentity(d, network, p.phraseFile, lg); err != nil {
+			made, err := podAwaitPhrase(d, p.phraseFile, lg)
+			if err != nil {
 				return err
+			}
+			if !made {
+				if err := podIdentity(d, network, p.phraseFile, lg); err != nil {
+					return err
+				}
 			}
 		} else {
 			const how = "this device has no identity yet, and the agent waits for one. From a terminal, in this container: `redundanet identity pair` shows a code for a device of yours that has its identity, and `redundanet identity init --from-phrase` asks for your phrase"
@@ -196,6 +204,45 @@ func podJoin(d, text string, lg *slog.Logger) error {
 	}
 	lg.Info("joined the network", "network", st.Network, "revision", st.Revision, "members", st.Members, "hubs", st.Hubs)
 	return nil
+}
+
+// podPhraseEvery is how often a container that waits for its phrase
+// file looks again.
+var podPhraseEvery = 2 * time.Second
+
+// podAwaitPhrase waits while the device has no identity and the phrase
+// file is not there, and says which of the two came: made is true when
+// the device was given its identity another way meanwhile. A container
+// that ended here instead would be started again and again, and that is
+// the state of a device restored without its phrase: the Secret that
+// held it was deleted after the first start, as it should be. The file
+// is looked for again because a cluster puts a Secret made later into a
+// volume that is already mounted.
+func podAwaitPhrase(d, file string, lg *slog.Logger) (made bool, err error) {
+	for said := false; ; {
+		if _, err := os.Stat(identityPath(d)); err == nil {
+			return true, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+		if _, err := os.Stat(file); err == nil {
+			return false, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			// A file that is there and does not read is a mistake to
+			// say, and no state to wait in.
+			return false, nil
+		}
+		if !said {
+			said = true
+			const how = "this device has no identity, and the phrase file is not there: the container waits for the file, or for an identity given from a terminal in this container, where `redundanet identity pair` shows a code for a device of yours that has its identity and `redundanet identity init --from-phrase` asks for your phrase. The agent is not running meanwhile"
+			if host, err := os.Hostname(); err == nil && os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+				lg.Warn(how, "file", file, "kubernetes", "kubectl exec -it "+host+" -c CONTAINER -- redundanet identity pair")
+			} else {
+				lg.Warn(how, "file", file)
+			}
+		}
+		time.Sleep(podPhraseEvery)
+	}
 }
 
 // podIdentity makes this device one more device of the member whose

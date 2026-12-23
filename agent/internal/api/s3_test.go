@@ -29,6 +29,12 @@ type buckets struct {
 	left       []identity.Key      // who a bucket is still shared with after an unshare
 	answers    bool                // the device attached to answers: no warning
 	which      error               // what an attach that names no device is refused with
+	missing    string              // what is in the way of a program beside the agent
+}
+
+func (b *buckets) Ready(context.Context) *s3.Ready {
+	b.asked = append(b.asked, "ready")
+	return &s3.Ready{Ready: b.missing == "", Missing: b.missing}
 }
 
 func (b *buckets) On(addr string) (string, s3.Keys, error) {
@@ -149,13 +155,18 @@ func TestTheS3CommandsThroughTheAPI(t *testing.T) {
 	if b, _ := io.ReadAll(r.Body); r.StatusCode != http.StatusNotImplemented || !strings.Contains(string(b), "no S3 interface") {
 		t.Fatalf("without an interface: %d %s", r.StatusCode, b)
 	}
+	// The question whether a program beside the agent may start is
+	// answered all the same, with a no.
+	if rd, err := NewClient(h.srv.Addr(), h.token).S3Ready(context.Background()); err != nil || rd.Ready || !strings.Contains(rd.Missing, "no S3 interface") {
+		t.Fatalf("ready without an interface: %+v %v", rd, err)
+	}
 	fake := &buckets{keys: s3.Keys{Access: "RNOLD", Secret: "old secret"}}
 	rt := *h.srv.rt()
 	rt.S3 = fake
 	h.srv.Attach(rt)
 
 	// No token, no answer, on every one of them.
-	for _, route := range []string{"GET /api/s3/status", "POST /api/s3/on", "POST /api/s3/off", "POST /api/s3/key", "GET /api/s3/history?bucket=restic", "POST /api/s3/history", "POST /api/s3/copy", "POST /api/s3/set-back",
+	for _, route := range []string{"GET /api/s3/status", "GET /api/s3/ready", "POST /api/s3/on", "POST /api/s3/off", "POST /api/s3/key", "GET /api/s3/history?bucket=restic", "POST /api/s3/history", "POST /api/s3/copy", "POST /api/s3/set-back",
 		"POST /api/s3/share", "POST /api/s3/unshare", "POST /api/s3/attach", "POST /api/s3/detach"} {
 		method, path, _ := strings.Cut(route, " ")
 		if r := h.req(method, path, nil, ""); r.StatusCode != http.StatusUnauthorized {
@@ -182,6 +193,14 @@ func TestTheS3CommandsThroughTheAPI(t *testing.T) {
 	if err != nil || st.On || len(st.Buckets) != 1 || st.Buckets[0].Name != "restic" || st.Waiting != 2 {
 		t.Fatalf("status: %+v %v", st, err)
 	}
+	if rd, err := c.S3Ready(ctx); err != nil || !rd.Ready || rd.Missing != "" {
+		t.Fatalf("ready: %+v %v", rd, err)
+	}
+	fake.missing = "the S3 interface is off"
+	if rd, err := c.S3Ready(ctx); err != nil || rd.Ready || rd.Missing != "the S3 interface is off" {
+		t.Fatalf("not ready: %+v %v", rd, err)
+	}
+	fake.missing = ""
 	on, err := c.S3On(ctx, "127.0.0.1:4472")
 	if err != nil || on.Addr != "127.0.0.1:4472" || on.AccessKey != "RNOLD" || on.SecretKey != "old secret" {
 		t.Fatalf("on: %+v %v", on, err)
@@ -260,7 +279,7 @@ func TestTheS3CommandsThroughTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var none identity.Key
-	want := []string{"status", "status", "on 127.0.0.1:4472", "on ", "key", "key new", "history restic", "history restic days", "history nobody", "make velero", "make restic", "make No",
+	want := []string{"status", "status", "ready", "ready", "on 127.0.0.1:4472", "on ", "key", "key new", "history restic", "history restic days", "history nobody", "make velero", "make restic", "make No",
 		"copy restic copy 2026-12-18T12:00:00.000Z " + dev.Short(), "set-back restic 2026-12-18T12:00:00.000Z",
 		"share restic", "share restic " + dev.Short(), "share nobody", "unshare restic", "attach restic " + dev.Short(), "attach restic " + none.Short(), "detach restic", "off"}
 	if strings.Join(fake.asked, "|") != strings.Join(want, "|") {

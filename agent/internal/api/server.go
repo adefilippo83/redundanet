@@ -336,6 +336,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /api/restore/browse", s.apiRestoreBrowse)
 	mux.HandleFunc("POST /api/restore/start", s.apiRestoreStart)
 	mux.HandleFunc("GET /api/s3/status", s.apiS3Status)
+	mux.HandleFunc("GET /api/s3/ready", s.apiS3Ready)
 	mux.HandleFunc("POST /api/s3/on", s.apiS3On)
 	mux.HandleFunc("POST /api/s3/off", s.apiS3Off)
 	mux.HandleFunc("POST /api/s3/key", s.apiS3Key)
