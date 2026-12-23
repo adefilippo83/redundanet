@@ -291,6 +291,12 @@ pods Velero makes itself, is not built.
   token, the job that opens the pull request takes only the manifest from
   them, and the job that reports the `validate` check runs nothing but
   `actions/github-script`. Keep that split.
+- `scripts/sign.sh` approves a pull request only when somebody else
+  opened it, only at the commit that run pushed, and only when it changes
+  no file but the ones that run signed (`approve`): the index and its
+  signature, or the manifest, its signature and the pair kept under the
+  revision's number. That list is never widened. A pull request that
+  changes anything else is read and approved by a person.
 - Docs describe what the code DOES, not what it should do. When behavior and
   docs disagree, fixing the drift is part of the change.
 - The agent's page (`agent/internal/api`) is in the website's ten languages: a text added to `locales/en.json` is added to the nine others in the same change (`TestDictionaries` fails otherwise), and the page takes no inline style or script (its content policy forbids them).
