@@ -112,7 +112,8 @@ type shareNet struct {
 	away    map[identity.Key]bool
 	old     map[identity.Key]bool
 	refuses map[identity.Key]bool
-	silent  map[identity.Key]bool // takes a question and never answers it
+	silent  map[identity.Key]bool                        // takes a question and never answers it
+	certs   map[identity.Key]*identity.SignedCertificate // a device that asks with its certificate: a seat
 }
 
 // sharer is one of the devices: its service, and a client that signs for
@@ -161,6 +162,7 @@ func (n *shareNet) ask(from identity.Key) func(context.Context, identity.Key, []
 	return func(ctx context.Context, to identity.Key, raw []byte) ([]byte, error) {
 		n.mu.Lock()
 		s, away, old, refuses, silent := n.svc[to], n.away[to], n.old[to], n.refuses[to], n.silent[to]
+		cert := n.certs[from]
 		n.mu.Unlock()
 		switch {
 		case silent:
@@ -176,7 +178,7 @@ func (n *shareNet) ask(from identity.Key) func(context.Context, identity.Key, []
 		remote := &shareproto.Remote{Member: m, Bucket: func(ctx context.Context, peer identity.Peer, ask []byte) ([]byte, error) {
 			return s.Kept(ctx, peer, ask)
 		}}
-		c := shareproto.NewClient(shareproto.LocalOpener(identity.Peer{Device: from, Member: m}, shareproto.Serve(nil, remote, n.log)))
+		c := shareproto.NewClient(shareproto.LocalOpener(identity.Peer{Device: from, Member: m, Certificate: cert}, shareproto.Serve(nil, remote, n.log)))
 		return c.Bucket(ctx, to, raw)
 	}
 }
@@ -217,7 +219,9 @@ func (d *sharer) up() {
 	if d.change != nil {
 		d.change(&cfg)
 	}
-	cfg.Head = head.New(head.Config{Engine: cfg.Engine, Member: m, Device: d.key, Log: n.log})
+	if cfg.Keeper.IsZero() {
+		cfg.Head = head.New(head.Config{Engine: cfg.Engine, Member: m, Device: d.key, Log: n.log})
+	}
 	s, err := NewService(cfg)
 	if err != nil {
 		t.Fatal(err)

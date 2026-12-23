@@ -53,10 +53,13 @@ import (
 // then these commands are for the first tests on real machines.
 
 type runtimeConfig struct {
-	state   *identity.State
-	tlsID   *identity.TLSIdentity
-	device  identity.Key
-	member  *membership.Membership // nil when running from a manifest file
+	state  *identity.State
+	tlsID  *identity.TLSIdentity
+	device identity.Key
+	member *membership.Membership // nil when running from a manifest file
+	// keeper is the device that made the seat this device runs on (RFC
+	// 0005), and the zero key on a device that is no seat.
+	keeper  identity.Key
 	allow   identity.Allow
 	current func() *manifest.Manifest
 	log     *slog.Logger
@@ -126,16 +129,29 @@ func (rc *runtimeConfig) snapshot(ep *transport.Endpoint, u *update.Updater, w *
 	return s
 }
 
-// noSeat refuses to run an agent or a hub on a seat's identity (RFC
-// 0005). This agent knows a seat when one asks it something, and holds it
-// to its list; it does not run as one. An agent that did, with all an
-// agent does, would be refused most of it by every storage server and
-// hub, one request at a time.
+// noSeat refuses to run a hub, or a command that speaks as a device of
+// the member with all a device may ask, on a seat's identity (RFC 0005).
+// A seat runs an agent, which keeps to the seat's list (seatAgent), and
+// nothing else: a hub's certificate is no seat's.
 func noSeat(st *identity.State) error {
 	if st.Certificate.Seat() {
-		return errors.New("this device's certificate is a seat's, and this version of the agent does not run as a seat")
+		return errors.New("this device's certificate is a seat's: a seat runs the agent, for the S3 interface beside a program, and nothing else")
 	}
 	return nil
+}
+
+// seatKeeper reads, for a device whose certificate is a seat's, the
+// device that made the seat, and holds the identity file to what a seat
+// is: it has no secret of the member. For any other device it is the
+// zero key.
+func seatKeeper(d string, st *identity.State) (identity.Key, error) {
+	if !st.Certificate.Seat() {
+		return identity.Key{}, nil
+	}
+	if st.MemberSecret != (identity.MemberSecret{}) {
+		return identity.Key{}, errors.New("this device's certificate is a seat's, and its identity file holds a secret of the member: a seat holds no key of the member, and the agent does not start on this file")
+	}
+	return seat.Keeper(d, st)
 }
 
 // loadRuntime builds what agent and hub share. With a descriptor in the
@@ -155,7 +171,8 @@ func loadRuntime(ctx context.Context, dir, network, mPath, sigPath string, verbo
 	if err != nil {
 		return nil, err
 	}
-	if err := noSeat(st); err != nil {
+	keeper, err := seatKeeper(d, st)
+	if err != nil {
 		return nil, err
 	}
 	dev, err := st.Device()
@@ -172,7 +189,7 @@ func loadRuntime(ctx context.Context, dir, network, mPath, sigPath string, verbo
 	}
 	ring := logbuf.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}), 500)
 	lg := slog.New(ring)
-	rc := &runtimeConfig{state: st, tlsID: tlsID, device: dev.ID(), log: lg, logs: ring, dataDir: d, started: time.Now()}
+	rc := &runtimeConfig{state: st, tlsID: tlsID, device: dev.ID(), log: lg, logs: ring, dataDir: d, started: time.Now(), keeper: keeper}
 
 	if mPath == "" {
 		m, err := openMembership(ctx, d, network, onApply)
@@ -239,6 +256,9 @@ func runHub(args []string) error {
 	defer stop()
 	rc, err := loadRuntime(ctx, *dir, *network, *mPath, *sigPath, *verbose, nil)
 	if err != nil {
+		return err
+	}
+	if err := noSeat(rc.state); err != nil {
 		return err
 	}
 	if err := checkTrialDay(*trialDay, rc.state.Network, rc.log); err != nil {
@@ -635,6 +655,17 @@ func runAgent(args []string) error {
 	if err := checkTrialDay(*trialDay, rc.state.Network, rc.log); err != nil {
 		return err
 	}
+	// An agent on a seat (RFC 0005) is the S3 interface beside a program
+	// and nothing else. It keeps no bucket and no backup, writes no
+	// root, runs no cleanup and no restore test, answers none of the
+	// member's devices, lends no seat, tells a hub nothing and is no
+	// storage node: each of those is left out below where isSeat says
+	// so, and the storage servers and hubs would refuse it each anyway.
+	isSeat := !rc.keeper.IsZero()
+	if isSeat {
+		rc.log.Info("this device runs on a seat: it holds no key of the member, keeps no bucket and no backup, and reads and writes the buckets its seat was lent with",
+			"device", rc.device.Short(), "made_by", rc.keeper.Short())
+	}
 	var (
 		uMu sync.Mutex
 		u   *update.Updater
@@ -685,7 +716,7 @@ func runAgent(args []string) error {
 	// three actions of remoteAct, unless --no-remote.
 	answers := &remoteAnswers{}
 	var remote *shareproto.Remote
-	if !*noRemote {
+	if !*noRemote && !isSeat {
 		remote = answers.handler(rc.state.Member)
 	}
 	var storageServer *shareproto.Server
@@ -723,7 +754,7 @@ func runAgent(args []string) error {
 	var onStatementAck func(wire.StatementAck)
 	var onVerification func(jobs.Tested)
 	var onBackup func(jobs.Ran)
-	if !*probation {
+	if !*probation && !isSeat {
 		statements := statement.Open(rc.dataDir, rc.device)
 		statementsFor, onStatementAck = statementHooks(statements, rc.log)
 		// A storage device's days: what its scrub did on each, and what
@@ -869,7 +900,15 @@ func runAgent(args []string) error {
 	// A storage node volunteers as a repair worker: it takes the hub's
 	// signed tasks and answers its surplus hints.
 	var worker *repair.Worker
-	if !*probation {
+	if !*probation && isSeat {
+		// The engine with a key of the seat's own, and the interface
+		// with no head: seatAgent is all of a seat's agent that stores.
+		var err error
+		if buckets, err = seatAgent(rc, client, ldb, devKey, spoolDir, current, *s3Credentials, attachAtStart); err != nil {
+			return err
+		}
+	}
+	if !*probation && !isSeat {
 		seats = seat.Open(seat.Config{Dir: rc.dataDir, Self: seat.Self{Network: rc.state.Network, Member: rc.state.Member, Device: rc.device}, Log: rc.log,
 			Guard: func() error {
 				exe, err := os.Executable()
@@ -1054,6 +1093,11 @@ func runAgent(args []string) error {
 		}
 		return cs
 	}
+	// A hub takes no census from a seat, and a seat sends none.
+	toHubs := census
+	if isSeat {
+		toHubs = nil
+	}
 	var wanted []identity.Key
 	for _, c := range strings.Split(*connect+","+*probationPeers, ",") {
 		if c = strings.TrimSpace(c); c != "" {
@@ -1076,7 +1120,7 @@ func runAgent(args []string) error {
 		e, err := transport.Start(ctx, transport.Config{
 			Identity: rc.tlsID, Device: rc.device, Allow: rc.allow, Hubs: hubs, Listen: *listen,
 			UDPPort: udpPort, PortMap: *portMap, RouterAddress: portmap.External, CarrierPCP: portmap.Upstream, TCPOnly: *tcpOnly, LoopbackCandidates: *loopback,
-			OnStream: pacedOnStream, Census: census, ShareCensus: shareCensus(st), OnTask: onTask, OnRelease: onRelease, OnRevocation: onRevocation,
+			OnStream: pacedOnStream, Census: toHubs, ShareCensus: shareCensus(st), OnTask: onTask, OnRelease: onRelease, OnRevocation: onRevocation,
 			Statements: statementsFor, OnStatementAck: onStatementAck, Log: rc.log,
 		})
 		if err != nil {
@@ -1102,7 +1146,9 @@ func runAgent(args []string) error {
 	}
 
 	go keepLog(ctx, rc.dataDir, rc.log)
-	go runner.Run(ctx)
+	if runner != nil {
+		go runner.Run(ctx)
+	}
 	// The S3 interface comes up if the device's settings say it is on. It
 	// does nothing when the agent stops but close its port: the root
 	// carries the changes that wait, and the next start reads them.
@@ -1119,18 +1165,42 @@ func runAgent(args []string) error {
 			}
 		}
 		// It answers the member's other devices about the buckets it
-		// shares with them, and about no other.
-		answers.keep(buckets.Kept)
+		// shares with them, and about no other. A seat answers none.
+		if !isSeat {
+			answers.keep(buckets.Kept)
+		}
 	} else if *s3On || len(attachAtStart) > 0 {
 		rc.log.Error("the S3 interface is not turned on at start (--s3) and attaches to no bucket (--s3-attach): its settings did not read")
 	}
 	answers.set(func() ([]byte, error) {
 		s := rc.snapshot(current(), getU(), worker)
-		js := runner.Status()
-		s.Jobs = &js
+		if runner != nil {
+			js := runner.Status()
+			s.Jobs = &js
+		}
 		return remoteView(s, rc.logs)
-	}, func(action string) error { return remoteAct(action, runner, getU(), rc.log) })
+	}, func(action string) error {
+		if runner == nil {
+			return errors.New("this device runs no jobs")
+		}
+		return remoteAct(action, runner, getU(), rc.log)
+	})
 	viewRemote, actRemote := askRemote(client, rc.device)
+	pair := func(ctx context.Context, code, phrase string, storage bool) (api.Device, error) {
+		return pairFromPage(ctx, rc, code, phrase, storage)
+	}
+	if isSeat {
+		// What a device of the member does with the phrase or asks of
+		// the member's other devices, a seat does not: it holds no
+		// secret to hand a new device, and every device and storage
+		// server refuses it the rest.
+		viewRemote = func(context.Context, string) (*api.RemoteView, error) { return nil, errSeatAsks }
+		actRemote = func(context.Context, string, string) error { return errSeatAsks }
+		revokeAction = func(context.Context, *identity.SignedRevocation) (api.RevokeReport, error) {
+			return api.RevokeReport{}, errSeatAsks
+		}
+		pair = func(context.Context, string, string, bool) (api.Device, error) { return api.Device{}, errSeatAsks }
+	}
 	var seatsCommands api.Seats
 	if seats != nil {
 		seatsCommands = seats
@@ -1139,16 +1209,16 @@ func runAgent(args []string) error {
 		Logs: rc.logs, Jobs: runner, S3: s3Commands, Seats: seatsCommands,
 		Snapshot: func() api.Snapshot {
 			s := rc.snapshot(current(), getU(), worker)
-			js := runner.Status()
-			s.Jobs = &js
+			if runner != nil {
+				js := runner.Status()
+				s.Jobs = &js
+			}
 			return s
 		},
 		Actions: api.Actions{
 			RemoteView: viewRemote, RemoteAct: actRemote,
-			Revoke: revokeAction,
-			PairDevice: func(ctx context.Context, code, phrase string, storage bool) (api.Device, error) {
-				return pairFromPage(ctx, rc, code, phrase, storage)
-			},
+			Revoke:     revokeAction,
+			PairDevice: pair,
 			SetChannel: func(channel string) error {
 				u := getU()
 				if u == nil {
@@ -1745,4 +1815,38 @@ func pairFromPage(ctx context.Context, rc *runtimeConfig, code, phrase string, s
 		return api.Device{}, err
 	}
 	return api.Device{Key: pd.Device, Name: pd.Name, Roles: pd.Roles, PairedAt: pd.PairedAt}, nil
+}
+
+// errSeatAsks is what the commands of a device on a seat say of what a
+// seat does not do.
+var errSeatAsks = errors.New("this device runs on a seat: it holds no key of the member, pairs and revokes no device, and asks the member's other devices nothing but its buckets")
+
+// seatAgent is what an agent on a seat (RFC 0005) stores with: the
+// engine, which makes an object's key from a secret of the seat's own
+// and is given no secret of the member, and the S3 interface with no
+// head, which keeps no bucket and attaches to the device that made the
+// seat. There is no head, no job and no book of seats on a seat, and
+// TestASeatsAgentHasNoHeadAndNoJobs keeps this function to that.
+func seatAgent(rc *runtimeConfig, client *shareproto.Client, ldb *localdb.DB, dev *identity.DeviceKey, spoolDir string, current func() *transport.Endpoint, credentials string, attach []s3.AutoAttach) (*s3.Service, error) {
+	eng, err := engine.New(engine.Config{Network: rc.state.Network, Member: rc.state.Member, Device: dev, Cert: &rc.state.Certificate,
+		Manifest: rc.current, Client: client, DB: ldb, SpoolDir: spoolDir, Log: rc.log,
+		NoPath: func(peer identity.Key) bool {
+			e := current()
+			return e != nil && e.NoPath(peer)
+		},
+		Connected: func(peer identity.Key) bool {
+			e := current()
+			return e != nil && e.Connected(peer)
+		}})
+	if err != nil {
+		return nil, err
+	}
+	buckets, err := s3.NewService(s3.ServiceConfig{DataDir: rc.dataDir, Engine: eng, Keeper: rc.keeper, Member: rc.state.Member, Device: rc.device, Log: rc.log,
+		Ask: askKeeper(client), Credentials: credentials, AttachAtStart: attach})
+	if err != nil {
+		// On a seat the interface is the whole agent: one that does not
+		// start is said at once, where a container's log shows it.
+		return nil, fmt.Errorf("the S3 interface of this seat: %w", err)
+	}
+	return buckets, nil
 }

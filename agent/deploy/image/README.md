@@ -179,6 +179,34 @@ somewhere. Make the member on a machine with a screen (`redundanet
 setup`), and use its phrase or a pairing here. `--phrase-file` makes a
 device with the client role.
 
+## A pod on a seat
+
+From 3.0.84 a pod can run on a seat instead of on the member's phrase
+([docs/s3.md](../../../docs/s3.md#seats-for-devices-that-hold-no-key-of-yours)).
+A seat is made ahead and lent with a bucket by the device that keeps
+the bucket, which is a device of yours outside the pod; the pod holds no
+key of the member, and reads and writes that bucket and nothing else of
+the member's.
+
+```yaml
+        args: ["--seat-file", "/seat/seat", "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", "my-backups"]
+```
+
+`/seat/seat` holds one seat: one line of what `redundanet seats lend`
+wrote. A file of several is refused, since each pod takes a seat of its
+own. A pod that has no identity and finds no file there waits for it. At
+a later start the pod goes on with the seat it took, with the file there
+or not; where the file then holds another seat, the start stops and says
+so, because a device that takes a seat starts with an empty volume.
+`--seat-file` is not given with `--phrase-file` or `--seats`. Nothing of
+the seat is logged.
+
+The program beside the agent names the bucket the seat was lent with
+(`--s3-attach`), and waits with `redundanet s3 ready` as it does beside
+any agent that attaches by itself. It makes no bucket: a seat keeps
+none. The chart in `../chart` does not hand seats out yet: it gives the
+pod the phrase.
+
 ## Another network
 
 The image belongs to the network built into the binary. For another one,

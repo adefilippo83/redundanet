@@ -194,8 +194,33 @@ that chain.
   role. A delete token or a root that a seat signed is refused, whoever
   brings it. The role is read from the certificate of the connection a
   stream came on and from nowhere else
-  (`TestNoPeerIsBuiltWithoutItsCertificate`). An agent does not start
-  on a seat's identity (`noSeat`).
+  (`TestNoPeerIsBuiltWithoutItsCertificate`). A hub does not start on
+  a seat's identity, nor does the `object` command (`noSeat`).
+- **A seat holds no key of the member: not the member secret, and
+  nothing made from it** (RFC 0005). The identity `identity take` and
+  `pod --seat-file` write has none, and an agent that finds a seat's
+  certificate beside one does not start (`seatKeeper`); an engine with
+  a seat's certificate takes none (`engine.New`) and makes an object's
+  key from a secret of the device's own (`object.OwnSecret`). Every
+  line outside `internal/identity` that touches the member secret is
+  on a list (`TestTheMemberSecretIsUsedWhereTheListSays`): a new one
+  says what an agent on a seat does there.
+- **An agent on a seat is the S3 interface and nothing else.**
+  `seatAgent` in `cmd/redundanet` builds what it stores with, and has
+  no head, no job, no book of seats and no member secret in it
+  (`TestASeatsAgentHasNoHeadAndNoJobs`). It keeps no bucket and makes
+  none (`errSeatKeeps`), writes no root, runs no backup, cleanup or
+  restore test, lends, pairs and revokes nothing, answers none of the
+  member's devices and sends a hub no census. It attaches to the device
+  that made its seat and to no other (`ServiceConfig.Keeper`), which
+  `seat-keeper.json` names: that file is read strictly, and an agent
+  on a seat does not start without it.
+- **`identity take` writes over no identity.** It takes one seat, from
+  the input or a file and never from the command line, on a device
+  that has none, of the network the device is on (`takeSeat`); a file
+  of several seats is refused. `pod --seat-file` goes on with the seat
+  the device took and stops where the file holds another: a device
+  that takes a seat starts with an empty data directory.
 - **A bucket is shared with a seat by lending, and in no other way**
   (RFC 0005). `Book.Lent` in `internal/seat` is the one place that says
   a seat was lent with a bucket, and `Service.answer` in `internal/s3`

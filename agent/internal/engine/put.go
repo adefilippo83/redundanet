@@ -54,7 +54,7 @@ func (e *Native) Put(ctx context.Context, r io.Reader, size int64) (object.ReadC
 	if pres == nil {
 		pres = e.presence(ctx, si, servers)
 	}
-	enc, err := object.Encode(spool, size, ph, p, e.conv, e.cfg.Member)
+	enc, err := e.encode(spool, size, ph, p)
 	if err != nil {
 		return object.ReadCap{}, err
 	}
@@ -75,6 +75,12 @@ func (e *Native) Put(ctx context.Context, r io.Reader, size int64) (object.ReadC
 	}
 	placed := e.send(ctx, enc, sd, hl, servers)
 	if len(placed) < int(p.K) {
+		if e.seat {
+			// A storage server from before 3.0.83 refuses a seat's
+			// connection, and to this device that is a server out of
+			// reach like any other.
+			e.log.Warn("a seat's object was not stored: too few storage servers took its shares. A seat stores only on storage servers that know seats (3.0.83 or later), and each must be in reach", "placed", len(placed), "needed", p.K, "servers", len(servers))
+		}
 		return object.ReadCap{}, fmt.Errorf("%w: %d of %d", ErrNotEnoughServers, len(placed), p.K)
 	}
 	if err := e.cfg.DB.RememberObject(localdb.Object{PlaintextHash: ph, Params: p, Cap: rc, Placed: len(placed)}); err != nil {

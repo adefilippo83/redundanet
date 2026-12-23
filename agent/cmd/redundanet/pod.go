@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -86,7 +87,13 @@ func runPod(args []string) error {
 	if network == "" {
 		return errors.New("this build has no network built in: --join DESCRIPTOR names the one to join")
 	}
-	if _, err := os.Stat(identityPath(d)); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(identityPath(d)); p.seatFile != "" && (err == nil || errors.Is(err, os.ErrNotExist)) {
+		// A seat: taken at a start where the device has no identity, and
+		// held to at every other.
+		if err := podSeat(d, network, p.seatFile, lg); err != nil {
+			return err
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
 		if p.phraseFile != "" {
 			made, err := podAwaitPhrase(d, p.phraseFile, lg)
 			if err != nil {
@@ -131,6 +138,8 @@ func runPod(args []string) error {
 type podArgs struct {
 	dir, network     string
 	join, phraseFile string
+	// seatFile is the file of the seat this device takes (RFC 0005).
+	seatFile string
 	// seats is how many free seats the device is to have (--seats).
 	seats    int
 	noUpdate bool
@@ -143,7 +152,7 @@ type podArgs struct {
 func splitPodArgs(args []string) (podArgs, error) {
 	var p podArgs
 	seats := ""
-	values := map[string]*string{"data-dir": &p.dir, "network": &p.network, "join": &p.join, "phrase-file": &p.phraseFile, "seats": &seats}
+	values := map[string]*string{"data-dir": &p.dir, "network": &p.network, "join": &p.join, "phrase-file": &p.phraseFile, "seat-file": &p.seatFile, "seats": &seats}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, value, has := "", "", false
@@ -182,6 +191,9 @@ func splitPodArgs(args []string) (podArgs, error) {
 		default:
 			p.agent = append(p.agent, a)
 		}
+	}
+	if p.seatFile != "" && p.phraseFile != "" {
+		return p, errors.New("pod: --seat-file and --phrase-file are two identities: a device that takes a seat holds no key of the member, and is given no phrase")
 	}
 	if seats != "" {
 		n, err := strconv.Atoi(seats)
@@ -296,6 +308,83 @@ func podIdentity(d, network, file string, seats bool, lg *slog.Logger) error {
 		said = "this device has its identity, made from the member's phrase. For the identity the phrase is not read again; with --seats it is read at each start while the file is there, to make the seats that are missing"
 	}
 	lg.Info(said, "network", network, "member", identity.DisplayCode(st.Member), "device", st.Certificate.Certificate.Device.String())
+	return nil
+}
+
+// podSeat gives a device the seat a file holds (RFC 0005), as `identity
+// take` does of a seat on its input. While the device has no identity
+// and the file is not there the container waits, as it does for a
+// phrase file: a cluster puts a Secret made later into a volume that is
+// mounted. A device that has its identity keeps it: where the file is
+// there and holds another seat than the one the device runs on, the
+// start stops, because a device that takes a seat starts with an empty
+// data directory, and the agent would otherwise go on with a seat that
+// was replaced. Nothing of the seat is logged, and an error names the
+// file and never a part of its text.
+func podSeat(d, network, file string, lg *slog.Logger) error {
+	read := func() (*seat.Seat, error) {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, seatTextMax))
+		_ = f.Close()
+		if err != nil {
+			return nil, err
+		}
+		s, err := oneSeat(raw)
+		if err != nil {
+			return nil, fmt.Errorf("the seat in %s: %w", file, err)
+		}
+		return s, nil
+	}
+	for said := false; ; {
+		_, err := os.Stat(identityPath(d))
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if _, ferr := os.Stat(file); errors.Is(ferr, os.ErrNotExist) {
+			if !said {
+				said = true
+				lg.Warn("this device has no identity, and the seat file is not there: the container waits for the file. A seat is lent by the device that keeps the bucket, with redundanet seats lend, and its output is what the file holds", "file", file)
+			}
+			time.Sleep(podPhraseEvery)
+			continue
+		}
+		s, err := read()
+		if err != nil {
+			return fmt.Errorf("pod: this device has no identity, and it was given no seat: %w", err)
+		}
+		st, err := takeSeat(d, network, s)
+		if err != nil {
+			return fmt.Errorf("pod: the seat in %s was not taken: %w", file, err)
+		}
+		lg.Info("this device runs on a seat: it holds no key of the member, and reads and writes the buckets the seat was lent with",
+			"network", network, "member", identity.DisplayCode(st.Member), "device", st.Certificate.Certificate.Device.Short(), "made_by", s.Keeper.Short())
+		return nil
+	}
+	// The device has its identity. It is held to the seat in the file.
+	st, err := identity.Load(identityPath(d), network, nil)
+	if err != nil {
+		return fmt.Errorf("pod: --seat-file was given, and this device's identity does not read: %w", err)
+	}
+	if !st.Certificate.Seat() {
+		return errors.New("pod: --seat-file was given, and this device has an identity that is no seat's: an identity is not replaced in place, and a device that takes a seat starts with an empty data directory")
+	}
+	s, err := read()
+	if errors.Is(err, os.ErrNotExist) {
+		lg.Info("the seat file is not there, and this device has the seat it took at an earlier start: it goes on with it", "device", st.Certificate.Certificate.Device.Short())
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("pod: this device runs on a seat, and the seat file does not say whether it is still that one: %w", err)
+	}
+	if s.Device() != st.Certificate.Certificate.Device {
+		return fmt.Errorf("pod: the seat in %s is not the one this device runs on (%s): the seats were changed. A device that takes a seat starts with an empty data directory: give this container a new volume, or remove this one's", file, st.Certificate.Certificate.Device.Short())
+	}
 	return nil
 }
 

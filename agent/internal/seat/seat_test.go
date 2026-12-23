@@ -3,6 +3,8 @@ package seat
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -251,5 +253,62 @@ func TestAFileOfSeats(t *testing.T) {
 	}
 	if !IsText(" "+lines[0]) || IsText("rn3:inv:abc") {
 		t.Fatal("IsText")
+	}
+}
+
+// A device that took a seat keeps the seat's identity, with no secret of
+// the member, and the key of the device that made it, in a file read
+// strictly.
+func TestTheKeeperOfATakenSeat(t *testing.T) {
+	s := fixedSeat(t)
+	dir := t.TempDir()
+	st := s.State()
+	if st.MemberSecret != (identity.MemberSecret{}) || !st.Certificate.Seat() || st.Network != "testnet" || st.Member != s.Member() {
+		t.Fatalf("the identity of a taken seat: %+v", st.Certificate.Certificate)
+	}
+	if dev, err := st.Device(); err != nil || dev.ID() != s.Device() {
+		t.Fatalf("the device key of a taken seat: %v", err)
+	}
+	if _, err := Keeper(dir, st); !errors.Is(err, ErrNoKeeper) {
+		t.Fatalf("a seat's identity with no keeper file: %v", err)
+	}
+	if err := SaveKeeper(dir, s); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := Keeper(dir, st); err != nil || k != s.Keeper {
+		t.Fatalf("the keeper of a taken seat: %v", err)
+	}
+	raw, err := os.ReadFile(KeeperFile(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "rn3:seat:") || len(raw) > 200 {
+		t.Fatalf("the keeper file holds more than a key: %d bytes", len(raw))
+	}
+	good := string(raw)
+	for what, text := range map[string]string{
+		"empty":            "",
+		"not JSON":         "keeper",
+		"an unknown field": strings.Replace(good, `"version"`, `"more":1,"version"`, 1),
+		"a later version":  strings.Replace(good, `"version":1`, `"version":2`, 1),
+		"no key":           `{"version":1,"keeper":""}`,
+		"a key cut short":  strings.Replace(good, s.Keeper.String(), s.Keeper.String()[:40], 1),
+		"its own device":   strings.Replace(good, s.Keeper.String(), s.Device().String(), 1),
+		"a second record":  good + good,
+	} {
+		if err := os.WriteFile(KeeperFile(dir), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Keeper(dir, st); err == nil {
+			t.Errorf("a keeper file that is %s was read", what)
+		}
+	}
+	// A device that is no seat has no keeper, whatever the file says.
+	if err := os.WriteFile(KeeperFile(dir), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := fixedSeat(t, identity.RoleClient)
+	if _, err := Keeper(dir, &identity.State{Network: "testnet", Member: other.Certificate.Certificate.Member, DeviceSeed: other.DeviceSeed, Certificate: other.Certificate}); err == nil {
+		t.Fatal("a device that is no seat was given a keeper")
 	}
 }

@@ -39,6 +39,9 @@ func (e *Native) Delete(ctx context.Context, rc object.ReadCap) error {
 // touch and ErrIncomplete when a server could not be asked; both mean
 // try again later. A stale refusal counts like a recent one.
 func (e *Native) DeleteByIndex(ctx context.Context, si object.StorageIndex, dhash object.Hash) (*DeleteResult, error) {
+	if e.seat {
+		return nil, ErrSeat
+	}
 	servers, _, err := e.servers()
 	if err != nil {
 		return nil, err
@@ -103,6 +106,9 @@ type UndeleteResult struct {
 // nothing to bring back. It returns ErrIncomplete when a server could not
 // be asked.
 func (e *Native) UndeleteByIndex(ctx context.Context, si object.StorageIndex, holders []identity.Key) (*UndeleteResult, error) {
+	if e.seat {
+		return nil, ErrSeat
+	}
 	res := &UndeleteResult{Asked: len(holders), Failed: map[identity.Key]string{}}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -154,6 +160,9 @@ type Listing struct {
 // cache. A server that does not answer is left out, and the count says
 // so; its objects wait for a later run.
 func (e *Native) ListObjects(ctx context.Context) (*Listing, error) {
+	if e.seat {
+		return nil, ErrSeat
+	}
 	servers, _, err := e.servers()
 	if err != nil {
 		return nil, err

@@ -130,6 +130,11 @@ type ServiceConfig struct {
 	// Seats, when set, is the book of the seats this device lends (RFC
 	// 0005). Without it no seat is answered for a bucket.
 	Seats Seats
+	// Keeper, when set, says this device runs on a seat, and is the
+	// device that made the seat (RFC 0005). The interface then keeps no
+	// bucket and has no head: every bucket it answers is one that device
+	// keeps and lent the seat with, and it attaches to no other device.
+	Keeper identity.Key
 	// Credentials, when set, is a file the device's key pair is also
 	// written to, in the form of an AWS credentials file and for the
 	// owner alone (--s3-credentials): for a program of this machine that
@@ -204,8 +209,26 @@ type running struct {
 
 // NewService reads the device's settings. Nothing listens until Start.
 func NewService(cfg ServiceConfig) (*Service, error) {
-	if cfg.Engine == nil || cfg.Head == nil || cfg.DataDir == "" {
-		return nil, errors.New("s3: an engine, the device's head and a data directory are required")
+	seat := !cfg.Keeper.IsZero()
+	if cfg.Engine == nil || (cfg.Head == nil) != seat || cfg.DataDir == "" {
+		return nil, errors.New("s3: an engine, the device's head (and none on a seat) and a data directory are required")
+	}
+	if seat {
+		if cfg.Keeper == cfg.Device {
+			return nil, errors.New("s3: a seat is not kept by its own device")
+		}
+		// A seat lends no seat and answers no device.
+		cfg.Seats, cfg.NoRemote = nil, true
+		// Its buckets are on the device that made it: a name given at
+		// start is that device's, and no root is read to find another.
+		at := make([]AutoAttach, len(cfg.AttachAtStart))
+		for i, a := range cfg.AttachAtStart {
+			if !a.Device.IsZero() && a.Device != cfg.Keeper {
+				return nil, errors.New("s3: a seat attaches to the device that made it and to no other: --s3-attach names the bucket alone")
+			}
+			at[i] = AutoAttach{Bucket: a.Bucket, Device: cfg.Keeper}
+		}
+		cfg.AttachAtStart = at
 	}
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
@@ -253,6 +276,9 @@ func (s *Service) Start(ctx context.Context) {
 	}
 }
 
+// seat says this device runs on a seat.
+func (s *Service) seat() bool { return !s.cfg.Keeper.IsZero() }
+
 func (s *Service) addr() string {
 	if s.set.Addr != "" {
 		return s.set.Addr
@@ -265,7 +291,7 @@ func (s *Service) days(bucket string) int {
 }
 
 func (s *Service) gateway() (*Gateway, error) {
-	cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Member: s.cfg.Member, Device: s.cfg.Device, Access: s.set.Access, Secret: s.set.Secret,
+	cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Seat: s.seat(), Member: s.cfg.Member, Device: s.cfg.Device, Access: s.set.Access, Secret: s.set.Secret,
 		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now,
 		Pages:    s.cfg.Pages != nil && s.cfg.Pages(),
 		Attached: s.keeperOf, AttachedList: s.attachedList, Removing: s.removing, Awaited: s.awaits}
@@ -519,6 +545,9 @@ type BucketStatus struct {
 
 // Status is the interface as `redundanet s3 status` shows it.
 type Status struct {
+	// Seat is the device that made the seat this device runs on, and ""
+	// on a device that is no seat: a seat keeps no bucket.
+	Seat      string `json:"seat,omitempty"`
 	On        bool   `json:"on"`
 	Listening bool   `json:"listening"`
 	Addr      string `json:"addr"`
@@ -558,6 +587,9 @@ func (s *Service) running() (*Gateway, Status) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := Status{On: s.set.On, Addr: s.addr(), Error: s.why, Buckets: []BucketStatus{}}
+	if s.seat() {
+		st.Seat = s.cfg.Keeper.String()
+	}
 	if s.run == nil {
 		return nil, st
 	}
@@ -626,6 +658,9 @@ const MaxHistoryDays = 3650
 // days is not zero, and lists the states it has. It reads the device's
 // index, with the interface on or off.
 func (s *Service) History(ctx context.Context, bucket string, days int) (*History, error) {
+	if s.seat() {
+		return nil, ErrSeatKeeps
+	}
 	if !bucketName.MatchString(bucket) {
 		return nil, errors.New("a bucket's name is 3 to 63 lower-case letters, digits, dots and hyphens")
 	}
@@ -701,6 +736,9 @@ func asError(e *apiError) error {
 // as it is, and made says which it was. A name this device is attached
 // to is there, as a request to the interface is told.
 func (s *Service) Make(ctx context.Context, name string) (made bool, err error) {
+	if s.seat() {
+		return false, ErrSeatKeeps
+	}
 	g, _ := s.running()
 	if g == nil {
 		return false, ErrOff
@@ -725,6 +763,9 @@ func (s *Service) Make(ctx context.Context, name string) (made bool, err error) 
 // was at an earlier state, or a bucket of another device of the member
 // (taking it over). No bytes move.
 func (s *Service) Copy(ctx context.Context, bucket, name, at string, device identity.Key) error {
+	if s.seat() {
+		return ErrSeatKeeps
+	}
 	g, _ := s.running()
 	if g == nil {
 		return ErrOff
@@ -741,6 +782,9 @@ func (s *Service) Copy(ctx context.Context, bucket, name, at string, device iden
 // SetBack makes a bucket what it was at an earlier state. What it was
 // just before is kept for its history days.
 func (s *Service) SetBack(ctx context.Context, bucket, at string) error {
+	if s.seat() {
+		return ErrSeatKeeps
+	}
 	g, _ := s.running()
 	if g == nil {
 		return ErrOff
@@ -755,6 +799,9 @@ func (s *Service) SetBack(ctx context.Context, bucket, at string) error {
 // given: with the interface on or off, since the buckets are the
 // member's data either way.
 func (s *Service) ReadBack(ctx context.Context, lasting time.Duration) (*ReadBackReport, error) {
+	if s.seat() {
+		return &ReadBackReport{}, ErrSeatKeeps
+	}
 	g, _ := s.running()
 	if g == nil {
 		s.mu.Lock()
