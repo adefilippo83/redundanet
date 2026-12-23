@@ -25,6 +25,16 @@ The agent reaches the hub outbound. Devices connect to each other directly throu
 
 More in [docs/architecture.md](docs/architecture.md).
 
+## Back up a Kubernetes cluster
+
+A cluster can keep its backups on the network too, and come back from a member's twelve words when it is lost:
+
+- **A namespace, with its volumes.** A Helm chart runs the agent and restic in one pod, which stores the namespace's objects and the files of the volumes you name, on a schedule.
+- **The objects of a whole cluster, with Velero.** Velero keeps its backups in a bucket of the agent that runs beside its server.
+- **The way back.** On a new cluster the phrase makes a new device, which takes over the lost one's backups, and the restore runs.
+
+What a pod stores is encrypted in the pod before it leaves it, as on a laptop, and no gateway stands in between. Both ways were tried on a test cluster, up to the loss of the whole cluster's state, and the page gives the way back as it was run: [docs/kubernetes.md](docs/kubernetes.md).
+
 ## Platforms
 
 Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems. Linux (including Raspberry Pi 5) and Apple-silicon Macs run on the live network; Windows and Intel Macs do not yet.

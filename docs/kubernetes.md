@@ -1,8 +1,18 @@
-# Back up a cluster
+# Back up a Kubernetes cluster
 
 A namespace of a Kubernetes cluster can back itself up to the network: its objects, and the volumes you name. A pod in the namespace does it, with the agent in one container and restic in another, and what it stores leaves the pod encrypted and erasure coded like any other backup of a member. When the namespace is lost, or the whole cluster, it comes back on another cluster from the member's twelve words. This page is the install, what the pod does, and the way back, each as it was tried ([What was tried](#what-was-tried)).
 
 It is built from three things: the agent's container image ([agent/deploy/image](../agent/deploy/image/README.md), from 3.0.80), the S3 interface ([s3.md](s3.md)) and a Helm chart, `redundanet-backup` ([agent/deploy/chart](../agent/deploy/chart/redundanet-backup/README.md)). The chart is used from a checkout of the repository, and needs Kubernetes 1.29 or later.
+
+A cluster that runs Velero can keep Velero's backups on the network instead, with the agent beside Velero's server: [With Velero](#with-velero). That is for the objects of the whole cluster; the chart is for one namespace with the files of its volumes, and the two can run on one cluster.
+
+| | The chart | Velero with the agent |
+| --- | --- | --- |
+| Backs up | one namespace: its objects and the files of the volumes you name | the objects of the whole cluster, or of the namespaces you choose |
+| The files of volumes | yes, with restic | no ([Limits](#limits)) |
+| Runs as | a pod of its own in the namespace | a container beside Velero's server |
+| After a loss | [The namespace is gone](#the-namespace-is-gone) | [The cluster is gone](#the-cluster-is-gone) |
+| What you keep outside the cluster | the member's twelve words | the member's twelve words |
 
 ## What is backed up
 
@@ -130,7 +140,7 @@ helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
 kubectl -n web rollout status deploy/backup
 ```
 
-**3. The lost device's bucket, taken over.** `restore list` names every device of your member with what it stored; the lost pod is the device with the set `s3:web`.
+**3. The lost device's bucket, taken over.** `restore list` names every device of your member with what it stored; the lost pod is the device with the set `s3:web`, and after more than one loss the one whose set is the latest.
 
 ```bash
 kubectl -n web exec deploy/backup -c agent -- redundanet restore list
@@ -203,11 +213,88 @@ kubectl -n web exec deploy/backup -c restic -- restic dump latest /backup/object
 jq '.items[] | select(.kind == "ConfigMap" and .metadata.name == "web-config")' 1-first.json | kubectl apply -f -
 ```
 
+## With Velero
+
+[Velero](https://velero.io) backs up the objects of a whole cluster to an S3 bucket and restores them. With the agent beside Velero's server, in the same pod, that bucket is a bucket of the network: Velero is told an S3 address on the pod's loopback, and is otherwise the Velero you know. This is Velero for objects, as it was tried with Velero 1.19.0 and its AWS plugin 1.15.0 ([What was tried](#what-was-tried)). The files of volumes do not go this way yet ([Limits](#limits)): for those there is the chart above.
+
+### Velero with the agent
+
+It needs the `velero` program, the agent's image from 3.0.81, and two files of the repository, [agent/deploy/velero](../agent/deploy/velero/README.md).
+
+```bash
+velero install --provider aws --plugins velero/velero-plugin-for-aws:v1.15.0 \
+  --bucket velero --no-secret --use-volume-snapshots=false \
+  --backup-location-config region=redundanet,s3ForcePathStyle=true,s3Url=http://127.0.0.1:4471
+
+kubectl -n velero create secret generic redundanet-phrase --from-file=phrase=FILE
+kubectl -n velero label secret redundanet-phrase velero.io/exclude-from-backup=true
+kubectl apply -f redundanet/agent/deploy/velero/device.yaml
+kubectl -n velero patch deployment velero --patch-file redundanet/agent/deploy/velero/sidecar.yaml
+kubectl -n velero rollout status deployment/velero
+
+kubectl -n velero exec deploy/velero -c redundanet -- redundanet s3 make velero
+kubectl -n velero delete secret redundanet-phrase
+```
+
+- **`--no-secret`.** Velero is given no key pair. The agent writes its own to a file in the pod's memory and the patch points Velero at it, so no Secret holds it, and a new device needs no new Secret. `region` is a word Velero asks for; any word does.
+- **The patch** adds the agent to Velero's pod as a sidecar, with a volume of its own for the device ([One pod for a device](../agent/deploy/image/README.md#one-pod-for-a-device)), and has the pod replaced instead of run twice. The agent runs as the user of Velero's image, because the key file is for its owner alone: the numbers in the patch are those of Velero 1.19.
+- **The identity** is the member's twelve words in a Secret, read once, as [above](#the-identity). Velero backs up Secrets, and whoever reads this one reads everything the member stored: the label keeps it out of every backup, and it is deleted once the pod runs. With `--phrase-file` in the patch and no Secret, a pod that has no identity stops and says why in its log. To pair instead, take `--phrase-file` and its value out of the patch's arguments.
+- **The bucket.** Velero does not make its bucket, so `redundanet s3 make` does. Until it is there Velero calls its backup location `Unavailable`, and `Available` within a minute after.
+- **Another network** than the one built into the agent: `"--join", "DESCRIPTOR"` at the head of the patch's arguments.
+
+### Using it
+
+Velero's commands are unchanged: `velero backup create`, `velero schedule create`, `velero restore create`, `velero backup delete`. A backup that Velero calls `Completed` is on the storage servers, not on the cluster ([s3.md](s3.md#when-a-tool-is-told-ok)).
+
+What Velero's own client cannot do here is read a file out of the bucket. It asks for an address signed in advance, which the interface does not answer ([s3.md](s3.md#where-it-listens)), and fetches it from your machine, where the pod's loopback is not. So `velero backup logs`, `velero backup download`, `velero restore logs`, the list of `velero backup describe --details` and the warnings and errors of `velero restore describe` end in an error that names the address. `velero backup get` and `describe` still give the phase and the counts. The files are objects of the bucket, and an S3 tool reads them with the device's key pair through a forwarded port:
+
+```bash
+kubectl -n velero port-forward deploy/velero 4471:4471 &
+kubectl -n velero exec deploy/velero -c redundanet -- redundanet s3 key
+rclone config create velero s3 provider=Other endpoint=http://127.0.0.1:4471 access_key_id=RN... secret_access_key=... force_path_style=true
+rclone cat velero:velero/backups/NAME/NAME-logs.gz | gunzip
+rclone cat velero:velero/restores/NAME/restore-NAME-results.gz | gunzip
+```
+
+A backup that was cut off with its pod is `Failed` in Velero's list and the next one is whole. Its upload, when it was sent in parts, stays open in the bucket for six days ([s3.md](s3.md#what-is-answered)).
+
+### The cluster is gone
+
+What you need: the twelve words, a cluster, the `velero` program and the two files. Nothing of the old cluster is needed.
+
+**1. Velero and the agent**, as [above](#velero-with-the-agent) up to the rollout. Not `s3 make`: the bucket is the lost one.
+
+**2. The lost device's bucket, taken over.** The lost pod is the device with the set `s3:velero`, and after more than one loss the one whose set is the latest.
+
+```bash
+kubectl -n velero exec deploy/velero -c redundanet -- redundanet restore list
+kubectl -n velero exec deploy/velero -c redundanet -- redundanet s3 copy velero velero --device DEVICE
+```
+
+No bytes move, and what the lost pod had stored last is there too ([s3.md](s3.md#a-bucket-of-another-device)).
+
+**3. Velero finds its backups** in the bucket by itself, within a few minutes: `velero backup get`.
+
+**4. The restore**, with the location read-only for its time, as Velero's own guide advises:
+
+```bash
+kubectl -n velero patch backupstoragelocation default --type merge -p '{"spec":{"accessMode":"ReadOnly"}}'
+velero restore create --from-backup NAME --wait
+kubectl -n velero patch backupstoragelocation default --type merge -p '{"spec":{"accessMode":"ReadWrite"}}'
+kubectl -n velero delete secret redundanet-phrase
+```
+
+What comes back is what Velero restores: objects. A claim comes back empty, and a Job that had run does not come back. On a cluster that has things already, such as its own system objects, Velero leaves them as they are, and counts a warning for each that differs from the backup.
+
+A namespace that the chart backs up is better left out of Velero's restore (`--exclude-namespaces`) and brought back the chart's way ([The namespace is gone](#the-namespace-is-gone)), which puts the files back before the programs start. Restored by Velero, its programs start on empty volumes, and its backup pod is a new device without an identity.
+
+`velero uninstall` deletes Velero's namespace and the device's volume with it: Velero installed again is a new device, which takes the bucket over as in step 2.
+
 ## The member, and what the cluster can read
 
 The pod is a device of the member whose phrase or pairing it got, and a device reads everything its member stored ([security.md](security.md#what-a-lost-device-can-do)). Whoever controls the cluster controls the pod. So a cluster that should not be able to read your laptop's backups gets a member of its own, whose twelve words are then the cluster's own way back and are kept where the cluster's other recovery secrets are.
 
-In the pod, each container has only what it needs: the device's key is on a volume only the agent's container mounts, the service account's token is in the `kubectl` container alone and can change nothing, and the restic container reads files as root with one capability and writes to none of your volumes unless the release is in restore mode ([the chart's README](../agent/deploy/chart/redundanet-backup/README.md#the-pod)). The S3 interface is on the pod's loopback and nothing outside the pod reaches it.
+In the pod, each container has only what it needs: the device's key is on a volume only the agent's container mounts, the service account's token is in the `kubectl` container alone and can change nothing, and the restic container reads files as root with one capability and writes to none of your volumes unless the release is in restore mode ([the chart's README](../agent/deploy/chart/redundanet-backup/README.md#the-pod)). The S3 interface is on the pod's loopback and nothing outside the pod reaches it by the network. `kubectl exec` and `kubectl port-forward` do reach a pod's containers and its loopback, in the backup pod as in Velero's: the right to use them in that namespace is the right to read the cluster's backups, and through the device everything its member stored.
 
 What the pod deletes, through restic's forget and prune or otherwise, is deleted as everything on the network is: the bucket keeps its earlier states for its history days ([s3.md](s3.md#history)), and after that the 7 days and the 30-day window apply ([backups.md](backups.md)). What someone who has taken the cluster can do to its backups has not been tried as a drill.
 
@@ -232,6 +319,19 @@ On one cluster (k3s 1.37 on one arm64 node, volumes of the local-path driver), w
 
 Not tried: a cluster of several nodes, an amd64 node, another volume driver, a custom resource, a program installed with Helm, a namespace brought back on a cluster of another version, and volumes larger than these.
 
+With Velero 1.19.0 and its AWS plugin 1.15.0, on the same kind of cluster and network, with the image 3.0.80 and, for `s3 make`, a build of the change that brought it:
+
+- A program without volumes in two namespaces, with a custom resource and its definition, a cluster role and its binding and a priority class; a namespace of 24 ConfigMaps of random bytes, whose archive of 31 MB went to the bucket in parts; and the namespaces of the trial above, with their claims.
+- Backups of two namespaces and of the whole cluster, two backups of a schedule, a backup deleted (its objects left the bucket), a namespace deleted and restored.
+- The agent's container killed in the middle of a backup: the backup completed. Velero's pod killed in the middle of one: that backup is `Failed`, and the next one was whole.
+- The phrase's Secret was in a backup of the whole cluster while it was there without the label, and in none with it.
+- The whole state of the cluster removed, with every volume, and a new, empty cluster started on the same machine. Velero and the agent installed as above from the twelve words, the bucket taken over with the last backup still among the changes that waited in the lost device's root, and the last backup of the whole cluster restored: every namespace there again, the 20 objects of the trial's program the same with the changes made by hand before the loss, the 24 ConfigMaps the same byte for byte, the Service answering and the CronJob running, 99 seconds after Velero was installed on the new cluster. Velero counted 149 warnings, each for an object the new cluster had already.
+- On that cluster, the namespace the chart backs up brought back the chart's way: 710 files and folders, which restic verified against the backup.
+- Velero uninstalled and installed again from the two files: a third device, the bucket taken over again.
+- A backup's log, its list of objects and a restore's results read with rclone through a forwarded port.
+
+Not tried with Velero: its Helm chart, a pairing in Velero's pod, a backup that expires by its own time, a cluster on another machine or of another version, and another version of Velero.
+
 ## Limits
 
 - One namespace for each release, and nothing that belongs to the cluster as a whole. A custom resource is read and listed like any object, but its definition is the cluster's: put the definitions back first.
@@ -241,4 +341,7 @@ Not tried: a cluster of several nodes, an amd64 node, another volume driver, a c
 - One pod keeps the bucket. Several pods that write to one bucket attach to it by a command a person runs ([s3.md](s3.md#a-bucket-shared-by-your-devices)); the chart does not do that.
 - The pod's identity is given by a person or by a Secret a person makes. A cluster cannot make its own member.
 - The S3 interface is for the pod's own containers. Another pod cannot reach it, here as everywhere ([s3.md](s3.md#limits)).
+- With Velero: objects only. Velero moves the files of volumes in pods that it makes itself as it goes, and those have no agent beside them; that is not built.
+- With Velero: its client's commands that read a file out of the bucket do not work ([Using it](#using-it)).
+- With Velero: the patch runs the agent as the user of Velero's image, by numbers that are those of Velero 1.19.
 - Windows nodes are not built for.

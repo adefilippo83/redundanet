@@ -531,6 +531,50 @@ func TestTheCommandsOfABucket(t *testing.T) {
 	}
 }
 
+// A tool that stores to a bucket and makes none is given one by the
+// device: empty, folded before the command is answered, and answered
+// like any other bucket. A bucket that is there is left as it is.
+func TestABucketIsMadeForAToolThatMakesNone(t *testing.T) {
+	ctx := context.Background()
+	m, d := ids()
+	e := engine.NewFake(m, d, 2, 4)
+	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	s := service(t, e, t.TempDir(), func(c *ServiceConfig) { c.Now = func() time.Time { return at } })
+	if _, err := s.Make(ctx, "velero"); !errors.Is(err, ErrOff) {
+		t.Fatalf("a bucket made with the interface off: %v", err)
+	}
+	addr, k, err := s.On("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made, err := s.Make(ctx, "velero"); err != nil || !made {
+		t.Fatalf("a bucket made: %v %v", made, err)
+	}
+	st := s.Status(ctx)
+	if len(st.Buckets) != 1 || st.Buckets[0].Name != "velero" || st.Buckets[0].Keys != 0 || st.Waiting != 0 {
+		t.Fatalf("the bucket, made and folded: %+v", st)
+	}
+	// A tool stores to it and reads it back.
+	if rp := request(t, "http://"+addr, k, at, "PUT", "/velero/backups/a", nil, nil, []byte("one")); rp.Status != 200 {
+		t.Fatalf("a write to the bucket: %d %s", rp.Status, rp.Body)
+	}
+	// Made again, it is the bucket it was.
+	if made, err := s.Make(ctx, "velero"); err != nil || made {
+		t.Fatalf("a bucket that was there: %v %v", made, err)
+	}
+	if rp := request(t, "http://"+addr, k, at, "GET", "/velero/backups/a", nil, nil, nil); rp.Status != 200 || string(rp.Body) != "one" {
+		t.Fatalf("the object after the bucket was made again: %d %s", rp.Status, rp.Body)
+	}
+	for _, name := range []string{"", "ab", "Velero", "a_b", "-ab", "ab-"} {
+		if made, err := s.Make(ctx, name); err == nil || made {
+			t.Fatalf("a bucket named %q: %v %v", name, made, err)
+		}
+	}
+	if st := s.Status(ctx); len(st.Buckets) != 1 {
+		t.Fatalf("the buckets after the refusals: %+v", st.Buckets)
+	}
+}
+
 // An object's own metadata is bounded as on S3, before its body is read.
 func TestMetadataIsBounded(t *testing.T) {
 	r := start(t, nil, "", nil)

@@ -7,7 +7,7 @@ RedundaNet 3 is the current product. One page per topic; every page stands on it
 - [migration.md](migration.md): for former RedundaNet 2 members: the agent on each node, the join request, native backup sets, the restore test, `migrate-node`, what the end of RedundaNet 2 means.
 - [backups.md](backups.md): backup sets, schedule, excludes, skipped files, restores, restore tests, cleanup and the 30-day window.
 - [s3.md](s3.md): the S3 interface, for tools such as restic and rclone: turning it on by command or from the page, what a bucket is, history, a copy, setting back, a bucket shared by your devices, its limits.
-- [kubernetes.md](kubernetes.md): backing up a namespace of a Kubernetes cluster with a pod that holds the agent and restic: the chart, the pod's identity, what is backed up, and the way back from the twelve words when the namespace or the cluster is lost.
+- [kubernetes.md](kubernetes.md): backing up a namespace of a Kubernetes cluster with a pod that holds the agent and restic: the chart, the pod's identity, what is backed up, and the way back from the twelve words when the namespace or the cluster is lost; and Velero with the agent beside it, for the objects of a whole cluster.
 - [configuration.md](configuration.md): the v3 manifest keys, `agent.env`, `backup.yaml`, data directories, channels, the local API.
 - [operators.md](operators.md): editing and signing the manifest, revocations, encoding transitions, grace and minimum version, the hub runbooks.
 - [security.md](security.md): the threat model in short: keys and phrase, what the hub sees, device revocation, the local page, phrase loss, a lost device.

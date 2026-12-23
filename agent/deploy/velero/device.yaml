@@ -1,0 +1,13 @@
+# The volume of the device that Velero's pod is: its identity and its own
+# copy of the agent. It outlives the pod. Deleting it makes the next pod a
+# new device.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redundanet-device
+  namespace: velero
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

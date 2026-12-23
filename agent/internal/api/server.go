@@ -341,6 +341,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/s3/key", s.apiS3Key)
 	mux.HandleFunc("GET /api/s3/history", s.apiS3History)
 	mux.HandleFunc("POST /api/s3/history", s.apiS3History)
+	mux.HandleFunc("POST /api/s3/make", s.apiS3Make)
 	mux.HandleFunc("POST /api/s3/copy", s.apiS3Copy)
 	mux.HandleFunc("POST /api/s3/set-back", s.apiS3SetBack)
 	mux.HandleFunc("POST /api/s3/share", s.apiS3Share)

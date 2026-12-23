@@ -14,7 +14,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/release"
 )
 
-// ---- s3 on | off | status | key | history | copy | set-back | share | unshare | attach | detach ----
+// ---- s3 on | off | status | key | make | history | copy | set-back | share | unshare | attach | detach ----
 
 // words is a flag that may be given more than once.
 type words []string
@@ -80,7 +80,7 @@ func (d *s3Devices) showAll(keys []string) string {
 }
 
 func runS3(args []string) error {
-	const subs = "on, off, status, key, history, copy, set-back, share, unshare, attach, detach"
+	const subs = "on, off, status, key, make, history, copy, set-back, share, unshare, attach, detach"
 	if len(args) == 0 {
 		return errors.New("s3: a subcommand is needed: " + subs)
 	}
@@ -168,7 +168,7 @@ func runS3(args []string) error {
 		}
 		if st.Listening && st.Error == "" {
 			if len(st.Buckets) == 0 {
-				fmt.Println("no buckets: a tool makes its own")
+				fmt.Println("no buckets: a tool makes its own, and redundanet s3 make NAME makes one for a tool that does not")
 			}
 			for _, b := range st.Buckets {
 				fmt.Printf("  %-24s %8d keys  %10s  last change %s  history %d days\n", b.Name, b.Keys, humanBytes(b.Bytes), when(b.Changed), b.HistoryDays)
@@ -250,6 +250,20 @@ func runS3(args []string) error {
 		}
 		if len(h.States) == 0 {
 			fmt.Println("  no earlier state yet")
+		}
+		return nil
+	case "make":
+		if len(pos) != 1 {
+			return errors.New("usage: s3 make BUCKET")
+		}
+		made, err := c.S3Make(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		if made {
+			fmt.Printf("Bucket %s is made, and empty.\n", pos[0])
+		} else {
+			fmt.Printf("Bucket %s is there already, and is left as it is.\n", pos[0])
 		}
 		return nil
 	case "copy":

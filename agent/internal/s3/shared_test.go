@@ -367,6 +367,15 @@ func TestABucketSharedByTwoDevices(t *testing.T) {
 	}
 	// A tool that makes its bucket before it uses it is told it is there.
 	a.must(a.do("PUT", "/shared", nil, nil, nil), 409)
+	// The command that makes a bucket says the same, and makes none of
+	// this device's own under the name.
+	own0 := len(a.s.Status(ctx).Buckets)
+	if made, err := a.s.Make(ctx, "shared"); err != nil || made {
+		t.Fatalf("a bucket made under an attached name: %v %v", made, err)
+	}
+	if n := len(a.s.Status(ctx).Buckets); n != own0 {
+		t.Fatalf("the device's own buckets after that: %d, and %d before", n, own0)
+	}
 
 	puts := n.e.Puts
 	a.put("shared", "dir/from-a", big) // twelve chunks: an entry too long for a tail, put in a listing by the device that holds the bytes

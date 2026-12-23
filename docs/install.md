@@ -1,6 +1,6 @@
 # Installing the RedundaNet 3 agent
 
-RedundaNet 3 is one static binary named `redundanet`. There are no containers and nothing else to install. One line installs it on macOS, Linux and Windows, and the agent then keeps itself up to date from the signed release index. Joining the network is the next page: [join.md](join.md).
+RedundaNet 3 is one static binary named `redundanet`. On a computer or a server there are no containers and nothing else to install. One line installs it on macOS, Linux and Windows, and the agent then keeps itself up to date from the signed release index. Joining the network is the next page: [join.md](join.md).
 
 Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems.
 
@@ -11,6 +11,7 @@ Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (A
 | A computer and a Linux server | [One line](#one-line) on the computer, then [one line and a pairing code](#linux-storage-node-one-line-and-a-pairing-code) on the server |
 | A computer and a Raspberry Pi | [One line](#one-line) on the computer, then the [Raspberry Pi](#raspberry-pi) image, paired with the code it shows |
 | Only a server or a Raspberry Pi | [A storage node on its own](#a-storage-node-on-its-own): the machine makes its identity itself |
+| A Kubernetes cluster to back up | Not this page: the agent runs in a pod, from its image, beside restic or Velero. [kubernetes.md](kubernetes.md) |
 
 The website's [Install page](https://redundanet.com/installation.html) has the three as numbered steps, in ten languages. This page is the long form: every option, and the way by hand.
 

@@ -279,6 +279,26 @@
             .page-header h1 { font-size: 2rem; }
             .nav-links { gap: 12px 18px; order: 3; width: 100%; }
         }
+
+        /* The language picker keeps its place at the right of the first row:
+           where a language's links do not fit beside it, they wrap among
+           themselves and the picker stays where it is. */
+        nav.top .nav-container { flex-wrap: nowrap; }
+        .logo, .lang-switcher { flex: 0 0 auto; }
+        .nav-links { flex: 0 1 auto; min-width: 0; justify-content: center; gap: 8px 22px; }
+        @media (max-width: 1100px) {
+            .nav-links { gap: 8px 14px; }
+            .nav-links a { font-size: 0.9rem; }
+            nav .lang-switcher { margin-left: 0; }
+        }
+        @media (max-width: 768px) {
+            nav.top .nav-container { flex-wrap: wrap; }
+            .nav-links { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 12px 18px; }
+        }
+        /* A button's text wraps where its box is narrower than the text, and
+           a long word breaks before it leaves the screen. */
+        .btn { white-space: normal; max-width: 100%; text-align: center; }
+        h1, h2, h3, h4, summary { overflow-wrap: break-word; }
     </style>
 </head>
 <body>
@@ -351,7 +371,11 @@ sudo redundanet3 migrate-node --force      # past a refusal, on purpose</code></
             <div class="footer-links">
                 <a href="./" data-i18n="nav.home">Home</a>
                 <a href="download.html" data-i18n="footer.download">Download</a>
+                <a href="installation.html" data-i18n="footer.install">Install</a>
+                <a href="join.html" data-i18n="footer.join">Join</a>
+                <a href="news/" data-i18n="footer.news">News</a>
                 <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
                 <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
             </div>
