@@ -1,0 +1,73 @@
+# The membership of the RedundaNet network (RFC 0001): schema, revision,
+# network, operators, hubs, members and storage. An agent follows only a
+# revision whose manifest.sig an operator key signed, and only a higher one.
+# Edit, raise revision by one, then sign: scripts/sign.sh manifest.
+schema: 3
+revision: 20
+network:
+  name: redundanet
+  encoding: {k: 2, n: 4}
+operators:
+  - name: adefilippo83
+    key: qlsi3aptqpe73pu4m4b6ahlaa5bwse2op7m7hjgzvxe7dxgp7i2q
+hubs:
+  - name: hub-hetzner
+    relay: hub.redundanet.com:8443
+    tcp: hub.redundanet.com:8443
+    status: https://hub.redundanet.com/
+    key: bm4ld4ezgwnvup4654wd6su7h3id2p4nvhfq6a7krn3qfgfsfkna
+members:
+  - name: adefilippo83
+    key: wekrreaqlio4j3m4vzxo6hn5be2sa2gxxv7gx3mq54m4xffztv2a
+    contribution_gb: 1800
+    joined: 2026-11-02
+    status: active
+  - name: ptlug
+    key: wsxr2cvmwz2ttqfceecdjvceetpmmky7llniqu7ngge4tqzt7r7a
+    contribution_gb: 700
+    joined: 2026-11-07
+    status: active
+  - name: emiliano-giusti
+    key: j2doiuzc3esow6a2r3ga3qnzngwfjhsq4nccfg637267aob46pia
+    contribution_gb: 1000
+    joined: 2026-11-10
+    status: active
+  - name: alessandrocoppi-ui
+    key: pu7lgxyzthitn6ytoebejrotm5cyxotvjxqu7lf5i4rntbr2ihoa
+    contribution_gb: 230
+    joined: 2026-11-18
+    status: active
+  - name: alessiocappe
+    key: xopaoyhw4lhr7jjqg4sreiu3zuwyblypi4rnrcskwdn7arynylka
+    contribution_gb: 235
+    joined: 2026-12-11
+    status: active
+  - name: venturellijc
+    key: 3ywrw443m2agbwomdnnsevnj34wc7zwt6msuksf6mikhxqj3ly6a
+    contribution_gb: 0
+    allocation_gb: 50
+    sponsor: {member: adefilippo83, gb: 50}
+    joined: 2026-12-21
+    status: active
+storage:
+  - member: adefilippo83
+    device: ne6ftzx2ygt53rmixrdknd7abvtu2774ejyrntv3kf3hnyy445fa
+    name: ptlug-alessandrod1
+  - member: adefilippo83
+    device: f3tvhbkoldiobpjza7uocjt62a5onkcuthrpjbatoryuibcbue5a
+    name: ptlug-alessandrod2
+  - member: ptlug
+    device: ikpijbsqxiz4cz2a6s3t6r6gqfqz6dt6mgci5yubzuklc64l3qsa
+    name: ptlug
+  - member: ptlug
+    device: 7rxewg4zhgewlekwdrljk7qqhed4zg36fyc5vnlrh7ozu7dytboa
+    name: golem
+  - member: emiliano-giusti
+    device: ftdvrjwkkq3fqujhewhb62pirccd5in3c2uehbkjor5k272ha5ka
+    name: ptlug-emilianog
+  - member: alessandrocoppi-ui
+    device: b6tya3ado6lz6iqst7tkx7pz3r2rcg7zs2etsja5wy5sjh23tc4q
+    name: ptlug-alessandroc
+  - member: alessiocappe
+    device: zhqcrtupsgr3psjhrdxrot4ihhpbbtrxijg3cmyblyrtmn4tgckq
+    name: ptlug-alessioc
