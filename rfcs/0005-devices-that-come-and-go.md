@@ -1,10 +1,11 @@
 # RFC 0005: Devices that come and go
 
 A program that runs for an hour gets an agent beside it, an identity and
-its bucket, with nobody there. The twelve words stay outside.
+its bucket, with nobody there. The twelve words stay outside, and so does
+every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is built and was tried on a test cluster with a build of it; its exit with released binaries is not run. Step 3 (seats) is not built
-- Version: 2
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is built and was tried on a test cluster with a build of it; its exit with released binaries is not run. Seats are not built. Version 3 makes a seat a device with no key of the member; what that needs was tried with trial builds
+- Version: 3
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
@@ -30,13 +31,26 @@ about containers.
 2. **It says when it is ready.** `redundanet s3 ready`, for whatever
    starts the program beside it.
 3. **It is lent its identity.** The device that keeps the bucket makes a
-   number of identities ahead, while the phrase is there, and lends one
-   to a device for as long as it lives. Such an identity is a **seat**.
-   The phrase is used once and goes away, as it does today.
+   number of identities ahead, while the phrase is there, and lends them.
+   Such an identity is a **seat**. A seat holds no key of the member. It
+   uses the buckets it was lent for, through the device that keeps them,
+   and nothing else of the member: not its other buckets, not its backups,
+   not its other devices. It is ended with one command, and what replaces
+   it is lent with another.
 
 For a cluster there are two files beside the agent's: a policy by which
 the cluster itself adds the agent to the pods another program makes, and
 a small program that hands the seats over.
+
+Version 3 changed what a seat is. In versions 1 and 2 it was a whole
+device, with the member secret. The maintainer asked on 23 December 2026
+for something else in a cluster's Secret than the twelve words: something
+that can be changed, and that does not open everything when it is read by
+the wrong person. A whole device in the Secret would not have been that.
+The member secret is on every device, it opens every backup of the member,
+and a copy of it opens them for good. So a seat no longer has it, and the
+device that keeps the bucket can be outside the cluster, where the member
+secret then stays.
 
 The ground was tried on 23 December 2026 on a test cluster with Velero
 1.19: with the released agent, a policy of the cluster, and a script in
@@ -64,16 +78,19 @@ decided for RFC 0004, and it stands.
 It is not access from the network. The S3 interface listens on loopback
 in every pod.
 
-It is not a smaller kind of device. A seat is a device of the member like
-any other: it holds the member secret and reads everything of that member.
-A cluster that should not read your laptop's backups is a member of its
-own, as `docs/kubernetes.md` says today.
+It is not a way to keep the device that keeps a bucket out of reach. That
+device holds the member secret, as every device but a seat does. Where it
+runs is a choice: "Where the keeping device is", below.
 
 It is not a take-over without a person. When the device that keeps a
 bucket is lost, a person takes the bucket over, as in RFC 0004.
 
 It is not a member made without a person. A cluster cannot make its own
 member, and a seat is made with the phrase.
+
+It is not new keys for a member. What was stored stays under the keys it
+was stored with. A seat that is ended reads nothing new; what it read
+while it was lent, it read.
 
 ## Decided before the design
 
@@ -82,6 +99,9 @@ member, and a seat is made with the phrase.
 | An agent beside every program, or one for the cluster | Beside every program. The maintainer, 21 December 2026. |
 | For containers only, or for all | For all, as in RFC 0004. What is about a cluster is in files beside the agent, and not in it. |
 | A lost keeping device | A person's command, as in RFC 0004. |
+| What is left in a cluster: the twelve words, or something that can be changed | Something that can be changed, and that opens little. The maintainer, 23 December 2026. |
+| Where the device that keeps a cluster's bucket is | Outside the cluster first. Inside stays possible. The maintainer, 23 December 2026. |
+| `pod --phrase-file` | It stays, as the simple way for a cluster at home. The page tells a cluster of an organisation to use a seat. The maintainer, 23 December 2026. |
 
 ## What was tried
 
@@ -137,14 +157,48 @@ middle. Two devices that answer for one name, and a take-over followed,
 which the agent's own tests cover and no cluster has seen. The whole
 cluster lost and brought back with its volumes' files.
 
+### A device without the member secret
+
+The same day and cluster, for version 3. The question was what a device
+that is attached to a bucket uses the member secret for. The agents in
+Velero's pods ran trial builds of step 2's change that throw the member
+secret away at their start, in part or whole, and were started with the
+keeping device named (`--s3-attach BUCKET=DEVICE`). Each still got its
+certificate from the phrase: the trial was of the secret, and not of
+seats. The keeping device stayed a whole device on the released 3.0.81.
+
+| Tried | Result |
+| --- | --- |
+| The whole member secret thrown away, and nothing else changed | The agent was attached a tenth of a second after it had read that it keeps no bucket: with its device named, it read no root. Then every read failed: "the plaintext does not match the capability's key". The backup failed. |
+| Only the key of the roots thrown away | Everything passed, in seven agents with no warning in any: a volume backed up, the namespace deleted and restored with content, owners, modes and the link identical, three volumes in one backup in 29 s (39 to 43 s when the device is searched for), and the upkeep of both repositories. |
+| The whole member secret thrown away, each agent making its objects' keys from a secret of its own, and no key check on a read. A new namespace, so that Velero made a repository of its own for it | The backup completed. The namespace was deleted with its volume and restored: content, owners, modes and the link identical. The keeping device logged no warning. |
+| The keeping device, a whole device, reads what those agents wrote: Velero deleted that backup, which opens the repository from its server's pod | Refused: "the plaintext does not match the capability's key", three times in four seconds. |
+
+So an attached device uses the member secret for one thing when its
+device is named: the secret that an object's key is made from, at a write
+and in the last check of a read. Without it, it stores and reads. What it
+stored is then closed to every whole device of today, which takes the
+object for a damaged one. That is why the object has to say what its key
+is, and why every agent has to read that before a seat writes.
+
+Not tried, of version 3: anything of a seat's role, which no agent knows
+yet; the list a seat is held to; version 2 of the descriptor; a seat
+taken from a file; the keeping device outside the cluster; the upkeep
+with the last of the three builds. A repository that only an agent
+without the key check reads is left in the test bucket.
+
 ## What binds the design
 
-Read in the released agent (3.0.81), or measured in the trial.
+Read in the released agent (3.0.81), or measured in the trials.
 
 | Fact | What it means here |
 | --- | --- |
-| A device's certificate is signed with the member's signing key. That key is made from the twelve words and is on no device. The certificate has no end: it ends by a revocation, which travels in the manifest that the operators sign (`internal/identity`, `internal/manifest`). | Only the phrase makes a device. A device made for an hour is a device for good, unless the operators sign a revision for it. |
-| What a device keeps is its key, the member secret and its certificate (`identity.State`). | Every device of a member reads everything of that member. A seat is no smaller. |
+| A device's certificate is signed with the member's signing key. That key is made from the twelve words and is on no device. The certificate has no end: it ends by a revocation, which the member signs with the phrase too (`device revoke`). A running agent hands the revocation to every storage server and hub at once, and the manifest carries it for the record. A device keeps at most 256 revocations of one member (`internal/identity`, `internal/membership`). | Only the phrase makes a device, and only the phrase ends one. A device made for an hour is a device until somebody types the twelve words for it, and a member cannot end devices without number. |
+| What a device keeps is its key, the member secret and its certificate (`identity.State`). The member secret is made from the twelve words and is the same on every device. | Every device of a member reads everything of that member. |
+| A storage server gives a share to any member's device that asks for it by its index, since repair needs that (`get` in `internal/shareproto`). | What keeps a member's backups closed is the member secret alone. A copy of it opens them for good, and revoking the device it was on changes nothing. |
+| The member secret is used for two things: the key of the roots, and the secret from which the key of every object is made (`internal/engine`, `internal/object`). | A device that reads no root and makes its objects' keys another way has no use for it. Measured: "A device without the member secret", above. |
+| Any device of a member may ask a storage server to delete an object of the member and to list them all, may publish a root, and may see and start things on the member's other devices (`delete`, `list` and `putRoot` in `internal/shareproto`, `redundanet open`). | A device without the member secret is not small yet. Its certificate has to say what it is, and every storage server, hub and device has to hold it to that. |
+| A certificate with a role that an agent does not know is refused whole, and so is an object whose descriptor has a version it does not know (`Certificate.check`, `Descriptor.check`). | A new role and a new kind of object are refused by every agent from before, and are never taken for the old kind. |
 | An agent with no identity waits, and goes on in the same process within a second of its identity being written (`runSetupMode`). | A pod's agent can start before it is given its identity. |
 | `pod --phrase-file` with a file that is not there ends with an error, and the cluster starts the container again and again. | A pod that is restored without the Secret loops. It should wait. |
 | `attach` without `--from` reads the roots of the member's devices and counts every device whose root names the bucket (`keepers` in `internal/s3`). A lost device's root still names it. | After any take-over two roots name the bucket, and a device cannot attach by the name alone. |
@@ -159,16 +213,15 @@ Read in the released agent (3.0.81), or measured in the trial.
 ## The design
 
 ```
-Velero's server pod                     a pod Velero makes for a volume
-  velero --S3, loopback--> agent K        velero --S3, loopback--> agent A
-                           keeps the         ^                     |   |
-                           bucket, and       | seat (once)         |   |
-                           the seats --------+                     |   |
-                              ^  |                                 |   |
-                              |  +<------------ change ------------+   |
-                              |  root                  encrypted bytes |
-                              v                                        v
-                       ------------------ storage servers ------------------
+outside the cluster                   in the cluster
+  agent K                               program --S3, loopback--> agent A
+  keeps the bucket,                                               a seat:
+  the member secret,  <-- questions, changes of its buckets --    no key
+  the seats                                                         |
+     ^                                                              |
+     | root                                         encrypted bytes |
+     v                                                              v
+  ----------------------- storage servers -----------------------
 ```
 
 ### It attaches by itself
@@ -232,60 +285,132 @@ pod's events, which more people read than the agent's own commands.
 ### A seat
 
 A seat is an identity of the member made ahead for a device that will come
-later: a device key, its certificate and the member secret, as `identity
-certify` makes them. The device that keeps the bucket keeps the seats too,
-in its data directory, in a file that is read strictly.
+later. It is three things: a device key, a certificate that the member's
+signing key signed and whose one role is `seat`, and the key of the device
+that made it, which keeps its buckets. The member secret is not among
+them. The device that keeps the buckets keeps the seats too, in its data
+directory, in a file that is read strictly.
+
+**What a seat may do** is a short list. Every storage server, hub and
+device holds it to the list by the role in its certificate:
+
+- reach other devices through the hubs, as any device does;
+- on a storage server: store a share of an object of its member, read a
+  share, and ask whether one is there;
+- ask the device that made it about the buckets it was lent for, with the
+  questions of RFC 0004.
+
+Everything else is refused to it.
+
+- A storage server takes from a seat no request to delete and none to
+  bring back, and no root. It gives it no list of the member's objects and
+  no root. A delete request that a seat signed is refused, whoever brings
+  it.
+- A device of the member gives a seat no status and starts nothing for it
+  (`redundanet open`).
+- The device that made it answers it for the buckets lent with it and for
+  no other. A bucket shared with "every device" is not shared with a seat.
+  It answers for any other bucket as for one that is not there.
+- A hub connects a seat and relays for it. It takes from it no report, no
+  statement and no task, and its page does not list it.
+
+**What it writes.** A seat encrypts an object and sends the shares to the
+storage servers itself, as an attached device does today. The object's key
+is made from a secret of the seat's own, which comes from its device key,
+so that the same bytes stored twice by one seat are one object. The object
+says so: its descriptor has version 2, "the key is the writing device's
+own". The capability goes to the keeping device with the change, as today.
+
+**What it reads.** It asks the keeping device for an object's entry and
+reads the shares itself. Every block is held to the signed share roots,
+the whole ciphertext to its hash, and every segment opens only with the
+object's key, as today. The one check a seat does not make is the last:
+that the plaintext gives the object's key under the member's secret. It
+has no such secret. Nobody makes that check for an object of version 2,
+whose key came from no secret of the member.
+
+**What its agent does not do.** It keeps no bucket and no backup, writes
+no root, runs no cleanup and no restore test, answers none of the member's
+devices and is no storage node. The commands of those things say that a
+seat keeps nothing.
+
+**`--s3-attach BUCKET` on a seat** attaches to the device that made the
+seat. No root is read and nothing is searched. The attachment follows no
+take-over: after one, the new keeping device lends new seats.
 
 Seats are made with the phrase, and only then:
 
 - `redundanet seats make N`, which asks for the phrase as `device pair`
   does;
-- `redundanet pod --phrase-file FILE --seats N`: at a start where the
-  phrase file is there, the device makes its own identity if it has none,
-  and then seats until it has N. In practice that is its first start: the
-  file can go away after it, as today.
+- `redundanet pod --phrase-file FILE --seats N`, for a keeping device that
+  runs in a cluster: at a start where the phrase file is there, the device
+  makes its own identity if it has none, and then seats until it has N.
 
-A seat is lent to one device at a time and comes back when that device is
-gone. It is then lent again. So a member has as many devices as it has
-seats, whatever number of pods came and went, and they are known by
-number: one revision of the manifest ends them all.
-
-A device that takes a seat starts with an empty data directory each time.
+A seat is used by one device at a time. A device that takes a seat starts
+with an empty data directory each time, and makes its S3 key pair anew.
 The agent already runs so: a device that lost its data directory reads
-what it needs from the network. A seat's S3 key pair is made anew by each
-device that takes it.
+what it needs from the network, and a seat needs nothing from it.
 
-### Lending and taking
+### Lending, ending and taking
 
 | Command | What it does |
 | --- | --- |
-| `redundanet seats make N` | With the phrase typed: makes seats until this device has N. |
-| `redundanet seats` | The seats: free or lent, to which name, since when. |
-| `redundanet seats lend NAME` | Writes the identity of a free seat to its output and notes NAME beside it. The same NAME again is given the same seat. When none is free it says so and ends with an error. |
-| `redundanet seats return NAME` | The seat lent to NAME is free again. |
-| `redundanet identity take` | On the new device: reads an identity from its input and makes it this device's. It writes over none. |
+| `redundanet seats make N` | With the phrase typed: makes seats until this device has N that are free. With the phrase there, it also revokes the seats that were ended. |
+| `redundanet seats` | The seats: free, lent or ended; to which name, since when, for which buckets. |
+| `redundanet seats lend NAME --bucket BUCKET` | Writes the text of a free seat to its output, notes NAME beside it and shares the bucket with it. `--bucket` again for another bucket, `--count N` for N seats under one name, a line each. The same NAME again writes the same seats. When too few are free it says so and ends with an error. |
+| `redundanet seats end NAME` | The seats lent to NAME are answered nothing from that moment, and are never lent again. They wait for the phrase to be revoked. |
+| `redundanet seats revoke` | With the phrase typed: signs a revocation for every seat that was ended and hands them to the storage servers and hubs, as `device revoke` does. With `--seat-file FILE`, for the seats in a file: those of a keeping device that is lost. |
+| `redundanet identity take` | On the new device: reads a seat from its input and makes it this device's identity. It writes over none. |
+| `redundanet pod --seat-file FILE` | At a start where the device has no identity: takes the seat in FILE. While the file is not there it waits, as with `--phrase-file`. |
 
 The agent of the new device was waiting for an identity and goes on with
 it at once.
 
-The text of a seat is what makes a device of the member. It travels from
-one command's output to another's input and is never an argument, never a
-file left behind and never in a log. The log of the keeping device says
-that a seat was lent or came back, with the seat's short device name.
+The text of a seat is what makes a device be that seat. It is written to
+the output of `seats lend`, and read from the input of `identity take` or
+from the file `--seat-file` names. It is never an argument and never in a
+log. The log of the keeping device says that seats were lent or ended,
+with each seat's short device name.
 
 Whoever may run the keeping device's commands may lend its seats: on a
 machine its user, in a cluster whoever may run a command in its
 container. That is already whoever may read its S3 key pair.
 
-The agent lends by the word of whoever runs its command. It does not know
-whether the device it lent to is gone. The one that lends and returns is
-the one that knows: in a cluster, the program below.
+### Changing what a cluster holds
+
+What a cluster holds is seats, and seats are changed without the phrase
+for as long as free ones are left:
+
+```
+redundanet seats lend january --bucket velero --count 9   # on the keeping device
+# the cluster's Secrets are replaced with what that wrote, its pods restarted
+redundanet seats end december
+```
+
+From `seats end` on, the old seats are answered nothing. A copy of the old
+Secret opens nothing and learns nothing new, and held no key to begin
+with. What it can still do, until the phrase is next typed and the seats
+are revoked, is store: "Limits", below.
+
+A change after somebody read the Secret, and a change by the calendar, are
+the same three lines.
 
 ### In a cluster
 
-Two files beside the agent's, and nothing in the agent.
+A Secret or two, and two files beside the agent's. Nothing in the agent
+is about a cluster.
 
-**The policy.** A MutatingAdmissionPolicy and its binding, for one
+**A pod that stays**, such as Velero's server or the pod of the chart
+`redundanet-backup`: a Secret with one seat, mounted as a file, and the
+agent started with `--seat-file`, `--s3`, `--s3-credentials` and
+`--s3-attach`. The device's volume can be an empty one that ends with the
+pod: at each start the agent takes the seat that is in the Secret then.
+
+**The pods that come and go**, such as the ones Velero makes for a volume:
+a Secret with a number of seats, the pool, which no pod mounts, and the
+two files.
+
+*The policy.* A MutatingAdmissionPolicy and its binding, for one
 namespace. To every pod that matches it adds:
 
 - the agent, as a container that starts before the program and stays,
@@ -301,99 +426,157 @@ namespace. To every pod that matches it adds:
 It adds nothing else. The key file's place reaches the program from the
 definition its maker copies from, which the person patched once.
 
-**The one that hands seats over.** One small pod from the `kubectl` image
-with a script, and a Role in the namespace that lets it list pods and run
-a command in them. It looks again and again and does two things:
+*The one that hands seats over.* One small pod from the `kubectl` image
+with a script, and a Role in the namespace that lets it read the pool's
+Secret, list pods and run a command in them. It looks again and again:
 
-- for a labelled pod that has no seat yet: `seats lend` on the keeping
-  device, piped into `identity take` in that pod, with the pod's own
-  unique id as the name;
-- for a name a seat is lent to whose pod is deleted or has ended: `seats
-  return`.
+- it asks the agent of every labelled pod which device it is (`identity
+  show`);
+- a seat of the pool that no pod of the namespace is, is free;
+- to a labelled pod that is no device yet it gives a free seat, piped into
+  `identity take` in that pod.
 
-It keeps nothing between two looks. The keeping device's list and the
-cluster's pods are the whole state, so a restart of it loses nothing, and
-a seat that was lent and not yet taken is lent to the same pod again.
+It keeps nothing between two looks. The pool and the cluster's pods are
+the whole state, so a restart of it loses nothing.
 
-It hands a seat back only for a pod the cluster says is gone. A pod on a
-node that does not answer is not gone, and keeps its seat.
+A seat is free again only when the pod that was it is gone, by the
+cluster's word. A pod on a node that does not answer is not gone, and
+keeps its seat.
 
-### When the keeping device is lost
+### Where the keeping device is
 
-As today a person brings it back: a new device from the phrase, the
-bucket taken over, shared again. With `--seats N` that first start makes
-new seats as well. The old seats were on the lost volume. The lost device
-and its seats are revoked with one revision, which also stops their roots
-from naming the bucket thirty days on.
+**Outside the cluster**, on a machine of the member's that is on: a
+storage node, which a member that stores has already, or any machine with
+an agent. That is the way the page gives a cluster of an organisation.
+The cluster then holds seats and nothing else: no words, no member secret,
+no key that opens anything. What the cluster stores waits when that
+machine is away, as RFC 0004 says of any attached device.
 
-The pods that come after attach to the new keeping device by themselves,
-since each asks at its start.
+**Inside the cluster**, as `docs/kubernetes.md` has it today: the agent
+beside Velero's server, or the chart's pod, is a whole device, from the
+phrase or a pairing, and keeps its own bucket. It is the simple way, for
+a cluster at home. Its volume holds the member secret, so the cluster is
+then a member of its own, as the page says today. Such a device lends
+seats to the pods that come and go as one outside would.
+
+### When the keeping device is lost, and when the cluster is
+
+**The keeping device is lost.** A person brings it back, as today: a new
+device from the phrase, the bucket taken over, new seats made and lent,
+the cluster's Secrets replaced. The seats the lost device made were on its
+volume. The cluster's old Secrets still name them: `seats revoke
+--seat-file FILE` revokes the seats a file holds.
+
+**The cluster is lost and the keeping device is outside it.** Nothing is
+taken over and the phrase is not needed. A new cluster is given seats, the
+ones it had or new ones, and reads its bucket.
 
 ### What is shown, and what is not
 
 `redundanet seats` and `s3 status` show seats and attachments on the
 device itself. The log carries counts, codes and short device names, and
-no bucket name, no key and nothing of a seat. On a hub's page a seat is a
-client device of the member, up while it is lent.
+no bucket name, no key and nothing of a seat. A hub's page does not list
+a seat.
 
 ## With Velero
 
-What a person does once, beyond what `docs/kubernetes.md` has today:
+What a person does once, with the keeping device outside the cluster:
 
-1. Velero is installed with its node agent.
-2. The patch of Velero's server gains `--seats N`. The node agent is
-   patched with the place of the key file, as the server is.
-3. The policy and the one that hands seats over are applied.
-4. On the keeping device: `s3 make velero`, as today, and `s3 share
-   velero`.
-5. The phrase's Secret is deleted, as today.
+1. On the keeping device: `s3 make velero`, `seats make 16` with the
+   phrase typed, and `seats lend NAME --bucket velero --count 9`: a seat
+   for Velero's server and eight for the pods it makes.
+2. Two Secrets in Velero's namespace: the server's seat, and the pool.
+3. Velero is installed with its node agent. The patch of its server has
+   `--seat-file` and `--s3-attach velero` where it has `--phrase-file`
+   today, and no claim for the device. The node agent is patched with the
+   place of the key file, as the server is.
+4. The policy and the one that hands seats over are applied.
 
 After that a backup with the files of volumes, a restore and the upkeep
-make their own pods, and each gets its agent, its seat and the bucket.
+make their own pods, and each gets its agent, its seat and the bucket. No
+word of the phrase and no key of the member was in the cluster.
 
 ## Older agents, and the order of release
 
-Nothing that is stored changes and no record is new. A seat is an ordinary
-device to every storage server and every hub, so no release is needed on
-the network. The agents that take part are those of one cluster, from one
-image, and need the release that has the flag and the commands. The
-keeping device answers them with the questions of RFC 0004, released in
-3.0.78.
+Two things are new to every agent: the role `seat` in a certificate, and
+version 2 of an object's descriptor. Neither changes the form of a signed
+record. A role is a word in a list that is there, and the version is a
+number in a field that is there.
+
+An agent from before refuses both whole, so nothing of a seat is taken
+for the old kind. A storage server or a hub from before refuses a seat's
+connection. A device from before does not read an object a seat wrote,
+and says that it does not know the version.
+
+So who reads comes first, as with the listings of RFC 0003:
+
+1. A release in which every agent knows the role, holds a seat to its
+   list, and reads version 2. Nothing makes a seat yet.
+2. When the storage servers and hubs of a network run it, a release in
+   which seats are made, lent and taken.
+
+A seat stores only on storage servers that know it. While too few of them
+do, what its program stores is refused with `503`, and the agent's log
+says why. `seats lend` refuses while the earlier agent that the updater
+keeps beside this one does not read version 2: a way back to it would
+leave the keeping device unable to read what its seats wrote.
+
+Step 2 of this document needs none of this, and nothing it does changes.
 
 ## Limits, said plainly
 
 - **No seat without the keeping device.** It is the bucket's single place
-  already (RFC 0004), and now the seats' too.
+  already (RFC 0004), and now the seats' too. With the keeping device
+  outside the cluster, what the cluster stores and reads waits while that
+  machine is away or cannot be reached.
+- **A seat that is lent reads its buckets.** Whoever holds it then reads
+  everything in the buckets lent with it, writes to them and deletes in
+  them. What was deleted is kept for the bucket's history days, and by the
+  two-phase deletion after them.
+- **What was read, was read.** Ending a seat takes nothing back. Whoever
+  used it while it was lent learned the keys of the objects they asked
+  for, and those objects stay open to them wherever they can still get the
+  shares. Nothing stored is encrypted again.
+- **A seat that was ended can still store, until it is revoked.** Its
+  certificate is good until the phrase is typed. It is answered nothing
+  and reads nothing new, but a storage server takes its shares, and they
+  count against the member's allocation until a cleanup removes them.
+- **Ending seats for good takes the phrase, and has a bound.** A device
+  keeps at most 256 revocations of one member. Seats that pods take in
+  turn are not ended. The seats of a cluster's Secrets are, at every
+  change.
+- **The keeping device holds the member secret.** Outside the cluster,
+  that is one more machine of yours that holds it. Inside, it is the
+  cluster.
+- **The seats are at rest** on the keeping device's volume, in the clear
+  for the file's owner, and in the cluster's Secrets. Whoever reads a
+  Secret holds its seats. The keeping device knows them all: it made them.
 - **The seats are a number.** A pod that finds none free waits, and its
   program does not start. Velero waits only so long for a pod it made to
   be ready, by a setting of its own.
-- **A seat is a whole device.** Whatever holds one reads everything of the
-  member. A cluster that uses seats is a member of its own.
-- **The seats are at rest on the keeping device's volume**, as a headless
-  device's identity is: in the clear, for the file's owner. Whoever owns
-  the cluster owns them. What is gained over the phrase left in the
-  cluster is this: they are a known number, they make no further device,
-  and one revision ends them. That revision is the operators'.
-- **The keeping device knows the seats' keys.** It made them.
-- **The one that hands seats over runs commands in the pods of its
-  namespace.** It is given that namespace and no other.
+- **Two seats that store the same bytes store two objects.** Each makes
+  keys of its own. The tools that store to S3 keep one copy of what
+  repeats already.
+- **A network must know seats first**: its storage servers and its hubs,
+  and the member's devices that read the bucket.
+- **The one that hands seats over reads the pool and runs commands in the
+  pods of its namespace.** It is given that namespace and no other.
 - **Whoever may make a pod in that namespace is given a seat.** A pod
   that carries the label gets one, whoever made it. The namespace is the
   line, as it is for a Secret.
 - **A seat on its way passes through the cluster's own servers**, as a
   Secret does.
-- **After a take-over a start is slower.** While the lost device's root
-  still names the bucket, every device waits the probe's ten seconds
-  before it is attached, unless the device is named: 12 seconds from the
-  agent's start in the trial, where two lost devices' roots name the
-  bucket. Pods made together wait together.
+- **A device that is no seat and attaches by the name alone waits after a
+  take-over.** While the lost device's root still names the bucket it
+  waits the probe's ten seconds: 12 seconds from the agent's start in the
+  trial. A seat names its device and does not wait.
 - **The policy needs Kubernetes 1.36.** On an older cluster the agent is
   written into a pod's own definition, which is possible only for pods
   whose definition is yours.
-- **Velero's upkeep pod names the device's claim.** Velero copies the
-  volumes of its server's pod. On a cluster of several nodes that pod then
-  runs where the server runs. Not tried.
-- **Every seat is a row on the hub's page.**
+- **With the keeping device beside Velero's server**, Velero's upkeep pod
+  names that device's claim: Velero copies the volumes of its server's
+  pod. On a cluster of several nodes that pod then runs where the server
+  runs. Not tried.
 - **The volume's data is many changes through one device.** RFC 0004's
   limit on the tail that the devices share is for all the pods together.
 - **Windows nodes are not built for.**
@@ -405,19 +588,55 @@ keeping device answers them with the questions of RFC 0004, released in
   an hour, each for good. The twelve words are in every such pod, so
   whoever owns the cluster is the member, and there is no way back but a
   new member and every byte stored again.
+- **A seat that is a whole device**, as versions 1 and 2 of this document
+  had it. It takes the making of devices out of the cluster and leaves the
+  member secret in it, in every seat: whoever reads one reads everything
+  of the member, for good, whatever is revoked after.
+- **The Secret wrapped**, by a vault or by a cloud's key service. That
+  changes who can read the Secret, and the wrapping can be changed. What
+  is inside is the same once it is read. It goes with seats as with
+  anything else: `--seat-file` reads a file, whoever put it there.
+- **A cluster that is a member of its own, and nothing more.** It bounds
+  what the cluster's key opens to the cluster's backups. It cannot be
+  changed: a new member is every byte stored again.
+- **New keys for the whole member**: a member secret for each period,
+  made from the phrase and a number, and the roots sealed under the
+  newest. It would help a stolen laptop as much as a cluster. It is the
+  largest change of all: the form of the roots, the new secret handed to
+  every device that stays, and everything stored before still under the
+  old one. A cluster that holds no member secret does not need it.
+- **A keeping device with keys of its own**, made from the member secret
+  and its device key, so that it could run in the cluster and still open
+  nothing of the member's other devices, and be changed as seats are. It
+  changes the form of the roots, and a cleanup by a device that cannot
+  read the member's other roots has no rule yet. Later, if a machine
+  outside the cluster proves too much to ask.
+- **A second secret of the member for what seats write**, given to a seat
+  by its keeping device, so that every device could still make the key
+  check. The seat would hold a secret of the member after all, small as it
+  is: with it somebody can tell whether a file they hold is among what the
+  member's seats stored. And an agent from before would take such an
+  object for a damaged one, where it says of version 2 that it does not
+  know it.
+- **No Secret at all.** The cluster proves what it is with its own
+  short-lived token to a device outside it, which lends a seat for it, as
+  clouds do for their own services. It needs a device that checks a
+  cluster's tokens and a rule for which pod may have what. Later.
 - **Certificates that end**, signed by a device the member appointed for
   it. The right form for machines by the thousand: each keeps its own key,
   and nothing is left to revoke. Every storage server, every hub and every
   device would have to read a new kind of certificate, which is a change
-  of a signed record at the centre of the trust, and a release the whole
-  network needs first. It can come later, if seats prove too few.
+  of a signed record at the centre of the trust, where a seat's role is a
+  word in a record that stays as it is. And a key that signs would be at
+  rest beside the cluster. It can come later, if seats prove too few.
 - **The keeping device keeps the member's signing key** and certifies each
   newcomer's own key. The signing key at rest in the cluster is the phrase
   at rest in the cluster.
 - **One identity for all the short-lived pods.** A device is one agent
   (RFC 0004).
 - **The seats in a Secret that every pod mounts**, each pod picking one.
-  Nobody decides between two pods, and two agents run as one device.
+  Nobody decides between two pods, and two agents run as one device. The
+  pool is a Secret, and one pod alone reads it and decides.
 - **An agent for each node**, on the node's loopback, for pods on the
   node's network. It is not an agent beside every program, and a backup
   pod on the node's network reaches more than it should.
@@ -441,18 +660,32 @@ Each ends with something that runs.
    script", above. Exit, with released binaries on a test cluster: that
    trial again, the identity still from the phrase's Secret, which is for
    a trial and is not what the page tells anyone to do.
-3. **Seats.** `seats make`, `lend`, `return`, `identity take`, `pod
-   --seats`; the policy and the one that hands seats over, in
+3. **The network knows a seat.** The role, and the list a seat is held
+   to, on storage servers, hubs and devices; version 2 of the descriptor,
+   read by every agent. No command makes a seat. Exit: on a test network
+   of released agents, a certificate with the role, made for the test, is
+   held to the list by every server, hub and device, request by request;
+   an agent of the release before refuses it whole.
+4. **Seats.** `seats make`, `lend`, `end`, `revoke`, `identity take`,
+   `pod --seat-file`, `pod --seats`, and the agent that runs as a seat.
+   Exit, with released binaries and the keeping device on another
+   machine: a program stores and reads through a seat; an ended seat is
+   answered nothing; a revoked one is refused by the storage servers; a
+   seat that asks for everything it may not is given nothing; the seats
+   are changed while a program stores.
+5. **The cluster.** The chart and the patch of Velero with a seat in the
+   phrase's place; the policy and the one that hands seats over, in
    `agent/deploy/velero`; the hard rules below in `CLAUDE.md`; the page
-   says that Velero keeps the files of volumes. Exit, with released
-   binaries: backups, restores and upkeep with the phrase's Secret
-   deleted; more pods than seats; a pod and the keeping device killed in
-   the middle; the one that hands seats over restarted in the middle; the
-   whole cluster lost and brought back with its volumes' files; the seats
-   of a lost cluster revoked on the test network; everything under "not
-   tried" that a single node allows.
-4. **Later, each its own decision:** certificates that end; a hub that
-   shows seats apart from a person's devices; an attachment that only
+   says that Velero keeps the files of volumes, and how what a cluster
+   holds is changed. Exit, with released binaries: backups, restores and
+   upkeep with no phrase and no member secret in the cluster; more pods
+   than seats; a pod and the keeping device killed in the middle; the one
+   that hands seats over restarted in the middle; the seats changed
+   between two backups, and the old Secret tried after; the whole cluster
+   lost and brought back with its volumes' files, the phrase not typed;
+   everything under "not tried" that a single node allows.
+6. **Later, each its own decision:** a keeping device with keys of its
+   own; certificates that end; no Secret at all; an attachment that only
    reads, for a pod that only restores; a general policy for any pod that
    carries a label; databases and the attack drill, which are the next
    part of the cluster plan and not of this document.
@@ -465,11 +698,19 @@ The hard rules of step 2, which are in `CLAUDE.md` with it:
   neither.
 - `redundanet s3 ready` names no bucket.
 
-The hard rules of step 3:
+The hard rules of steps 3 to 5:
 
-- A seat is made with the phrase, and with nothing else.
-- A seat is lent to one name at a time. Its text is on no command line,
-  in no file left behind and in no log.
+- A seat holds no key of the member: not the member secret, and nothing
+  made from it.
+- A seat is held to its list by the role in its certificate, on every
+  storage server, hub and device. What is not on the list is refused to
+  it, and a new thing a device may ask is not a seat's until the list
+  says so.
+- A seat is made with the phrase and with nothing else, and it is ended
+  for good with the phrase and with nothing else.
+- A bucket is shared with a seat by lending, and in no other way.
+- An object of version 2 is written by a seat and by no other device.
+- A seat's text is on no command line and in no log.
 - `identity take` writes over no identity.
 
 ## What this changes in RFC 0004
@@ -483,12 +724,19 @@ The hard rules of step 3:
 - `attach` by the name alone still asks for `--from` when two roots name
   the bucket. The flag at start has the rule above, since nobody is there
   to be asked.
+- "Every device of yours", in `share`, does not count a seat. A bucket is
+  shared with a seat by lending.
+- An attached device holds nothing of a bucket. One that is a seat holds
+  nothing of the member either.
 
-## The questions of the draft, as decided
+## The questions, as decided
 
 The draft ended with seven questions. The maintainer answered them on 23
-December 2026, each as the draft recommended, and the text above follows
-the answers.
+December 2026, each as the draft recommended. Version 3 follows three
+more decisions of that day, in "Decided before the design", and keeps the
+seven: a seat is still what a device that comes is lent, the cluster's own
+way of running a command in a pod still hands it over, and there are
+still 16. What a seat is has changed.
 
 | | Question | Decided |
 | --- | --- | --- |
@@ -497,5 +745,18 @@ the answers.
 | 3 | The word | "Seat": lent, taken, free, returned. |
 | 4 | How many seats the patch makes | 16. Each is one more identity at rest, and each is a row on the hub's page. In the trial Velero kept a pod alive for each of a backup's three volumes at once. |
 | 5 | Two devices answer for one name | Attach to neither. The other choice, the newer root, writes into one of two buckets without a word. |
-| 6 | The releases | Step 2 by itself, then step 3, and the page says that Velero keeps the files of volumes only with step 3. |
+| 6 | The releases | Step 2 by itself, then the seats, and the page says that Velero keeps the files of volumes only with the seats (step 5, as the steps are numbered now). |
 | 7 | The policy: for Velero's pods, or for any pod with a label | Velero's first, which is tried. The general one later. |
+
+Version 3 had six questions of its own. The maintainer answered them on
+23 December 2026, each as the text recommended, and the text above follows
+the answers.
+
+| | Question | Decided |
+| --- | --- | --- |
+| 8 | How a seat makes the keys of what it writes | Keys of its own, and the object says so (version 2). The other way, a second secret of the member that a seat is given, keeps the key check and leaves a secret of the member in the cluster. |
+| 9 | `share` for every device, and seats | Not a seat. A seat has the buckets it was lent with and no other. |
+| 10 | How a seat is ended for good | With the phrase, as any device is, after `seats end` has cut it off at once. The other way is a new signed record by which a keeping device ends the seats it made, which every server would have to read. |
+| 11 | The releases | Two: the network knows a seat, then seats are made. One release would make seats that most servers refuse for the first hour. |
+| 12 | Where the seats for the pods that come and go are | In a Secret that one pod alone reads and hands out from. Version 2 had them on the keeping device, asked by a command in its container, which needs that device in the cluster. |
+| 13 | A hub's page | It lists no seat: a seat reports nothing. `redundanet seats` on the keeping device shows them. |
