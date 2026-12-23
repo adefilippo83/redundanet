@@ -127,6 +127,9 @@ type ServiceConfig struct {
 	// NoRemote says the agent answers none of the member's other
 	// devices (--no-remote): it then shares no bucket with them.
 	NoRemote bool
+	// Seats, when set, is the book of the seats this device lends (RFC
+	// 0005). Without it no seat is answered for a bucket.
+	Seats Seats
 	// Credentials, when set, is a file the device's key pair is also
 	// written to, in the form of an AWS credentials file and for the
 	// owner alone (--s3-credentials): for a program of this machine that
@@ -162,6 +165,17 @@ type Service struct {
 	// live is the gateway while the interface listens, for what must not
 	// wait for the lock: the answers to the member's other devices.
 	live atomic.Pointer[Gateway]
+
+	// afterKept is for a test: it runs once a question was answered
+	// and before the answer is given.
+	afterKept func()
+
+	// rm is held while a bucket of this device is removed, from before
+	// its sharing and lending are forgotten until it is gone, and by
+	// whoever asks whether the device keeps a bucket in order to lend
+	// with it (Keeps): so nobody is told of a bucket that is half
+	// removed. It is taken before every other lock here.
+	rm sync.RWMutex
 
 	// What this device shares and is attached to (shared.go). mu is
 	// never taken while smu is held.
@@ -254,7 +268,7 @@ func (s *Service) gateway() (*Gateway, error) {
 	cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Member: s.cfg.Member, Device: s.cfg.Device, Access: s.set.Access, Secret: s.set.Secret,
 		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now,
 		Pages:    s.cfg.Pages != nil && s.cfg.Pages(),
-		Attached: s.keeperOf, AttachedList: s.attachedList, Deleted: s.deleted, Awaited: s.awaits}
+		Attached: s.keeperOf, AttachedList: s.attachedList, Removing: s.removing, Awaited: s.awaits}
 	if s.cfg.Tune != nil {
 		s.cfg.Tune(&cfg)
 	}
@@ -527,6 +541,9 @@ type Status struct {
 	// interface answers too (RFC 0004).
 	Shared   []SharedStatus   `json:"shared,omitempty"`
 	Attached []AttachedStatus `json:"attached,omitempty"`
+	// Lent is the buckets seats are lent with, by the name each lending
+	// was noted under (RFC 0005).
+	Lent []LentStatus `json:"lent,omitempty"`
 	// Awaited is the buckets named at the agent's start (--s3-attach)
 	// that are not attached yet (RFC 0005).
 	Awaited []AwaitedStatus `json:"awaited,omitempty"`
@@ -555,6 +572,7 @@ func (s *Service) Status(ctx context.Context) *Status {
 		st.CleanupWaits = s.cfg.CleanupWaits()
 	}
 	st.Shared, st.Attached = s.sharingStatus(ctx)
+	st.Lent = s.lentStatus()
 	st.Awaited = s.awaitedStatus()
 	st.SharingError = s.shrErr
 	if g == nil {

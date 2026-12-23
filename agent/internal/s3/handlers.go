@@ -130,11 +130,12 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 			if b.keeper != nil {
 				return errKeepers
 			}
+			// Who the bucket was shared with and lent to is forgotten
+			// where the removal is made (Config.Removing), and not
+			// here: the bucket is gone also when its root missed a
+			// majority and this request is answered 503.
 			if e := g.timed(w, func() *apiError { return g.commit(r.Context(), record{Op: opRemove, Bucket: name}) }); e != nil {
 				return e
-			}
-			if g.cfg.Deleted != nil {
-				g.cfg.Deleted(name)
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return nil

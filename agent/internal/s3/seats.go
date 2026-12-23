@@ -1,0 +1,125 @@
+package s3
+
+import (
+	"context"
+	"errors"
+	"sort"
+
+	"github.com/adefilippo83/redundanet/agent/internal/identity"
+)
+
+// Seats is the book of the seats this device lends (RFC 0005), as the
+// interface asks it. A bucket is shared with a seat by lending, and in no
+// other way: what `share` wrote in s3-shared.json says nothing of a seat,
+// so an agent from before seats, were the device put back to it, shares
+// nothing with one.
+type Seats interface {
+	// Lent reports whether a seat is lent now, and with the bucket.
+	Lent(seat identity.Key, bucket string) bool
+	// Lendings is the seats that are lent now: by bucket, then by the
+	// name they were lent under.
+	Lendings() map[string]map[string][]identity.Key
+	// Forget is told of a bucket of this device that is being deleted,
+	// before it is: no seat is lent with it from then on, and it
+	// answers the seats that were. An error is a book that could not be
+	// written, or that does not read: the bucket is then not deleted.
+	Forget(bucket string) ([]identity.Key, error)
+}
+
+// lent says whether a seat is answered for a bucket: the one place the
+// interface asks.
+func (s *Service) lent(seat identity.Key, bucket string) bool {
+	return s.cfg.Seats != nil && s.cfg.Seats.Lent(seat, bucket)
+}
+
+// Keeps answers nil when this device keeps the bucket and answers other
+// devices for it, and otherwise why not: what a seat is lent with.
+func (s *Service) Keeps(ctx context.Context, bucket string) error {
+	if !bucketName.MatchString(bucket) {
+		return errors.New(badName)
+	}
+	if s.cfg.NoRemote {
+		return errors.New("this device was started with --no-remote: it answers no other device, and so keeps no bucket for a seat")
+	}
+	// Not while a bucket is being removed (removing).
+	s.rm.RLock()
+	defer s.rm.RUnlock()
+	g, err := s.own(ctx)
+	if err != nil {
+		return err
+	}
+	if g.bucket(bucket) == nil {
+		if s.keeperOf(bucket) != nil {
+			return errors.New("another device keeps that bucket, and this one is attached to it: a seat is lent by the device that keeps the bucket")
+		}
+		return errors.New("this device has no bucket of that name: redundanet s3 status lists its buckets")
+	}
+	return nil
+}
+
+// Unseat ends the questions of these seats that are being answered: the
+// seats were ended, and are answered nothing from that moment.
+func (s *Service) Unseat(seats []identity.Key) {
+	gone := map[identity.Key]bool{}
+	for _, k := range seats {
+		gone[k] = true
+	}
+	s.smu.Lock()
+	defer s.smu.Unlock()
+	ended := 0
+	for _, a := range s.asking {
+		if gone[a.device] {
+			a.ended = true
+			a.cancel()
+			ended++
+		}
+	}
+	for _, by := range s.counts {
+		for k := range by {
+			if gone[k] {
+				delete(by, k)
+			}
+		}
+	}
+	s.log.Info("seats were ended, and are answered nothing", "seats", len(seats), "questions_ended", ended)
+}
+
+// LentStatus is the seats a bucket is lent with under one name, as Status
+// gives them, with what they asked since the agent started.
+type LentStatus struct {
+	Bucket    string `json:"bucket"`
+	Name      string `json:"name"`
+	Seats     int    `json:"seats"`
+	Questions int64  `json:"questions"`
+	Changes   int64  `json:"changes"`
+}
+
+// lentStatus is the lendings for a status.
+func (s *Service) lentStatus() []LentStatus {
+	if s.cfg.Seats == nil {
+		return nil
+	}
+	var out []LentStatus
+	lend := s.cfg.Seats.Lendings()
+	s.smu.Lock()
+	for bucket, names := range lend {
+		for name, seats := range names {
+			ls := LentStatus{Bucket: bucket, Name: name, Seats: len(seats)}
+			for _, k := range seats {
+				if c := s.counts[bucket][k]; c != nil {
+					ls.Questions += c.Questions
+					ls.Changes += c.Changes
+				}
+			}
+			out = append(out, ls)
+		}
+	}
+	s.smu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Bucket != out[j].Bucket {
+			return out[i].Bucket < out[j].Bucket
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}

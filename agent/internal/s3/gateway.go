@@ -94,11 +94,16 @@ type Config struct {
 	// attach to and has not attached to yet (RFC 0005): the device makes
 	// no bucket of that name, and a request for it is told to ask again.
 	Awaited func(bucket string) bool
-	// Deleted, when set, is told that a bucket of this device was
-	// deleted: what was shared of it is shared no longer.
-	Deleted func(bucket string)
-	Log     *slog.Logger
-	Now     func() time.Time
+	// Removing, when set, removes a bucket of this device: it forgets
+	// who the bucket was shared with and lent to, in memory and on the
+	// disk, and then calls remove, which takes the bucket away. When it
+	// cannot forget it answers why, has not called remove, and the
+	// bucket stays. So no sharing and no lending of a name outlives the
+	// bucket that had it, whatever becomes of the root that carries the
+	// removal: a bucket made again under the name is another bucket.
+	Removing func(bucket string, remove func()) error
+	Log      *slog.Logger
+	Now      func() time.Time
 }
 
 // DefaultHistoryDays is for how many days a bucket keeps its earlier
@@ -195,7 +200,17 @@ type pending struct {
 	rec  record
 	size int
 	done chan *apiError
+	// ctx is the request the change came with, and with is the changes
+	// that came with it. A change whose request ended before any of
+	// them was begun is not made: whoever asked has been told to ask
+	// again, or was a seat that was ended meanwhile.
+	ctx  context.Context
+	with *together
 }
+
+// together is the changes of one request. Only the committer reads and
+// writes it.
+type together struct{ begun bool }
 
 // New makes a gateway; nothing is read until the first request, or until
 // Run has gone a second.
@@ -598,12 +613,28 @@ func (g *Gateway) apply(ctx context.Context, st *state, rec *record) *apiError {
 			return asAPI(err)
 		}
 		g.mu.Lock()
-		defer g.mu.Unlock()
-		if len(b.root.kids) > 0 {
+		empty, live := len(b.root.kids) == 0, st == g.state
+		g.mu.Unlock()
+		if !empty {
 			return &apiError{409, "BucketNotEmpty", "the bucket has keys in it"}
 		}
-		delete(st.buckets, rec.Bucket)
-		st.gone[rec.Bucket] = true
+		remove := func() {
+			g.mu.Lock()
+			delete(st.buckets, rec.Bucket)
+			st.gone[rec.Bucket] = true
+			g.mu.Unlock()
+		}
+		// Only the committer changes the buckets, so the bucket is as
+		// it was found when remove runs. A removal read again from the
+		// tail, at a start, forgot what it had to when it was made.
+		if live && g.cfg.Removing != nil {
+			if err := g.cfg.Removing(rec.Bucket, remove); err != nil {
+				g.log.Warn("a bucket was not deleted: who it was shared with or lent to could not be forgotten first", "err", err)
+				return &apiError{503, "ServiceUnavailable", "the bucket was not deleted: " + err.Error()}
+			}
+			return nil
+		}
+		remove()
 		return nil
 	case opUpload, opPart, opAbort:
 		g.mu.Lock()
@@ -665,12 +696,13 @@ func (g *Gateway) commit(ctx context.Context, rec record) *apiError {
 // their order, and in as few roots as the committer takes them in.
 func (g *Gateway) commitAll(ctx context.Context, recs []record) *apiError {
 	ps := make([]*pending, len(recs))
+	with := &together{}
 	for i := range recs {
 		recs[i].At = g.cfg.Now().UnixNano()
 		if err := g.shorten(ctx, &recs[i]); err != nil {
 			return asAPI(err)
 		}
-		ps[i] = &pending{rec: recs[i], size: recordSize(&recs[i]), done: make(chan *apiError, 1)}
+		ps[i] = &pending{rec: recs[i], size: recordSize(&recs[i]), done: make(chan *apiError, 1), ctx: ctx, with: with}
 	}
 	for _, p := range ps {
 		select {
@@ -800,6 +832,17 @@ func (g *Gateway) commitBatch(ctx context.Context, batch []*pending) {
 		group = nil
 	}
 	for _, p := range batch {
+		// A request that ended while its changes waited is told
+		// nothing more, and none of them is made. One of whose changes
+		// the first was begun has the rest made too: they belong
+		// together.
+		if p.ctx != nil && p.ctx.Err() != nil && !p.with.begun {
+			p.done <- errUnknown
+			continue
+		}
+		if p.with != nil {
+			p.with.begun = true
+		}
 		g.mu.Lock()
 		stale := g.stale
 		g.mu.Unlock()
