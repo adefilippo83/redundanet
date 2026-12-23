@@ -28,7 +28,7 @@ Every change to membership is a pull request against `manifests/manifest.yaml`: 
    scripts/sign.sh manifest PR        # a number or the branch, for example join-request/42; no argument signs the current branch
    ```
 
-   It builds the signing tool from main, checks out the pull request, shows the manifest diff, refuses a revision that does not rise, validates, asks, signs, pushes `manifests/manifest.sig` and a copy of the pair under the revision's number (`manifests/revisions/NUMBER/`, below), waits for the checks and merges. It refuses a key that the manifest on main does not list as an operator. On a network with a quorum every operator runs this same command, and it merges only once enough have signed (below). `--dry-run` stops before signing; the key file is `~/.redundanet/operator.key` unless `OPERATOR_KEY` names another. By hand it is:
+   It builds the signing tool from main, checks out the pull request, shows the manifest diff, refuses a revision that does not rise, validates, asks, signs, pushes `manifests/manifest.sig` and a copy of the pair under the revision's number (`manifests/revisions/NUMBER/`, below), waits for the checks, approves the pull request when somebody else opened it, and merges. Main takes a pull request that the join workflow or another person opened only with an approval, and the push of the signature dismisses one given before it, so the script gives it after the checks: to the commit it pushed, and only when the pull request changes nothing but the manifest, its signature and the pair kept under the revision's number. One that changes any other file is not approved by the script: read it, approve it on GitHub, and run the same command again. It refuses a key that the manifest on main does not list as an operator. On a network with a quorum every operator runs this same command, and it merges only once enough have signed (below). `--dry-run` stops before signing; the key file is `~/.redundanet/operator.key` unless `OPERATOR_KEY` names another. By hand it is:
 
    ```bash
    redundanet manifest sign --key operator.key --manifest manifests/manifest.yaml
@@ -75,7 +75,7 @@ Without the key any one listed operator signs, which is the rule of a network wi
 scripts/sign.sh manifest PR
 ```
 
-The first operator's run signs and pushes; it says how many signatures are missing and does not merge. Each further run shows who has signed, adds that operator's signature and pushes. The run that completes both counts waits for the checks and merges. The order is free: an operator the revision adds may sign before one in force. By hand, the first signature is `manifest sign` and each further one is
+The first operator's run signs and pushes; it says how many signatures are missing and does not merge. Each further run shows who has signed, adds that operator's signature and pushes. The run that completes both counts waits for the checks, approves the pull request when another operator or the join workflow opened it, and merges. The order is free: an operator the revision adds may sign before one in force. By hand, the first signature is `manifest sign` and each further one is
 
 ```bash
 redundanet manifest cosign --key operator.key --manifest manifests/manifest.yaml [--base base.yaml]

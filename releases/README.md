@@ -44,7 +44,12 @@ To publish a release:
    to appear on the pull request, ten minutes at most, and then to pass;
    when GitHub's Actions are behind and the check does not appear, it
    stops without merging and the same command, run again later, takes up
-   the signed branch and its pull request.
+   the signed branch and its pull request. Main asks for an approval of a
+   pull request that somebody else opened, which here is one another
+   signer started: once the checks have passed the script gives it, to
+   the commit it pushed, and only because that pull request changes
+   nothing but the index and its signature. Its own pull request needs
+   none, and GitHub would take none.
    `--dry-run` stops before signing and is the way to try the comparison.
    The key file is `~/.redundanet/release.key` unless `RELEASE_KEY` names
    another.
@@ -100,7 +105,8 @@ a signature says "I built this source and got these bytes". The first run
 signs and pushes the pull request; it says how many signatures are missing,
 does not merge, and the release stays a draft. Each further run finds the
 pull request's index equal to the one it built, adds its signature and
-pushes. The run that completes the number waits for the checks, merges and
+pushes. The run that completes the number waits for the checks, approves
+the pull request when another signer opened it, merges and
 publishes. When main moved in between and the index built is no longer the
 pull request's, the run says so and starts the signatures again. The script
 refuses a key that is not one of the source's, whose signature would not
