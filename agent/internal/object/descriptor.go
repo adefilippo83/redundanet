@@ -47,8 +47,8 @@ func (d *Descriptor) Params() Params {
 }
 
 func (d *Descriptor) check() error {
-	if d.Version != FormatVersion {
-		return fmt.Errorf("object: descriptor version %d is not %d", d.Version, FormatVersion)
+	if d.Version != DescriptorMember && d.Version != DescriptorOwnKey {
+		return fmt.Errorf("object: descriptor version %d is not one this agent reads (%d, %d)", d.Version, DescriptorMember, DescriptorOwnKey)
 	}
 	if err := d.Params().check(); err != nil {
 		return err
@@ -87,6 +87,9 @@ func Sign(d Descriptor, dev *identity.DeviceKey, cert *identity.SignedCertificat
 	if cert.Certificate.Member != d.Owner {
 		return nil, errors.New("object: the device is not certified for the descriptor's owner")
 	}
+	if err := signerFits(&d, cert); err != nil {
+		return nil, err
+	}
 	body, err := d.Encode()
 	if err != nil {
 		return nil, err
@@ -94,9 +97,28 @@ func Sign(d Descriptor, dev *identity.DeviceKey, cert *identity.SignedCertificat
 	return &SignedDescriptor{Descriptor: d, Signature: dev.Sign(domainDescriptor, body), Certificate: *cert}, nil
 }
 
+// signerFits holds a descriptor's version to the device that signs it: a
+// seat signs version 2 and nothing else, and nobody else signs version 2.
+// So an object whose key no reader can hold to the member's secret is
+// always one a seat wrote, and a seat, which has no such secret, cannot
+// pass an object off as one that was made from it. This is the one place
+// the two are held together: a storage server asks it for every share it
+// is given, a repair worker for every object it rebuilds, a reader for
+// every object it opens.
+func signerFits(d *Descriptor, cert *identity.SignedCertificate) error {
+	switch seat := cert.Seat(); {
+	case seat && d.Version != DescriptorOwnKey:
+		return fmt.Errorf("object: a seat signs a descriptor of version %d only, and this one is of version %d", DescriptorOwnKey, d.Version)
+	case !seat && d.Version == DescriptorOwnKey:
+		return fmt.Errorf("object: a descriptor of version %d is signed by a seat only", DescriptorOwnKey)
+	}
+	return nil
+}
+
 // Verify checks the record end to end: the certificate is valid and for
 // this network, it names the descriptor's owner, the signing device is the
-// certified one, and the signature covers the descriptor as encoded.
+// certified one, the version is one that device may sign, and the
+// signature covers the descriptor as encoded.
 func (s *SignedDescriptor) Verify(network string) error {
 	if err := s.Descriptor.check(); err != nil {
 		return err
@@ -110,6 +132,9 @@ func (s *SignedDescriptor) Verify(network string) error {
 	}
 	if c.Member != s.Descriptor.Owner {
 		return errors.New("object: descriptor signed by a device of another member")
+	}
+	if err := signerFits(&s.Descriptor, &s.Certificate); err != nil {
+		return err
 	}
 	body, err := s.Descriptor.Encode()
 	if err != nil {

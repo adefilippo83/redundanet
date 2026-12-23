@@ -34,6 +34,12 @@ type Peer struct {
 	Certificate *SignedCertificate
 }
 
+// Seat reports whether the peer connected with a seat's certificate. Every
+// place that takes a request from a device asks it before anything else:
+// the mesh and a hub give each request the certificate of the connection
+// it came on (TestAStreamCarriesTheCertificateOfItsConnection).
+func (p Peer) Seat() bool { return p.Certificate.Seat() }
+
 // Allow decides whether a verified device may connect: the membership
 // package answers it from the signed manifest and the revocation list. It is
 // called with the member's status unknown to this package.

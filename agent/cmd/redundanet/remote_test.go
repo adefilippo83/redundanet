@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/api"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
@@ -120,8 +121,9 @@ func TestTheQuestionAboutABucketBetweenDevices(t *testing.T) {
 		t.Fatalf("a device without the interface: %v", err)
 	}
 	var from identity.Key
-	answers.keep(func(_ context.Context, device identity.Key, ask []byte) ([]byte, error) {
-		from = device
+	var asSeat bool
+	answers.keep(func(_ context.Context, p identity.Peer, ask []byte) ([]byte, error) {
+		from, asSeat = p.Device, p.Seat()
 		return append([]byte("heard "), ask...), nil
 	})
 	over := func(handle func(identity.Peer, string, wire.Stream), m identity.Key) func(context.Context, identity.Key, []byte) ([]byte, error) {
@@ -129,6 +131,27 @@ func TestTheQuestionAboutABucketBetweenDevices(t *testing.T) {
 	}
 	if b, err := over(shareproto.Serve(nil, h, nil), member)(ctx, far, []byte("q")); err != nil || string(b) != "heard q" || from != asker {
 		t.Fatalf("a question to the keeping device: %q %v, from %s", b, err, from.Short())
+	}
+	if asSeat {
+		t.Fatal("a device that is no seat was handed to the interface as a seat")
+	}
+	// A seat's question goes on with the seat's certificate: the
+	// interface answers a seat for less than a device.
+	var seed identity.Seed
+	seed[0] = 5
+	seatDev, err := identity.NewDeviceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seatCert, err := identity.Issue(seed, identity.Certificate{Network: "testnet", Device: seatDev.ID(), Roles: []string{identity.RoleSeat}, IssuedAt: time.Now(), Serial: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seatsOwn := answers.handler(seed.MemberKey())
+	seat := identity.Peer{Device: seatDev.ID(), Member: seed.MemberKey(), Certificate: seatCert}
+	ask := askKeeper(shareproto.NewClient(shareproto.LocalOpener(seat, shareproto.Serve(nil, seatsOwn, nil))))
+	if b, err := ask(ctx, far, []byte("q")); err != nil || string(b) != "heard q" || from != seatDev.ID() || !asSeat {
+		t.Fatalf("a seat's question to the keeping device: %q %v, from %s, as a seat %v", b, err, from.Short(), asSeat)
 	}
 	from = identity.Key{}
 	if _, err := over(shareproto.Serve(nil, h, nil), aKey(t))(ctx, far, []byte("q")); !errors.Is(err, s3.ErrRefuses) || !strings.Contains(err.Error(), "own member") || !from.IsZero() {

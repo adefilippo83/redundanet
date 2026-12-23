@@ -36,6 +36,24 @@ const (
 	domainDescriptor   = "object-descriptor"
 )
 
+// The versions of a descriptor. The version says where the object's key
+// came from, and the record has the same form in both. An agent from
+// before version 2 refuses a descriptor that says 2, whole.
+const (
+	// DescriptorMember: the key is made from the member's convergence
+	// secret and the plaintext. Two uploads of one file by a member are
+	// one object, and a reader that holds the secret holds the plaintext
+	// to the key (Decode). Every device that holds the member secret
+	// writes it, and no other version.
+	DescriptorMember = FormatVersion
+	// DescriptorOwnKey: the key is the writing device's own, made from a
+	// secret that device alone holds. It is what a seat writes (RFC 0005),
+	// which holds no secret of the member, and nobody holds the plaintext
+	// to the key by the member's secret: the key came from none. A seat
+	// signs it and no other device does (SignedDescriptor.Verify).
+	DescriptorOwnKey = 2
+)
+
 // Key is an object's symmetric key: 32 bytes, derived from the plaintext.
 type Key [32]byte
 

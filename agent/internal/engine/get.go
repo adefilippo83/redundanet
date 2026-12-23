@@ -330,6 +330,14 @@ func (e *Native) Repair(ctx context.Context, rc object.ReadCap) (*Health, error)
 	if hl.Placed {
 		return hl, nil
 	}
+	// An object a seat wrote has a key that came from the seat's own
+	// secret (RFC 0005): this device cannot make it again from the bytes,
+	// and does not sign a descriptor of its version. The network's repair
+	// works on the shares as they are, and is what brings such an object
+	// back to its number.
+	if desc.Version == object.DescriptorOwnKey {
+		return hl, ErrSeatsObject
+	}
 	srcs, release, err := shareproto.Sources(ctx, e.cfg.Timeout, sources)
 	defer release()
 	if err != nil {

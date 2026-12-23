@@ -184,6 +184,9 @@ func SignDelete(network string, dev *identity.DeviceKey, cert *identity.SignedCe
 	if cert == nil || cert.Certificate.Device != dev.ID() {
 		return nil, errors.New("shareproto: the certificate is not this device's")
 	}
+	if cert.Seat() {
+		return nil, errors.New("shareproto: a seat signs no delete token")
+	}
 	t := &DeleteToken{Network: network, Member: cert.Certificate.Member, Device: dev.ID(), StorageIndex: si, DescriptorHash: dhash,
 		IssuedAt: issuedAt.UTC().Truncate(time.Second), Certificate: *cert}
 	body, err := identity.Marshal(deleteBody{t.Network, t.Member, t.Device, t.StorageIndex, t.DescriptorHash, t.IssuedAt})
@@ -202,6 +205,11 @@ func (t *DeleteToken) Verify(network string) error {
 	}
 	if err := t.Certificate.Verify(); err != nil {
 		return fmt.Errorf("shareproto: delete token certificate: %w", err)
+	}
+	// A seat deletes nothing: a token that one signed is refused whoever
+	// brings it, a device that is no seat too.
+	if t.Certificate.Seat() {
+		return errors.New("shareproto: a seat signs no delete token")
 	}
 	c := t.Certificate.Certificate
 	if c.Network != network || c.Member != t.Member || c.Device != t.Device {
@@ -245,6 +253,9 @@ func SignRoot(network string, dev *identity.DeviceKey, cert *identity.SignedCert
 	if cert == nil || cert.Certificate.Device != dev.ID() {
 		return nil, errors.New("shareproto: the certificate is not this device's")
 	}
+	if cert.Seat() {
+		return nil, errors.New("shareproto: a seat signs no root")
+	}
 	e := &RootEnvelope{Network: network, Member: cert.Certificate.Member, Device: dev.ID(), Version: version, Ciphertext: ciphertext, Certificate: *cert}
 	body, err := identity.Marshal(rootBody{e.Network, e.Member, e.Device, e.Version, e.Ciphertext})
 	if err != nil {
@@ -262,6 +273,12 @@ func (e *RootEnvelope) Verify(network string) error {
 	}
 	if err := e.Certificate.Verify(); err != nil {
 		return fmt.Errorf("shareproto: root certificate: %w", err)
+	}
+	// A seat keeps nothing and writes no root: one that it signed is no
+	// root, to the storage server that is handed it and to the device
+	// that reads it.
+	if e.Certificate.Seat() {
+		return errors.New("shareproto: a seat signs no root")
 	}
 	c := e.Certificate.Certificate
 	if c.Network != network || c.Member != e.Member || c.Device != e.Device {

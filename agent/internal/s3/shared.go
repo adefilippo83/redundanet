@@ -257,8 +257,14 @@ func (s *Service) attachedList() []AttachedBucket {
 // entry, a listing, the uploads. The answer carries an S3 error when
 // there is one. What is logged names the device, and no bucket and no
 // key.
-func (s *Service) Kept(ctx context.Context, device identity.Key, raw []byte) ([]byte, error) {
+//
+// A seat (RFC 0005) is answered for the buckets it was lent with and for
+// no other: a bucket shared with every device of the member is not shared
+// with a seat. No seat is lent a bucket yet, so a seat is answered for
+// none, each as a bucket that is not there.
+func (s *Service) Kept(ctx context.Context, peer identity.Peer, raw []byte) ([]byte, error) {
 	start := time.Now()
+	device := peer.Device
 	q, ae := readQuestion(raw)
 	var h *heard
 	op := "?"
@@ -266,15 +272,16 @@ func (s *Service) Kept(ctx context.Context, device identity.Key, raw []byte) ([]
 		h = refusal(ae)
 	} else {
 		op = q.Op
-		h = s.answer(ctx, device, q)
+		h = s.answer(ctx, peer, q)
 	}
 	s.log.Debug("question of another device of the member", "peer", device.Short(), "op", op, "status", h.Status, "code", h.Code, "ms", time.Since(start).Milliseconds())
 	return identity.Marshal(h)
 }
 
-func (s *Service) answer(ctx context.Context, device identity.Key, q *question) *heard {
+func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *heard {
+	device := peer.Device
 	s.smu.Lock()
-	if !s.shr.Shared[q.Bucket].with(device) {
+	if peer.Seat() || !s.shr.Shared[q.Bucket].with(device) {
 		s.smu.Unlock()
 		return refusal(errNotShared)
 	}

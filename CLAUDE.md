@@ -179,6 +179,31 @@ that chain.
   that answer are two buckets, and it attaches to neither. It makes no
   take-over. `redundanet s3 ready` names no bucket, since what runs it
   keeps its line where more people read.
+- **A seat is held to its list by the role in its certificate**
+  (RFC 0005), on every storage server, hub and device. A storage server
+  takes from it a share of an object that it signed itself, and reads or
+  answers for an object of its own member (`seatMay`, `seatOwn` and `put`
+  in `internal/shareproto`); a hub connects it and relays for it, and
+  takes no other frame (`seatFrame` in `internal/hub`); a device of its
+  member takes its question about a bucket, gives it no status and starts
+  nothing (`Remote.serve`), and `Service.Kept` in `internal/s3` answers
+  it for no bucket: none is lent yet. What is not on the list is
+  refused, and a new request or frame is not a seat's until the list
+  says so (`TestTheRequestsOfASeatArePinned`,
+  `TestTheFramesOfASeatArePinned`). A seat's certificate has that one
+  role. A delete token or a root that a seat signed is refused, whoever
+  brings it. The role is read from the certificate of the connection a
+  stream came on and from nowhere else
+  (`TestNoPeerIsBuiltWithoutItsCertificate`). No command makes a seat,
+  and an agent does not start on a seat's identity (`noSeat`).
+- **An object's descriptor has version 1 or 2, and version 2 is a
+  seat's.** It says that the object's key came from the writing device's
+  own secret. A seat signs that version and no other, and no other
+  device signs it (`signerFits` in `internal/object`, held at `Sign` and
+  at `Verify`): so a read leaves out its last check, the key under the
+  member's secret, for version 2 alone, and keeps it for every object a
+  device with the member secret wrote. A new meaning of the key is a new
+  version, never a field.
 - **No bucket name and no key on the status page, in the log or in the
   diagnostics bundle.** `internal/s3` logs counts and codes
   (`TestTheLogNamesNoBucketAndNoKey` reads the log after every kind of

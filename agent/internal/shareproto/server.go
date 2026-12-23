@@ -77,6 +77,13 @@ func (s *Server) Handle(peer identity.Peer, _ string, st wire.Stream) {
 // serve answers a request already read from its stream.
 func (s *Server) serve(peer identity.Peer, st wire.Stream, req *Request) {
 	var err error
+	if peer.Seat() && !seatMay(req.Type) {
+		if err = refuse(st, StatusRefused, seatRefused); err != nil {
+			st.CancelRead(1)
+		}
+		s.log.Debug("refused to a seat", "type", req.Type, "peer", peer.Device.Short())
+		return
+	}
 	switch req.Type {
 	case TypePut:
 		err = s.put(peer, st, req)
@@ -264,6 +271,17 @@ func (s *Server) put(peer identity.Peer, st wire.Stream, req *Request) error {
 	if sd.Descriptor.StorageIndex != req.StorageIndex {
 		return refuse(st, StatusBad, "the storage index does not match the descriptor")
 	}
+	// A seat stores what it wrote itself: an object of its member, under
+	// a descriptor it signed, which is one of version 2 (Verify). It is
+	// no repair worker, and it tops up no object of another device.
+	if peer.Seat() {
+		if owner != peer.Member {
+			return refuse(st, StatusRefused, "a seat stores only objects of its own member")
+		}
+		if sd.Certificate.Certificate.Device != peer.Device {
+			return refuse(st, StatusRefused, "a seat stores only an object that it signed itself")
+		}
+	}
 	// A device that is not the owner's stores a share only as a repair
 	// worker carrying a task signed by a hub of this network that names
 	// it, this object under this descriptor, and this server for this
@@ -392,6 +410,9 @@ const whoseObject = "two members hold an object under this storage index and the
 
 // get serves a complete share's hashes and a range of its blocks.
 func (s *Server) get(peer identity.Peer, st wire.Stream, req *Request) error {
+	if err := seatOwn(peer, req); err != nil {
+		return refuse(st, StatusRefused, err.Error())
+	}
 	if err := s.st.Available(); err != nil {
 		return refuse(st, StatusUnavailable, err.Error())
 	}
@@ -450,6 +471,9 @@ func (s *Server) get(peer identity.Peer, st wire.Stream, req *Request) error {
 // has answers what the server holds of one owner's object; a hit by the
 // owner's device touches the object's clock.
 func (s *Server) has(peer identity.Peer, st wire.Stream, req *Request) error {
+	if err := seatOwn(peer, req); err != nil {
+		return refuse(st, StatusRefused, err.Error())
+	}
 	if err := s.st.Available(); err != nil {
 		return refuse(st, StatusUnavailable, err.Error())
 	}

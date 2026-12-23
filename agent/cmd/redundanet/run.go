@@ -125,6 +125,18 @@ func (rc *runtimeConfig) snapshot(ep *transport.Endpoint, u *update.Updater, w *
 	return s
 }
 
+// noSeat refuses to run an agent or a hub on a seat's identity (RFC
+// 0005). This agent knows a seat when one asks it something, and holds it
+// to its list; it does not run as one. An agent that did, with all an
+// agent does, would be refused most of it by every storage server and
+// hub, one request at a time.
+func noSeat(st *identity.State) error {
+	if st.Certificate.Seat() {
+		return errors.New("this device's certificate is a seat's, and this version of the agent does not run as a seat")
+	}
+	return nil
+}
+
 // loadRuntime builds what agent and hub share. With a descriptor in the
 // data directory (after `network join`) the manifest comes from the network
 // and refreshes itself; with --manifest it comes from a file, trusting the
@@ -140,6 +152,9 @@ func loadRuntime(ctx context.Context, dir, network, mPath, sigPath string, verbo
 	}
 	st, err := loadState(identityPath(d), network)
 	if err != nil {
+		return nil, err
+	}
+	if err := noSeat(st); err != nil {
 		return nil, err
 	}
 	dev, err := st.Device()

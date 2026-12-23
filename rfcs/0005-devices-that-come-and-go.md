@@ -4,7 +4,7 @@ A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside, and so does
 every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is built and was tried on a test cluster with a build of it; its exit with released binaries is not run. Seats are not built. Version 3 makes a seat a device with no key of the member; what that needs was tried with trial builds
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is built and was tried with a build of it; its exit, which takes released agents, is not run. No command makes a seat, and no agent runs as one
 - Version: 3
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
@@ -150,8 +150,9 @@ when its device has answered nothing for thirty seconds.
 | The words of the phrase in the pods' logs | One of the twelve is in them, and is as often in the log of an agent that read no phrase: an ordinary word of the log. |
 
 Not tried, of either: seats, since they are not built. Released
-binaries. Several nodes. Velero's other way of moving volume data, from
-snapshots: the policy names its pods' labels and no such pod was made. A
+binaries, until "Step 2's exit" below. Several nodes. Velero's other way
+of moving volume data, from snapshots: the policy names its pods' labels
+and no such pod was made. A
 volume of many gigabytes. The keeping device or a pod killed in the
 middle. Two devices that answer for one name, and a take-over followed,
 which the agent's own tests cover and no cluster has seen. The whole
@@ -186,6 +187,66 @@ yet; the list a seat is held to; version 2 of the descriptor; a seat
 taken from a file; the keeping device outside the cluster; the upkeep
 with the last of the three builds. A repository that only an agent
 without the key check reads is left in the test bucket.
+
+### Step 2's exit, with released binaries
+
+The same day and cluster, after 3.0.82 was released. Every pod Velero made
+took the released image, `ghcr.io/adefilippo83/redundanet:3.0.82`, with
+`--s3-attach` and with `redundanet s3 ready` as its startup probe. The
+keeping device ran the released 3.0.81. Nothing was typed in any pod. The
+identity was still the phrase's Secret, which is for a trial and is not
+what the page tells anyone to do.
+
+| Tried | Result |
+| --- | --- |
+| A volume of 205 files, 34.6 MB, backed up | Completed 24 s after it was asked for. |
+| The namespace deleted with its volume, then restored | Completed. Content, owners, modes and the link identical. |
+| Three volumes in one backup | Completed in 49 s. Each agent was attached about 12 s after it had read its buckets. |
+| Velero's upkeep of two repositories | Both jobs succeeded, in 21 and 19 s. |
+| The keeping device's log | No warning and no error. |
+| A pod with `--phrase-file` and no Secret | It ran and waited, with no restart, and said so once in its log. The Secret was made, and 64 s later the device had made itself and `s3 ready` said yes. |
+| At the end | The policy's binding and the phrase's Secret were removed, and no pod held the phrase's file. |
+
+### A seat held to its list
+
+The same day, for step 3, with a build of it. On one machine, on its
+loopback: two hubs, three storage servers, and a device of a member with
+its S3 interface on and a bucket shared with every device. Each was a real
+agent started from a signed manifest file. One hub and one storage server
+ran the code of the release before, 3.0.82, built from its tag. A tool of
+the trial, which is no part of the agent, made a certificate with the role
+`seat` for that member and asked for everything. Then it asked the same as
+a device of the member that is no seat.
+
+| Asked by the seat | Answered |
+| --- | --- |
+| A channel to the hub of this build | Up. The hub's page does not list the seat. It lists the other device, which sent the same report. |
+| A channel to the hub of the release before | Refused: "bad certificate". |
+| The storage servers of this build: store a share of an object of version 2 that it signed, ask whether it is there, read a share of it, read a share of an object of its member | Taken, each. |
+| The same servers: store a share of an object another device signed | Refused: "a seat stores only an object that it signed itself". |
+| The same servers: the list of the member's objects, what the member holds, the member's roots, a root, a delete token, an object brought back, a revocation | Refused, each: "a seat may not ask this". |
+| The storage server of the release before | No session. |
+| The device of its member: its status, and something to start | Refused, each. |
+| The same device: the listing of a bucket shared with every device | Answered as for a bucket that is not there. The other device was given the listing. |
+
+The device that is no seat was given each of these, or was refused for a
+reason that is not the role: an object touched within seven days is not
+deleted, and an action nobody knows is not started.
+
+The agent's own tests hold the same and more, on a hub, a transport and a
+store in one process: every request and every frame by its name, against
+a list that a new one has to be added to; a seat with a second role; a
+delete token and a root that a seat signed, brought by another device; an
+object of version 2 read by a device of the member; such an object
+repaired by a storage node at the hub's word, with no key. Each rule was
+taken out in turn, and each time a test failed.
+
+Not tried, of step 3: released agents, which is its exit. Several
+machines. A device of the member reading a seat's object with the agent's
+own commands, which need a network that was joined: the trial ran from a
+manifest file, and the tests read one. A revocation that a seat hands to
+a hub, which the tests cover: a hub that runs from a manifest file keeps
+none.
 
 ## What binds the design
 
@@ -295,24 +356,31 @@ directory, in a file that is read strictly.
 device holds it to the list by the role in its certificate:
 
 - reach other devices through the hubs, as any device does;
-- on a storage server: store a share of an object of its member, read a
-  share, and ask whether one is there;
+- on a storage server: store a share of an object that it signed itself,
+  and read a share of an object of its member or ask whether one is
+  there;
 - ask the device that made it about the buckets it was lent for, with the
   questions of RFC 0004.
 
 Everything else is refused to it.
 
 - A storage server takes from a seat no request to delete and none to
-  bring back, and no root. It gives it no list of the member's objects and
-  no root. A delete request that a seat signed is refused, whoever brings
-  it.
+  bring back, no root and no revocation. It gives it no list of the
+  member's objects, no root and no count of what the member holds. It
+  takes from it no share of an object another device signed, and tells it
+  nothing of another member's object. A delete request or a root that a
+  seat signed is refused, whoever brings it.
 - A device of the member gives a seat no status and starts nothing for it
   (`redundanet open`).
 - The device that made it answers it for the buckets lent with it and for
   no other. A bucket shared with "every device" is not shared with a seat.
   It answers for any other bucket as for one that is not there.
 - A hub connects a seat and relays for it. It takes from it no report, no
-  statement and no task, and its page does not list it.
+  statement, no revocation and no word of a task, and its page does not
+  list it.
+
+A seat's certificate has that one role: a certificate that names `seat`
+beside another role is no certificate.
 
 **What it writes.** A seat encrypts an object and sends the shares to the
 storage servers itself, as an attached device does today. The object's key
@@ -537,6 +605,11 @@ Step 2 of this document needs none of this, and nothing it does changes.
   used it while it was lent learned the keys of the objects they asked
   for, and those objects stay open to them wherever they can still get the
   shares. Nothing stored is encrypted again.
+- **A seat can stand in an object's way.** Under the index of an object
+  it read, it can store other bytes on a storage server that holds no
+  share of that object yet, and a share of the object is then refused
+  there. It changes and removes no share that is held. A device with the
+  member secret can do as much today.
 - **A seat that was ended can still store, until it is revoked.** Its
   certificate is good until the phrase is typed. It is answered nothing
   and reads nothing new, but a storage server takes its shares, and they
@@ -654,18 +727,20 @@ Each ends with something that runs.
 
 1. **The ground.** No code. Tried on 23 December 2026: "What was tried",
    above.
-2. **Attach and ready.** Built. `--s3-attach`, `redundanet s3 ready`, and
-   a `pod` that waits when its phrase file is not there. The docs of the
-   three. Tried on 23 December 2026 with a build of it: "Step 2, with no
-   script", above. Exit, with released binaries on a test cluster: that
-   trial again, the identity still from the phrase's Secret, which is for
-   a trial and is not what the page tells anyone to do.
-3. **The network knows a seat.** The role, and the list a seat is held
-   to, on storage servers, hubs and devices; version 2 of the descriptor,
-   read by every agent. No command makes a seat. Exit: on a test network
-   of released agents, a certificate with the role, made for the test, is
-   held to the list by every server, hub and device, request by request;
-   an agent of the release before refuses it whole.
+2. **Attach and ready.** Released in 3.0.82. `--s3-attach`,
+   `redundanet s3 ready`, and a `pod` that waits when its phrase file is
+   not there. The docs of the three. Tried on 23 December 2026 with a
+   build of it: "Step 2, with no script", above. Exit, with released
+   binaries on a test cluster: met the same day, "Step 2's exit, with
+   released binaries", above.
+3. **The network knows a seat.** Built. The role, and the list a seat is
+   held to, on storage servers, hubs and devices; version 2 of the
+   descriptor, read by every agent. No command makes a seat, and an agent
+   does not start on a seat's identity. Tried on 23 December 2026 with a
+   build of it: "A seat held to its list", above. Exit, not run: on a
+   test network of released agents, a certificate with the role, made for
+   the test, is held to the list by every server, hub and device, request
+   by request; an agent of the release before refuses it whole.
 4. **Seats.** `seats make`, `lend`, `end`, `revoke`, `identity take`,
    `pod --seat-file`, `pod --seats`, and the agent that runs as a seat.
    Exit, with released binaries and the keeping device on another
@@ -698,18 +773,21 @@ The hard rules of step 2, which are in `CLAUDE.md` with it:
   neither.
 - `redundanet s3 ready` names no bucket.
 
-The hard rules of steps 3 to 5:
+The hard rules of step 3, which are in `CLAUDE.md` with it:
 
-- A seat holds no key of the member: not the member secret, and nothing
-  made from it.
 - A seat is held to its list by the role in its certificate, on every
   storage server, hub and device. What is not on the list is refused to
   it, and a new thing a device may ask is not a seat's until the list
   says so.
+- An object of version 2 is written by a seat and by no other device.
+
+The hard rules of steps 4 and 5:
+
+- A seat holds no key of the member: not the member secret, and nothing
+  made from it.
 - A seat is made with the phrase and with nothing else, and it is ended
   for good with the phrase and with nothing else.
 - A bucket is shared with a seat by lending, and in no other way.
-- An object of version 2 is written by a seat and by no other device.
 - A seat's text is on no command line and in no log.
 - `identity take` writes over no identity.
 

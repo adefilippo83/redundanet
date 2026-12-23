@@ -279,17 +279,23 @@ func (s *session) setConn(conn *quic.Conn, path string) {
 }
 
 func (s *session) serve(conn *quic.Conn, path string) {
+	// A stream's peer is the peer of the connection it came on, with the
+	// certificate that connection presented: what a device may ask goes by
+	// the roles of its certificate (a seat is held to a short list), and a
+	// session outlives its connections. A connection whose certificate
+	// does not read is given no stream.
+	peer, perr := identity.PeerFromConnectionState(conn.ConnectionState().TLS)
+	if perr == nil && peer.Device != s.peer {
+		perr = errors.New("the connection is another device's")
+	}
 	go func() {
 		for {
 			st, err := conn.AcceptStream(s.ctx)
 			if err != nil {
 				return
 			}
-			if s.ep.cfg.OnStream != nil {
-				s.mu.Lock()
-				peer := identity.Peer{Device: s.peer, Member: s.member}
-				s.mu.Unlock()
-				go s.ep.cfg.OnStream(peer, path, st)
+			if s.ep.cfg.OnStream != nil && perr == nil {
+				go s.ep.cfg.OnStream(*peer, path, st)
 			} else {
 				st.CancelRead(0)
 				st.CancelWrite(0)
