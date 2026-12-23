@@ -22,6 +22,9 @@
 # the files, by default ~/.redundanet/release.key and ~/.redundanet/operator.key.
 # Before a merge it waits for the check named validate to appear on the
 # pull request and to pass, ten minutes at most (CHECK_WAIT, in seconds).
+# Then it approves the pull request when somebody else opened it, which
+# main asks for, and only when it changes no file but the ones this run
+# signed.
 set -euo pipefail
 
 usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
@@ -104,6 +107,60 @@ wait_checks() {
     waited=$((waited + 10))
   done
   gh pr checks "$pr" --watch --fail-fast || die "the checks of #$pr failed; fix them and merge by hand"
+}
+
+# Approves the pull request this run is about to merge, when somebody else
+# opened it. Main takes such a pull request only with an approval: a join
+# request's is opened by the workflow, and where more than one signs, a
+# pull request is opened by whoever signed first. GitHub neither asks nor
+# takes an approval from the one who opened a pull request, so for one's
+# own this does nothing.
+#
+# The approval says no more than the signature this run made. It is given
+# only when the pull request changes no file but the ones named, which are
+# the files this run showed and signed, and it is given to the commit this
+# run pushed, never to one that came after. A pull request that changes
+# anything else is not approved here: it is read and approved on GitHub,
+# and the same command, run again, finds that approval and merges. An
+# approval given before this run pushed does not count, because the push
+# dismisses it; that is why the approval is here, after the push and the
+# checks.
+approve() {
+  local pr=$1
+  shift
+  local author me head changed path allowed ok
+  author=$(gh pr view "$pr" --json author --jq .author.login) || die "#$pr could not be read; nothing was approved or merged"
+  me=$(gh api user --jq .login) || die "GitHub did not say who is signed in; nothing was approved or merged"
+  [ -n "$author" ] && [ -n "$me" ] || die "GitHub did not say who opened #$pr or who is signed in; nothing was approved or merged"
+  [ "$author" != "$me" ] || return 0
+  head=$(git rev-parse HEAD)
+  [ "$(gh pr view "$pr" --json headRefOid --jq .headRefOid)" = "$head" ] || die "#$pr is not at the commit this run pushed; nothing was approved or merged. Run the same command again"
+  # Approved already at this very commit, by the one who runs this: an
+  # earlier run did it, or they read the pull request on GitHub.
+  local had
+  had=$(gh api "repos/{owner}/{repo}/pulls/$pr/reviews" --paginate --jq ".[] | select(.state == \"APPROVED\" and .user.login == \"$me\" and .commit_id == \"$head\") | .id") || die "the reviews of #$pr could not be read; nothing was approved or merged"
+  [ -z "$had" ] || return 0
+  changed=$(git diff --name-only --no-renames origin/main...HEAD) || die "what #$pr changes could not be listed; nothing was approved or merged"
+  [ -n "$changed" ] || die "#$pr changes nothing against main; nothing was approved or merged"
+  while read -r path; do
+    ok=0
+    for allowed in "$@"; do
+      [ "$path" != "$allowed" ] || ok=1
+    done
+    [ "$ok" = 1 ] || die "#$pr also changes $path, which this run did not show or sign, so it is not approved here. Read the whole pull request and approve it on GitHub; then run the same command again, or merge it by hand"
+  done <<< "$changed"
+  say "approving #$pr, opened by $author: it changes only what was signed here"
+  gh api "repos/{owner}/{repo}/pulls/$pr/reviews" -f event=APPROVE -f commit_id="$head" -f body="Approved by scripts/sign.sh: the pull request changes only the files that were signed." >/dev/null \
+    || die "#$pr could not be approved. Approve it on GitHub and run the same command again to merge it"
+  # GitHub takes a moment to count an approval. The merge is asked for once
+  # it has, or after a minute, and then says itself what is in its way.
+  local waited=0 state
+  while [ "$waited" -lt 60 ]; do
+    state=$(gh pr view "$pr" --json mergeStateStatus --jq .mergeStateStatus 2>/dev/null || true)
+    case "$state" in BLOCKED|UNKNOWN|"") ;; *) break ;; esac
+    sleep 5
+    waited=$((waited + 5))
+  done
 }
 
 # The signing tool comes from main as it is on GitHub, built before any
@@ -236,6 +293,7 @@ sign_release() {
     return
   fi
   wait_checks "$pr"
+  approve "$pr" releases/index.yaml releases/index.sig
   gh pr merge "$pr" --merge --delete-branch --match-head-commit "$(git rev-parse HEAD)"
   gh release edit "$tag" --draft=false >/dev/null
   git switch -q main
@@ -337,6 +395,7 @@ sign_manifest() {
   fi
   if [ -n "$pr" ]; then
     wait_checks "$pr"
+    approve "$pr" manifests/manifest.yaml manifests/manifest.sig "$kept/manifest.yaml" "$kept/manifest.sig"
     gh pr merge "$pr" --merge --delete-branch --match-head-commit "$(git rev-parse HEAD)"
     git switch -q main
     git merge -q --ff-only origin/main 2>/dev/null || git pull -q --ff-only
