@@ -7,7 +7,6 @@ revision: 19
 network:
   name: redundanet
   encoding: {k: 2, n: 4}
-  encoding_transition: {from: {k: 2, n: 3}, to: {k: 2, n: 4}, deadline: 2026-12-17}
 operators:
   - name: adefilippo83
     key: qlsi3aptqpe73pu4m4b6ahlaa5bwse2op7m7hjgzvxe7dxgp7i2q
@@ -53,22 +52,22 @@ members:
 storage:
   - member: adefilippo83
     device: ne6ftzx2ygt53rmixrdknd7abvtu2774ejyrntv3kf3hnyy445fa
-    name: falcon
+    name: PTLUG-AlessandroD1
   - member: adefilippo83
     device: f3tvhbkoldiobpjza7uocjt62a5onkcuthrpjbatoryuibcbue5a
-    name: falcon-1
+    name: PTLUG-AlessandroD2
   - member: ptlug
     device: ikpijbsqxiz4cz2a6s3t6r6gqfqz6dt6mgci5yubzuklc64l3qsa
-    name: ptlug-1
+    name: PTLUG-ptlug
   - member: ptlug
     device: 7rxewg4zhgewlekwdrljk7qqhed4zg36fyc5vnlrh7ozu7dytboa
-    name: ptlug-2
+    name: GOLEM-golem
   - member: emiliano-giusti
     device: ftdvrjwkkq3fqujhewhb62pirccd5in3c2uehbkjor5k272ha5ka
-    name: pc-redundanet
+    name: PTLUG-EmilianoG
   - member: alessandrocoppi-ui
     device: b6tya3ado6lz6iqst7tkx7pz3r2rcg7zs2etsja5wy5sjh23tc4q
-    name: raspberryred
+    name: PTLUG-AlessandroC
   - member: alessiocappe
     device: zhqcrtupsgr3psjhrdxrot4ihhpbbtrxijg3cmyblyrtmn4tgckq
-    name: redundanetnode-alessio
+    name: PTLUG-AlessioC
