@@ -1,0 +1,6 @@
+network: redundanet
+revision: 20
+issued_at: 2026-12-23T23:28:59Z
+sha256: ae81285071062670554e103a5119154c1110d1bae1a04a013e1cd643afa9992f
+operator: qlsi3aptqpe73pu4m4b6ahlaa5bwse2op7m7hjgzvxe7dxgp7i2q
+signature: oCO6Nx2AWv6ZEP69BuxBYFyhrxXycQxxQ2y9viSI5CTHvmjhSRa/p+Y1zdq1Ht6f7aNmSFZtwKFtHka3xfESBg==
