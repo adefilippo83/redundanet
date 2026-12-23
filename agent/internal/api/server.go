@@ -123,6 +123,11 @@ type RevokeReport struct {
 	ServersTotal int `json:"servers_total"` // storage servers in the manifest
 	Hubs         int `json:"hubs"`          // hubs that took it
 	HubsTotal    int `json:"hubs_total"`
+	// OfMember is how many revocations of the member this device keeps
+	// now, and OfMemberMost how many a device keeps at most: past that
+	// number no device and no seat of the member is revoked this way.
+	OfMember     int `json:"of_member,omitempty"`
+	OfMemberMost int `json:"of_member_most,omitempty"`
 }
 
 // Config wires the server. With Snapshot set the server starts with its
@@ -136,6 +141,7 @@ type Config struct {
 	Actions  Actions
 	Jobs     *jobs.Runner // backup, restore test and restore; nil on a hub
 	S3       S3           // the S3 interface's commands; nil where there is none
+	Seats    Seats        // the book of the seats this device lends; nil where it keeps none
 	Logs     *logbuf.Buffer
 	Log      *slog.Logger
 	Setup    *SetupActions // the wizard's actions; nil once the device has an identity
@@ -149,7 +155,10 @@ type Runtime struct {
 	Actions  Actions
 	Jobs     *jobs.Runner
 	S3       S3
-	Logs     *logbuf.Buffer
+	// Seats is the book of the seats this device lends (RFC 0005); nil
+	// on a device that keeps none.
+	Seats Seats
+	Logs  *logbuf.Buffer
 }
 
 // SetupActions is the wizard behind the page before the device has an
@@ -292,7 +301,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, log: cfg.Log.With("component", "api"), auth: newAuth(token), tmpl: tmpl, started: time.Now()}
 	if cfg.Snapshot != nil {
-		s.runtime.Store(&Runtime{Snapshot: cfg.Snapshot, Actions: cfg.Actions, Jobs: cfg.Jobs, S3: cfg.S3, Logs: cfg.Logs})
+		s.runtime.Store(&Runtime{Snapshot: cfg.Snapshot, Actions: cfg.Actions, Jobs: cfg.Jobs, S3: cfg.S3, Seats: cfg.Seats, Logs: cfg.Logs})
 	} else if cfg.Setup == nil {
 		return nil, errors.New("api: a server needs a snapshot to serve or setup actions to offer")
 	}
@@ -349,6 +358,11 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/s3/unshare", s.apiS3Unshare)
 	mux.HandleFunc("POST /api/s3/attach", s.apiS3Attach)
 	mux.HandleFunc("POST /api/s3/detach", s.apiS3Detach)
+	mux.HandleFunc("GET /api/seats", s.apiSeats)
+	mux.HandleFunc("POST /api/seats/add", s.apiSeatsAdd)
+	mux.HandleFunc("POST /api/seats/lend", s.apiSeatsLend)
+	mux.HandleFunc("POST /api/seats/end", s.apiSeatsEnd)
+	mux.HandleFunc("POST /api/seats/revoked", s.apiSeatsRevoked)
 	s.srv = &http.Server{Handler: s.guard(keyed(mux)), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

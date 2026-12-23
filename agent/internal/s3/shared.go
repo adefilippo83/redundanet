@@ -141,6 +141,10 @@ type asking struct {
 	bucket string
 	device identity.Key
 	cancel context.CancelFunc
+	// ended is set, under smu, when the asking device is a seat that
+	// was ended while its question was being answered: it is given
+	// nothing that was read for it.
+	ended bool
 }
 
 // asked counts what one device asked about one bucket since the agent
@@ -198,19 +202,48 @@ func (s *Service) asker(device identity.Key) *Asker {
 	}}
 }
 
-// deleted is Config.Deleted: a bucket of this device that is deleted is
-// shared no longer. One made again under the name is another bucket.
-func (s *Service) deleted(bucket string) {
+// removing is Config.Removing: a bucket of this device is removed only
+// once it is shared and lent no longer, in the files too. One made again
+// under the name is another bucket, and nothing of the first is its.
+// Whoever asks meanwhile whether the device keeps the bucket, to lend a
+// seat with it, waits (Keeps): it is answered before the bucket was
+// touched or after it is gone.
+func (s *Service) removing(bucket string, remove func()) error {
+	s.rm.Lock()
+	defer s.rm.Unlock()
+	if err := s.forget(bucket); err != nil {
+		return err
+	}
+	remove()
+	return nil
+}
+
+// forget takes a bucket out of the book of seats and off the list of the
+// shared buckets, and ends what is being asked about it. An error is a
+// file that could not be written, or a book that does not read and so
+// cannot be said to lend the bucket no longer: nothing is forgotten in
+// memory that is not forgotten in the file.
+func (s *Service) forget(bucket string) error {
+	// The seats first, and outside the lock: the book is asked under it.
+	seats := 0
+	if s.cfg.Seats != nil {
+		with, err := s.cfg.Seats.Forget(bucket)
+		if err != nil {
+			return fmt.Errorf("the seats it may be lent with could not be taken from it (%w)", err)
+		}
+		seats = len(with)
+	}
 	s.smu.Lock()
 	defer s.smu.Unlock()
-	if s.shr.Shared[bucket] == nil {
-		return
+	if s.shr.Shared[bucket] == nil && seats == 0 {
+		return nil
 	}
-	sh := s.shr.clone()
-	delete(sh.Shared, bucket)
-	if err := s.setSharing(sh); err != nil {
-		s.log.Warn("a deleted bucket could not be taken off the list of the shared ones", "err", err)
-		return
+	if s.shr.Shared[bucket] != nil {
+		sh := s.shr.clone()
+		delete(sh.Shared, bucket)
+		if err := s.setSharing(sh); err != nil {
+			return fmt.Errorf("it could not be taken off the list of the shared buckets (%w)", err)
+		}
 	}
 	for _, a := range s.asking {
 		if a.bucket == bucket {
@@ -218,7 +251,8 @@ func (s *Service) deleted(bucket string) {
 		}
 	}
 	delete(s.counts, bucket)
-	s.log.Info("a bucket that was shared was deleted, and is shared no longer")
+	s.log.Info("a bucket that was shared was deleted, and is shared no longer", "seats", seats)
+	return nil
 }
 
 // ErrNotOffered is what ServiceConfig.Ask answers for a device whose
@@ -260,8 +294,9 @@ func (s *Service) attachedList() []AttachedBucket {
 //
 // A seat (RFC 0005) is answered for the buckets it was lent with and for
 // no other: a bucket shared with every device of the member is not shared
-// with a seat. No seat is lent a bucket yet, so a seat is answered for
-// none, each as a bucket that is not there.
+// with a seat, nor is one shared with the seat's device by its key. Any
+// other bucket is answered as one that is not there, and so is every
+// bucket once the seat was ended.
 func (s *Service) Kept(ctx context.Context, peer identity.Peer, raw []byte) ([]byte, error) {
 	start := time.Now()
 	device := peer.Device
@@ -281,7 +316,14 @@ func (s *Service) Kept(ctx context.Context, peer identity.Peer, raw []byte) ([]b
 func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *heard {
 	device := peer.Device
 	s.smu.Lock()
-	if peer.Seat() || !s.shr.Shared[q.Bucket].with(device) {
+	// The two ways a bucket is another device's to ask about, and they do
+	// not meet: a seat's is the book of seats, any other device's the
+	// list of the shared buckets.
+	shared := s.shr.Shared[q.Bucket].with(device)
+	if peer.Seat() {
+		shared = s.lent(device, q.Bucket)
+	}
+	if !shared {
 		s.smu.Unlock()
 		return refusal(errNotShared)
 	}
@@ -297,13 +339,27 @@ func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *
 	if s.asking == nil {
 		s.asking = map[uint64]*asking{}
 	}
-	s.asking[id] = &asking{bucket: q.Bucket, device: device, cancel: cancel}
+	a := &asking{bucket: q.Bucket, device: device, cancel: cancel}
+	s.asking[id] = a
 	s.smu.Unlock()
 
 	h := g.kept(ctx, q)
+	if s.afterKept != nil {
+		s.afterKept()
+	}
 
 	s.smu.Lock()
 	delete(s.asking, id)
+	if a.ended && q.Op != askChange {
+		// The seat was ended while this was read for it: it is given
+		// none of it, and is told what it is told of every bucket from
+		// now on. A change is another matter, and its answer stands:
+		// one that waited was not made and one that was being made is
+		// not confirmed, which is 503 either way (commitAll), and one
+		// that was made and confirmed was.
+		s.smu.Unlock()
+		return refusal(errNotShared)
+	}
 	if s.counts == nil {
 		s.counts = map[string]map[identity.Key]*asked{}
 	}

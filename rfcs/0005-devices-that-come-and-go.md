@@ -4,7 +4,7 @@ A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside, and so does
 every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. No command makes a seat, and no agent runs as one
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats) is being built: the device that keeps a bucket makes, lends, ends and revokes seats, which is in the code and not released; no agent runs as a seat yet
 - Version: 3
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
@@ -470,7 +470,7 @@ what it needs from the network, and a seat needs nothing from it.
 | --- | --- |
 | `redundanet seats make N` | With the phrase typed: makes seats until this device has N that are free. With the phrase there, it also revokes the seats that were ended. |
 | `redundanet seats` | The seats: free, lent or ended; to which name, since when, for which buckets. |
-| `redundanet seats lend NAME --bucket BUCKET` | Writes the text of a free seat to its output, notes NAME beside it and shares the bucket with it. `--bucket` again for another bucket, `--count N` for N seats under one name, a line each. The same NAME again writes the same seats. When too few are free it says so and ends with an error. |
+| `redundanet seats lend NAME --bucket BUCKET` | Writes the text of a free seat to its output, or with `--out FILE` to a file for its owner alone, notes NAME beside it and shares the bucket with it. `--bucket` again for another bucket, `--count N` for N seats under one name, a line each. The same NAME again writes the same seats. When too few are free it says so and ends with an error. |
 | `redundanet seats end NAME` | The seats lent to NAME are answered nothing from that moment, and are never lent again. They wait for the phrase to be revoked. |
 | `redundanet seats revoke` | With the phrase typed: signs a revocation for every seat that was ended and hands them to the storage servers and hubs, as `device revoke` does. With `--seat-file FILE`, for the seats in a file: those of a keeping device that is lost. |
 | `redundanet identity take` | On the new device: reads a seat from its input and makes it this device's identity. It writes over none. |
@@ -488,6 +488,13 @@ with each seat's short device name.
 Whoever may run the keeping device's commands may lend its seats: on a
 machine its user, in a cluster whoever may run a command in its
 container. That is already whoever may read its S3 key pair.
+
+A lending is not changed. Other buckets are another name, and the seats
+of a name are ended together. A bucket that is deleted is lent no longer:
+the keeping device forgets its lendings and its sharing in its files
+before the bucket goes, and when it cannot, the bucket stays and the
+request is answered `503`. A bucket made again under the name is not the
+seat's.
 
 ### Changing what a cluster holds
 

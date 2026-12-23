@@ -187,15 +187,53 @@ that chain.
   takes no other frame (`seatFrame` in `internal/hub`); a device of its
   member takes its question about a bucket, gives it no status and starts
   nothing (`Remote.serve`), and `Service.Kept` in `internal/s3` answers
-  it for no bucket: none is lent yet. What is not on the list is
+  it only for a bucket lent with that seat. What is not on the list is
   refused, and a new request or frame is not a seat's until the list
   says so (`TestTheRequestsOfASeatArePinned`,
   `TestTheFramesOfASeatArePinned`). A seat's certificate has that one
   role. A delete token or a root that a seat signed is refused, whoever
   brings it. The role is read from the certificate of the connection a
   stream came on and from nowhere else
-  (`TestNoPeerIsBuiltWithoutItsCertificate`). No command makes a seat,
-  and an agent does not start on a seat's identity (`noSeat`).
+  (`TestNoPeerIsBuiltWithoutItsCertificate`). An agent does not start
+  on a seat's identity (`noSeat`).
+- **A bucket is shared with a seat by lending, and in no other way**
+  (RFC 0005). `Book.Lent` in `internal/seat` is the one place that says
+  a seat was lent with a bucket, and `Service.answer` in `internal/s3`
+  goes by it for a seat and by nothing else: a bucket shared with every
+  device of the member is not a seat's. A lending is written in
+  `seats.json` and never in `s3-shared.json`, so that an earlier agent
+  put back shares nothing with a seat; it is not changed, only ended.
+  An ended seat is answered nothing from that moment and is never lent
+  again: what was read for it is not given to it, and a change of its
+  that waited is not made (`Unseat`, and the committer, which makes no
+  change whose request ended before it was begun). A bucket's lending
+  and its sharing are forgotten, in the files, before the bucket is
+  removed, or it is not removed (`Service.removing` in `internal/s3`,
+  the one way a bucket goes): no lending outlives the bucket it names,
+  whatever becomes of the root that carries the removal.
+- **A seat is made with the phrase and with nothing else, and it is
+  ended for good with the phrase and with nothing else.** `seats make`,
+  `seats revoke` and `pod --seats` are the only makers and revokers;
+  each holds the phrase to the device's own member before it does
+  anything, and none keeps it. Lending and ending take no phrase and
+  make no key.
+- **A seat's text is on no command line and in no log.** It leaves the
+  agent in one answer, the one to `seats lend`, which the command
+  prints to its output, or writes to the file `--out` names for its
+  owner alone, and nowhere else; it comes in by a file or the
+  input. The log says how many seats and the short names of their
+  devices: no text, no name of a lending and no bucket
+  (`TestTheLogHoldsNothingOfASeat`,
+  `TestTheLogOfAKeepingDeviceSaysNothingOfASeatsBuckets`). An error
+  about a text repeats no part of it. The requests about seats on the
+  local API are the command line's alone (`needSeats` in
+  `internal/api`): no session of the page asks them, and no page shows
+  a seat (`TestTheSeatsAreTheCommandLines`).
+- **`seats.json` is read strictly, and the agent is its one writer.** A
+  file the agent does not read lends nothing, answers no seat and is
+  not written over (`TestTheBookIsReadStrictly`). A seat's text has a
+  version and is decoded strictly (`TestTheTextOfASeatIsPinned`): a new
+  field is a new version.
 - **An object's descriptor has version 1 or 2, and version 2 is a
   seat's.** It says that the object's key came from the writing device's
   own secret. A seat signs that version and no other, and no other

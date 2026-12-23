@@ -15,6 +15,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/membership"
 	"github.com/adefilippo83/redundanet/agent/internal/release"
+	"github.com/adefilippo83/redundanet/agent/internal/seat"
 	"github.com/adefilippo83/redundanet/agent/internal/version"
 )
 
@@ -35,6 +36,12 @@ import (
 //     as it does on a laptop, for `redundanet identity pair` or `identity
 //     init --from-phrase` run in the container from a terminal: a pairing
 //     code is shown there and not in the log, which more people read.
+//   - The seats of a device that keeps buckets for devices that come and
+//     go (RFC 0005): --seats N, with --phrase-file, makes seats until the
+//     device has N that are free, at every start where the phrase file is
+//     there. Seats are made with the phrase and with nothing else, so at
+//     a start without the file none is made, and the device goes on with
+//     the ones it has.
 //   - The agent's own copy. An agent updates itself by replacing the file
 //     it runs from, and an image's file is the image's. So the device
 //     keeps its copy on its volume, DATA/bin/redundanet, put there from
@@ -86,7 +93,7 @@ func runPod(args []string) error {
 				return err
 			}
 			if !made {
-				if err := podIdentity(d, network, p.phraseFile, lg); err != nil {
+				if err := podIdentity(d, network, p.phraseFile, p.seats > 0, lg); err != nil {
 					return err
 				}
 			}
@@ -100,6 +107,9 @@ func runPod(args []string) error {
 		}
 	} else if err != nil {
 		return err
+	}
+	if p.seats > 0 {
+		podSeats(d, network, p.phraseFile, p.seats, lg)
 	}
 	bin, err := podBinary(d, p.noUpdate, lg)
 	if err != nil {
@@ -121,8 +131,10 @@ func runPod(args []string) error {
 type podArgs struct {
 	dir, network     string
 	join, phraseFile string
-	noUpdate         bool
-	agent            []string
+	// seats is how many free seats the device is to have (--seats).
+	seats    int
+	noUpdate bool
+	agent    []string
 }
 
 // splitPodArgs takes `pod`'s flags out of a command line and leaves the
@@ -130,7 +142,8 @@ type podArgs struct {
 // A flag may come as --name value or --name=value.
 func splitPodArgs(args []string) (podArgs, error) {
 	var p podArgs
-	values := map[string]*string{"data-dir": &p.dir, "network": &p.network, "join": &p.join, "phrase-file": &p.phraseFile}
+	seats := ""
+	values := map[string]*string{"data-dir": &p.dir, "network": &p.network, "join": &p.join, "phrase-file": &p.phraseFile, "seats": &seats}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, value, has := "", "", false
@@ -169,6 +182,16 @@ func splitPodArgs(args []string) (podArgs, error) {
 		default:
 			p.agent = append(p.agent, a)
 		}
+	}
+	if seats != "" {
+		n, err := strconv.Atoi(seats)
+		if err != nil || n < 1 || n > seat.MaxSeats {
+			return p, fmt.Errorf("pod: --seats is how many free seats the device is to have, 1 to %d", seat.MaxSeats)
+		}
+		if p.phraseFile == "" {
+			return p, errors.New("pod: --seats needs --phrase-file: a seat is made with the phrase")
+		}
+		p.seats = n
 	}
 	return p, nil
 }
@@ -249,7 +272,7 @@ func podAwaitPhrase(d, file string, lg *slog.Logger) (made bool, err error) {
 // phrase a file holds, as `identity init --from-phrase` does of a phrase
 // typed. Nothing of the phrase is logged, and an error names the file and
 // never a word of it.
-func podIdentity(d, network, file string, lg *slog.Logger) error {
+func podIdentity(d, network, file string, seats bool, lg *slog.Logger) error {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return fmt.Errorf("pod: this device has no identity, and the phrase file does not read: %w", err)
@@ -266,9 +289,85 @@ func podIdentity(d, network, file string, lg *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	lg.Info("this device has its identity, made from the member's phrase. The phrase is not read again: it need not stay where this container can read it",
-		"network", network, "member", identity.DisplayCode(st.Member), "device", st.Certificate.Certificate.Device.String())
+	// With --seats the file is read at every start while it is there
+	// (podSeats), so nothing is said here of its being read no more.
+	said := "this device has its identity, made from the member's phrase. The phrase is not read again: it need not stay where this container can read it"
+	if seats {
+		said = "this device has its identity, made from the member's phrase. For the identity the phrase is not read again; with --seats it is read at each start while the file is there, to make the seats that are missing"
+	}
+	lg.Info(said, "network", network, "member", identity.DisplayCode(st.Member), "device", st.Certificate.Certificate.Device.String())
 	return nil
+}
+
+// podSeats makes seats until the device has n that are free, with the
+// phrase a file holds, as `seats make` does of a phrase typed. It is run
+// before the agent, which is the book's one writer once it runs: the
+// container has the volume to itself by then (podLock).
+//
+// Nothing here stops the container. A device that keeps buckets goes on
+// keeping them when its seats could not be made: the log says why, and
+// the seats it has are the ones it lends. Nothing of the phrase and
+// nothing of a seat is logged.
+func podSeats(d, network, file string, n int, lg *slog.Logger) {
+	b, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		lg.Info("the phrase file is not there, so no seat is made at this start: a seat is made with the phrase. The device lends the seats it has", "file", file)
+		return
+	}
+	if err != nil {
+		lg.Error("the phrase file does not read, so no seat is made at this start", "file", file, "err", err)
+		return
+	}
+	seed, err := identity.ParsePhrase(strings.Fields(string(b)))
+	for i := range b {
+		b[i] = 0
+	}
+	if err != nil {
+		lg.Error("the phrase file holds no phrase, so no seat is made at this start", "file", file, "err", err)
+		return
+	}
+	defer seed.Zero()
+	// No passphrase is asked for: nobody types in a container.
+	st, err := identity.Load(identityPath(d), network, nil)
+	if err != nil {
+		lg.Error("this device's identity does not read, so no seat is made at this start", "err", err)
+		return
+	}
+	switch {
+	case st.Certificate.Seat():
+		lg.Error("this device is a seat itself, and a seat makes no seats (--seats)")
+		return
+	case seed.MemberKey() != st.Member:
+		lg.Error("the phrase in the file is another member's than this device's, so no seat is made at this start", "file", file, "member", st.Member.Short())
+		return
+	}
+	self := seat.Self{Network: st.Network, Member: st.Member, Device: st.Certificate.Certificate.Device}
+	book := seat.Open(seat.Config{Dir: d, Self: self, Log: lg})
+	if err := book.Err(); err != nil {
+		lg.Error("the book of seats does not read, so no seat is made at this start and none is lent", "err", err)
+		return
+	}
+	free, lent, ended := book.Count()
+	need := n - free
+	if need <= 0 {
+		lg.Info("this device has its free seats; none was made", "free", free, "lent", lent, "ended", ended)
+		return
+	}
+	made := make([]*seat.Seat, 0, need)
+	serial, now := restoreSerial(), time.Now()
+	for i := 0; i < need; i++ {
+		s, err := seat.Make(seed, self.Network, self.Device, serial+uint64(i), now)
+		if err != nil {
+			lg.Error("a seat could not be made", "err", err)
+			return
+		}
+		made = append(made, s)
+	}
+	if err := book.Add(made); err != nil {
+		lg.Error("the seats that were made could not be kept, and are none", "err", err)
+		return
+	}
+	lg.Info("seats were made from the member's phrase. The phrase is needed again only to make more, and to revoke the ones that were ended", "made", need, "free", free+need, "lent", lent, "ended", ended)
 }
 
 // The image's agent, its version and the question put to a copy of it

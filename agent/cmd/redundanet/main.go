@@ -34,6 +34,7 @@ var commands = []command{
 	{"storage", "this node's own share store, beside the running agent: status, has, drop", runStorage},
 	{"backup", "backup sets of the running agent: add, remove, list, run, verify, limit, schedule, retention, exclude", runBackup},
 	{"restore", "restore from the running agent: list, browse, start, status", runRestore},
+	{"seats", "identities made ahead for devices that come and go, such as the pods of a cluster, which hold no key of yours: make, lend, end, revoke; and none, for the list", runSeats},
 	{"s3", "the S3 interface of the running agent, for tools such as restic and rclone: on, off, status, key, make, history, copy, set-back, share, unshare, attach, detach", runS3},
 	{"status", "what the running agent sees", runStatus},
 	{"join-request", "open the join form filled in from this device and the nodes it paired", runJoinRequest},

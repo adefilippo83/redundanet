@@ -308,6 +308,10 @@ const (
 	maxHeldRevocations      = 64
 )
 
+// MaxRevocations is how many revocations of one member a device keeps.
+// Each device and each seat that is revoked is one of them, for good.
+const MaxRevocations = maxRevocationsPerMember
+
 // ErrTooManyRevocations refuses a record of a member that has
 // maxRevocationsPerMember already.
 var ErrTooManyRevocations = errors.New("the member has too many revocations already")

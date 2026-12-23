@@ -198,6 +198,15 @@ func runS3(args []string) error {
 			}
 			fmt.Printf("  %-24s %s\n", a.Bucket, why)
 		}
+		if len(st.Lent) > 0 {
+			fmt.Println("buckets seats are lent with (redundanet seats lists the seats; the changes are those made since the agent started):")
+		}
+		for _, l := range st.Lent {
+			fmt.Printf("  %-24s lent to %s, seats: %d, changes: %d\n", l.Bucket, l.Name, l.Seats, l.Changes)
+		}
+		if len(st.Lent) > 0 && !st.Listening {
+			fmt.Println("    not answered while the interface is off")
+		}
 		if len(st.Shared)+len(st.Attached) == 0 {
 			return nil
 		}

@@ -37,6 +37,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/release"
 	"github.com/adefilippo83/redundanet/agent/internal/repair"
 	"github.com/adefilippo83/redundanet/agent/internal/s3"
+	"github.com/adefilippo83/redundanet/agent/internal/seat"
 	"github.com/adefilippo83/redundanet/agent/internal/shareproto"
 	"github.com/adefilippo83/redundanet/agent/internal/statement"
 	"github.com/adefilippo83/redundanet/agent/internal/store"
@@ -849,17 +850,40 @@ func runAgent(args []string) error {
 		if e := current(); e != nil {
 			rep.Hubs = e.SendRevocation(r)
 		}
-		rc.log.Info("device revoked", "device", r.Revocation.Device.Short(), "servers", rep.Servers, "of", rep.ServersTotal, "hubs", rep.Hubs)
+		for _, have := range rc.member.Revocations() {
+			if have.Revocation.Member == rc.state.Member {
+				rep.OfMember++
+			}
+		}
+		rep.OfMemberMost = membership.MaxRevocations
+		rc.log.Info("device revoked", "device", r.Revocation.Device.Short(), "servers", rep.Servers, "of", rep.ServersTotal, "hubs", rep.Hubs, "of_member", rep.OfMember)
 		return rep, nil
 	}
 	var runner *jobs.Runner
 	// The S3 interface, off until `redundanet s3 on`. It stays nil, and
 	// its commands say so, where its settings did not read.
 	var buckets *s3.Service
+	// The book of the seats this device lends (RFC 0005). It is read
+	// once, here, and this process is its one writer.
+	var seats *seat.Book
 	// A storage node volunteers as a repair worker: it takes the hub's
 	// signed tasks and answers its surplus hints.
 	var worker *repair.Worker
 	if !*probation {
+		seats = seat.Open(seat.Config{Dir: rc.dataDir, Self: seat.Self{Network: rc.state.Network, Member: rc.state.Member, Device: rc.device}, Log: rc.log,
+			Guard: func() error {
+				exe, err := os.Executable()
+				if err == nil {
+					exe, err = filepath.EvalSymlinks(exe)
+				}
+				if err != nil {
+					return err
+				}
+				return seatsGuard(exe, versionOf)
+			}})
+		if err := seats.Err(); err != nil {
+			rc.log.Error("the book of seats did not read: no seat is lent and none is answered, and the agent goes on", "err", err)
+		}
 		eng, err := engine.New(engine.Config{Network: rc.state.Network, Member: rc.state.Member, Secret: rc.state.MemberSecret, Device: devKey, Cert: &rc.state.Certificate,
 			Manifest: rc.current, Client: client, DB: ldb, SpoolDir: spoolDir, Store: st, Log: rc.log,
 			NoPath: func(peer identity.Key) bool {
@@ -888,6 +912,9 @@ func runAgent(args []string) error {
 			// asks the one that keeps a bucket, and whether it answers
 			// the others at all.
 			Ask: askKeeper(client), NoRemote: *noRemote,
+			// A seat is answered for the buckets the book says it was
+			// lent with, and for no other.
+			Seats:       seats,
 			Credentials: *s3Credentials, AttachAtStart: attachAtStart,
 			Budget: func(ctx context.Context) error {
 				if runner == nil {
@@ -925,6 +952,8 @@ func runAgent(args []string) error {
 		}
 		var readBack func(context.Context, time.Duration) (int, int, int64, []string)
 		if buckets != nil {
+			// What a seat is lent with is a bucket the interface keeps.
+			seats.SetBuckets(buckets)
 			b := buckets
 			readBack = func(ctx context.Context, lasting time.Duration) (int, int, int64, []string) {
 				rep, err := b.ReadBack(ctx, lasting)
@@ -1102,8 +1131,12 @@ func runAgent(args []string) error {
 		return remoteView(s, rc.logs)
 	}, func(action string) error { return remoteAct(action, runner, getU(), rc.log) })
 	viewRemote, actRemote := askRemote(client, rc.device)
+	var seatsCommands api.Seats
+	if seats != nil {
+		seatsCommands = seats
+	}
 	rt := api.Runtime{
-		Logs: rc.logs, Jobs: runner, S3: s3Commands,
+		Logs: rc.logs, Jobs: runner, S3: s3Commands, Seats: seatsCommands,
 		Snapshot: func() api.Snapshot {
 			s := rc.snapshot(current(), getU(), worker)
 			js := runner.Status()
@@ -1170,7 +1203,7 @@ func runAgent(args []string) error {
 	if setupSrv != nil {
 		setupSrv.Attach(rt)
 		apiSrv = setupSrv
-	} else if apiSrv, err = api.Start(ctx, api.Config{Addr: *apiAddr, DataDir: rc.dataDir, Log: rc.log, Snapshot: rt.Snapshot, Actions: rt.Actions, Jobs: rt.Jobs, S3: rt.S3, Logs: rt.Logs}); err != nil {
+	} else if apiSrv, err = api.Start(ctx, api.Config{Addr: *apiAddr, DataDir: rc.dataDir, Log: rc.log, Snapshot: rt.Snapshot, Actions: rt.Actions, Jobs: rt.Jobs, S3: rt.S3, Seats: rt.Seats, Logs: rt.Logs}); err != nil {
 		return err
 	}
 	_ = apiSrv
