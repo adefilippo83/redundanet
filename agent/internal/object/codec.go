@@ -54,6 +54,20 @@ type Encoded struct {
 // difference, so an object can never sit under a key that does not match
 // its bytes.
 func Encode(spool io.ReaderAt, size int64, plaintextHash Hash, p Params, conv [32]byte, owner identity.Key) (*Encoded, error) {
+	return encode(spool, size, plaintextHash, p, conv, owner, DescriptorMember)
+}
+
+// EncodeOwnKey is Encode for a device that holds no secret of the member:
+// a seat. The key is made from a secret of the device's own in the place
+// of the member's convergence secret, so the same bytes stored twice by
+// one such device are one object, and the descriptor says so by its
+// version (DescriptorOwnKey). The secret is the writer's business: no
+// reader needs it, and none checks the key against it.
+func EncodeOwnKey(spool io.ReaderAt, size int64, plaintextHash Hash, p Params, own [32]byte, owner identity.Key) (*Encoded, error) {
+	return encode(spool, size, plaintextHash, p, own, owner, DescriptorOwnKey)
+}
+
+func encode(spool io.ReaderAt, size int64, plaintextHash Hash, p Params, conv [32]byte, owner identity.Key, version uint8) (*Encoded, error) {
 	if err := p.check(); err != nil {
 		return nil, err
 	}
@@ -102,7 +116,7 @@ func Encode(spool io.ReaderAt, size int64, plaintextHash Hash, p Params, conv [3
 	if got != plaintextHash {
 		return nil, ErrChanged
 	}
-	e.Descriptor = Descriptor{Version: FormatVersion, StorageIndex: si, Size: uint64(size), SegmentSize: p.SegmentSize,
+	e.Descriptor = Descriptor{Version: version, StorageIndex: si, Size: uint64(size), SegmentSize: p.SegmentSize,
 		K: p.K, N: p.N, Cipher: p.Cipher, Owner: owner, ShareRoots: make([]Hash, p.N)}
 	copy(e.Descriptor.CiphertextHash[:], ctHash.Sum(nil))
 	for i := range e.BlockHashes {
@@ -347,8 +361,9 @@ func (p *puller) segment(ctx context.Context, s int) ([][]byte, error) {
 
 // Decode rebuilds the object into w from any k of its shares, verifying
 // every block against the signed share roots, the whole ciphertext against
-// its hash, and, when the convergence secret is given, the plaintext
-// against the key in the capability. Nothing unverified is written: a
+// its hash, and, when the convergence secret is given and the object's key
+// was made from it (a descriptor of version 1), the plaintext against the
+// key in the capability. Nothing unverified is written: a
 // failure returns an error, and the caller discards what it wrote.
 func Decode(ctx context.Context, w io.Writer, rc ReadCap, desc *Descriptor, conv *[32]byte, sources []Source) error {
 	if err := desc.check(); err != nil {
@@ -403,7 +418,11 @@ func Decode(ctx context.Context, w io.Writer, rc ReadCap, desc *Descriptor, conv
 	if got != desc.CiphertextHash {
 		return fmt.Errorf("%w: ciphertext hash", ErrCorrupt)
 	}
-	if conv != nil {
+	// The key of an object of version 2 came from no secret of the
+	// member, so there is nothing to hold it to: every block was held to
+	// the signed share roots, the ciphertext to its hash, and every
+	// segment opened with the capability's key.
+	if conv != nil && desc.Version == DescriptorMember {
 		var pt Hash
 		copy(pt[:], ptHash.Sum(nil))
 		if DeriveKey(*conv, pt, desc.Params()) != rc.Key {

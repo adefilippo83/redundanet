@@ -63,10 +63,10 @@ type remoteAnswers struct {
 	// bucket answers a question about a bucket this device keeps for its
 	// member's other devices (RFC 0004): the S3 interface's Kept. A
 	// device without the interface has none.
-	bucket func(ctx context.Context, device identity.Key, ask []byte) ([]byte, error)
+	bucket func(ctx context.Context, peer identity.Peer, ask []byte) ([]byte, error)
 }
 
-func (a *remoteAnswers) keep(bucket func(ctx context.Context, device identity.Key, ask []byte) ([]byte, error)) {
+func (a *remoteAnswers) keep(bucket func(ctx context.Context, peer identity.Peer, ask []byte) ([]byte, error)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.bucket = bucket
@@ -108,8 +108,10 @@ func (a *remoteAnswers) handler(member identity.Key) *shareproto.Remote {
 				return nil, errors.New("this device keeps no bucket for its member's other devices")
 			}
 			// The connection has verified the device and its member, and
-			// the protocol has refused another member's before this.
-			return f(ctx, peer.Device, ask)
+			// the protocol has refused another member's before this. The
+			// peer goes on with its certificate: a seat is answered for
+			// less than a device is.
+			return f(ctx, peer, ask)
 		}}
 }
 

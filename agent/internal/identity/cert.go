@@ -12,6 +12,14 @@ const (
 	RoleClient  = "client"
 	RoleStorage = "storage"
 	RoleHub     = "hub"
+	// RoleSeat is the one role of a seat (RFC 0005): an identity of the
+	// member made ahead for a device that will come later, which holds no
+	// key of the member. A storage server, a hub and a device of the
+	// member each hold a seat to a short list of what it may ask, by this
+	// role: what is not on the list is refused to it. An agent from before
+	// the role refuses the certificate whole, as it does any role it does
+	// not know.
+	RoleSeat = "seat"
 )
 
 const domainDeviceCert = "device-certificate"
@@ -61,9 +69,14 @@ func (c Certificate) check() error {
 		return errors.New("certificate: no roles")
 	}
 	for _, r := range c.Roles {
-		if r != RoleClient && r != RoleStorage && r != RoleHub {
+		if r != RoleClient && r != RoleStorage && r != RoleHub && r != RoleSeat {
 			return fmt.Errorf("certificate: unknown role %q", r)
 		}
+	}
+	// A seat is a seat and nothing more: a second role beside it would be
+	// a way around the list a seat is held to.
+	if slices.Contains(c.Roles, RoleSeat) && len(c.Roles) != 1 {
+		return errors.New("certificate: a seat has no other role")
 	}
 	if c.IssuedAt.IsZero() {
 		return errors.New("certificate: issued_at is unset")
@@ -92,6 +105,9 @@ func (s *SignedCertificate) Verify() error {
 func (s *SignedCertificate) HasRole(role string) bool {
 	return slices.Contains(s.Certificate.Roles, role)
 }
+
+// Seat reports whether the certificate is a seat's.
+func (s *SignedCertificate) Seat() bool { return s != nil && s.HasRole(RoleSeat) }
 
 // Encode is the wire and at-rest form.
 func (s *SignedCertificate) Encode() ([]byte, error) { return Marshal(s) }

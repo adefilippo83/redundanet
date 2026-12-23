@@ -320,7 +320,8 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 		c.probeToken = probeToken()
 		welcome.Probe, welcome.ProbeToken = s.probePort, c.probeToken
 	}
-	if s.cfg.Statements != nil && s.cfg.OnStatement != nil {
+	seat := c.peer.Seat()
+	if s.cfg.Statements != nil && s.cfg.OnStatement != nil && !seat {
 		welcome.Statements = s.cfg.Statements(c.peer)
 	}
 	if err := c.writeMessage(wire.FrameWelcome, welcome); err != nil {
@@ -366,6 +367,9 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 		typ, payload, err := wire.ReadFrame(r)
 		if err != nil {
 			return
+		}
+		if seat && !seatFrame(typ) {
+			continue
 		}
 		switch typ {
 		case wire.FrameHello:
@@ -450,6 +454,22 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 		case wire.FramePong:
 		}
 	}
+}
+
+// seatFrame says whether a hub takes a frame from a seat (RFC 0005). A
+// seat is connected and relayed for, as any device is, and that is all: a
+// hub takes from it no census, no share census, no task report, no
+// statement and no revocation, so that nothing a seat says is on a hub's
+// page or in its report. Any other frame from a seat is dropped unread and
+// its channel stays up. A frame added to the protocol is not a seat's
+// until it is added here, and to the list TestTheFramesOfASeatArePinned
+// keeps.
+func seatFrame(typ byte) bool {
+	switch typ {
+	case wire.FrameHello, wire.FrameConnect, wire.FrameSeek, wire.FrameRelay, wire.FramePing, wire.FramePong:
+		return true
+	}
+	return false
 }
 
 // ErrNoChannel is Send's answer for a device without a channel right now.

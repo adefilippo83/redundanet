@@ -45,6 +45,10 @@ var (
 	ErrIncomplete      = errors.New("engine: not every server answered")
 )
 
+// ErrSeatsObject is the owner's repair saying that it does not rebuild an
+// object a seat wrote (RFC 0005): its key is the seat's own.
+var ErrSeatsObject = errors.New("engine: the object was written by a seat, with a key of its own: the network's repair restores its shares, and this device does not")
+
 // Range is a byte range of an object.
 type Range struct{ Offset, Length int64 }
 

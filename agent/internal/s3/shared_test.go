@@ -174,7 +174,7 @@ func (n *shareNet) ask(from identity.Key) func(context.Context, identity.Key, []
 			return nil, errors.New("no path to the device")
 		}
 		remote := &shareproto.Remote{Member: m, Bucket: func(ctx context.Context, peer identity.Peer, ask []byte) ([]byte, error) {
-			return s.Kept(ctx, peer.Device, ask)
+			return s.Kept(ctx, peer, ask)
 		}}
 		c := shareproto.NewClient(shareproto.LocalOpener(identity.Peer{Device: from, Member: m}, shareproto.Serve(nil, remote, n.log)))
 		return c.Bucket(ctx, to, raw)
@@ -517,7 +517,7 @@ func hear(t *testing.T, s *Service, from identity.Key, q question) *heard {
 
 func hearRaw(t *testing.T, s *Service, from identity.Key, raw []byte) *heard {
 	t.Helper()
-	out, err := s.Kept(context.Background(), from, raw)
+	out, err := s.Kept(context.Background(), identity.Peer{Device: from}, raw)
 	if err != nil {
 		t.Fatal(err)
 	}

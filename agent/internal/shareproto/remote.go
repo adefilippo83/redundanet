@@ -86,6 +86,12 @@ func (r *Remote) serve(peer identity.Peer, st wire.Stream, req *Request, log *sl
 		log.Info("remote view refused: the device is another member's", "peer", peer.Device.Short())
 		return writeMsg(st, Response{Status: StatusRefused, Message: "this device answers only its own member's devices"})
 	}
+	// A seat is given no status and starts nothing: of a device of its
+	// member it asks about a bucket, and nothing else (seatMay).
+	if peer.Seat() && !seatMay(req.Type) {
+		log.Info("refused to a seat", "type", req.Type, "peer", peer.Device.Short())
+		return writeMsg(st, Response{Status: StatusRefused, Message: seatRefused})
+	}
 	if req.Type == TypeBucket {
 		return r.bucket(peer, st, req)
 	}
