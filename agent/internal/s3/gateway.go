@@ -90,6 +90,10 @@ type Config struct {
 	// for any other name. AttachedList lists those buckets.
 	Attached     func(bucket string) Keeper
 	AttachedList func() []AttachedBucket
+	// Awaited, when set, says a name is one the agent was started to
+	// attach to and has not attached to yet (RFC 0005): the device makes
+	// no bucket of that name, and a request for it is told to ask again.
+	Awaited func(bucket string) bool
 	// Deleted, when set, is told that a bucket of this device was
 	// deleted: what was shared of it is shared no longer.
 	Deleted func(bucket string)

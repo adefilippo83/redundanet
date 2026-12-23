@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/membership"
@@ -100,9 +103,9 @@ func TestThePodsFlagsAndTheAgents(t *testing.T) {
 		!slices.Equal(p.agent, []string{"--s3", "--channel", "early"}) {
 		t.Fatalf("%+v, %v", p, err)
 	}
-	p, err = splitPodArgs([]string{"-join=rn3:net:x", "--phrase-file=/p", "--data-dir", "/data", "--network=labnet", "--no-update", "--status-every", "10m", "--s3-credentials=/rn/credentials"})
+	p, err = splitPodArgs([]string{"-join=rn3:net:x", "--phrase-file=/p", "--data-dir", "/data", "--network=labnet", "--no-update", "--status-every", "10m", "--s3-credentials=/rn/credentials", "--s3-attach", "velero", "--s3-attach=other"})
 	if err != nil || p.join != "rn3:net:x" || p.phraseFile != "/p" || !p.noUpdate || p.dir != "/data" || p.network != "labnet" ||
-		!slices.Equal(p.agent, []string{"--status-every", "10m", "--s3-credentials=/rn/credentials"}) {
+		!slices.Equal(p.agent, []string{"--status-every", "10m", "--s3-credentials=/rn/credentials", "--s3-attach", "velero", "--s3-attach=other"}) {
 		t.Fatalf("%+v, %v", p, err)
 	}
 	if p, err = splitPodArgs([]string{"--no-update=false"}); err != nil || p.noUpdate || len(p.agent) != 0 {
@@ -248,10 +251,18 @@ func TestAPodTakesItsIdentityFromAPhraseFile(t *testing.T) {
 		}
 	}
 
-	// No identity and no file: an error, and nothing is started.
+	// No identity and a file that is there and is no file: an error, and
+	// nothing is started. (One that is not there is waited for:
+	// TestAPodWaitsForItsPhraseFile.)
+	if err := os.Mkdir(file, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	run, err := pod(t, "--data-dir", d, "--phrase-file", file)
 	if err == nil || run.bin != "" {
-		t.Fatalf("a phrase file that is not there: ran %q, %v", run.bin, err)
+		t.Fatalf("a phrase file that does not read: ran %q, %v", run.bin, err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
 	}
 	// A phrase that does not check out, and one that is short.
 	wrong := append([]string(nil), words...)
@@ -313,6 +324,86 @@ func TestAPodTakesItsIdentityFromAPhraseFile(t *testing.T) {
 	again, err := identity.Load(identityPath(d), network, nil)
 	if err != nil || again.Certificate.Certificate.Device != c.Device {
 		t.Fatalf("the device after a second start: %v", err)
+	}
+}
+
+// A container whose device has no identity and whose phrase file is not
+// there waits, and does not end: ended, it would be started again and
+// again. The file comes, as a Secret made later comes into a volume
+// that is mounted, and the device is made. Or the device is given its
+// identity another way, and the file is not waited for any longer.
+func TestAPodWaitsForItsPhraseFile(t *testing.T) {
+	d := filepath.Join(t.TempDir(), "data")
+	podImageAt(t, "3.0.82")
+	every := podPhraseEvery
+	podPhraseEvery = 5 * time.Millisecond
+	t.Cleanup(func() { podPhraseEvery = every })
+	var seed identity.Seed
+	for i := range seed {
+		seed[i] = byte(5*i + 1)
+	}
+	file := filepath.Join(t.TempDir(), "phrase")
+	const waited = 300 * time.Millisecond
+	wrote := make(chan error, 1)
+	go func() {
+		time.Sleep(waited)
+		// Whole at once, as a cluster puts a Secret's file in place.
+		tmp := file + ".tmp"
+		err := os.WriteFile(tmp, []byte(strings.Join(seed.Phrase(), " ")+"\n"), 0o600)
+		if err == nil {
+			err = os.Rename(tmp, file)
+		}
+		wrote <- err
+	}()
+	start := time.Now()
+	run, err := pod(t, "--data-dir", d, "--phrase-file", file, "--s3")
+	if werr := <-wrote; werr != nil {
+		t.Fatal(werr)
+	}
+	if err != nil || run.bin == "" {
+		t.Fatalf("after the file came: %v\n%s", err, run.log)
+	}
+	if took := time.Since(start); took < waited {
+		t.Fatalf("it went on after %s, before the file was there", took)
+	}
+	if n := strings.Count(run.log, "the container waits for the file"); n != 1 {
+		t.Fatalf("it said that it waits %d times:\n%s", n, run.log)
+	}
+	for _, w := range seed.Phrase() {
+		if strings.Contains(" "+run.log+" ", " "+w+" ") {
+			t.Fatalf("a word of the phrase is in the log:\n%s", run.log)
+		}
+	}
+	st, err := identity.Load(identityPath(d), defaultNetwork(), nil)
+	if err != nil || st.Member != seed.MemberKey() {
+		t.Fatalf("the identity made after the wait: %v", err)
+	}
+
+	// Given its identity another way while it waits.
+	d2 := filepath.Join(t.TempDir(), "data")
+	if err := os.MkdirAll(d2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(t.TempDir(), "never")
+	go func() {
+		time.Sleep(waited)
+		b, err := os.ReadFile(identityPath(d))
+		if err == nil {
+			err = os.WriteFile(identityPath(d2), b, 0o600)
+		}
+		wrote <- err
+	}()
+	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+	made, err := podAwaitPhrase(d2, gone, lg)
+	if werr := <-wrote; werr != nil {
+		t.Fatal(werr)
+	}
+	if err != nil || !made {
+		t.Fatalf("a device given its identity while it waited: made=%v %v", made, err)
+	}
+	// A phrase file that is there is not waited for, whatever it holds.
+	if made, err := podAwaitPhrase(filepath.Join(t.TempDir(), "none"), file, lg); err != nil || made {
+		t.Fatalf("a phrase file that is there: made=%v %v", made, err)
 	}
 }
 

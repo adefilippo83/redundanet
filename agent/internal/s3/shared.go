@@ -559,11 +559,7 @@ func (s *Service) Attach(ctx context.Context, bucket string, from identity.Key) 
 	default:
 		return nil, errors.New(ae.Message)
 	}
-	s.smu.Lock()
-	defer s.smu.Unlock()
-	sh := s.shr.clone()
-	sh.Attached[bucket] = &attachedTo{Device: from.String(), Since: s.cfg.Now().UTC().Truncate(time.Second)}
-	if err := s.setSharing(sh); err != nil {
+	if err := s.attachTo(bucket, from); err != nil {
 		return nil, err
 	}
 	s.log.Info("attached to a bucket another device of the member keeps", "peer", from.Short(), "answered", out.Warning == "")
@@ -573,6 +569,9 @@ func (s *Service) Attach(ctx context.Context, bucket string, from identity.Key) 
 // Detach makes this device's interface no longer answer a bucket another
 // device keeps. Nothing on the network changes.
 func (s *Service) Detach(bucket string) error {
+	if s.auto[bucket] != nil {
+		return errors.New(whyNoDetach)
+	}
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	if s.shr.Attached[bucket] == nil {
@@ -697,12 +696,13 @@ const (
 	probeWait  = 3 * time.Second
 )
 
-// probe asks the keeping devices that are due, and waits a moment.
-func (s *Service) probe(ctx context.Context) {
+// probe asks the keeping devices that are due, those whose word is older
+// than after, and waits a moment.
+func (s *Service) probe(ctx context.Context, after time.Duration) {
 	var asked []chan struct{}
 	for name, a := range s.attachments() {
 		st := a.asker.State()
-		last, every := st.Answered, probeAfter
+		last, every := st.Answered, after
 		if st.Failed.After(last) {
 			last, every = st.Failed, probeAgain
 		}
@@ -763,7 +763,7 @@ func (s *Service) sharingStatus(ctx context.Context) ([]SharedStatus, []Attached
 	var attached []AttachedStatus
 	g := s.live.Load()
 	if g != nil {
-		s.probe(ctx)
+		s.probe(ctx, probeAfter)
 	}
 	for name, a := range s.attachments() {
 		st := a.asker.State()

@@ -42,6 +42,19 @@ func (g *Gateway) attached(name string) bool {
 	return g.cfg.Attached != nil && g.cfg.Attached(name) != nil
 }
 
+// awaited says the agent was started to attach to a bucket of the name
+// and has not yet: the device has none of the name and makes none.
+func (g *Gateway) awaited(name string) bool {
+	return g.cfg.Awaited != nil && g.cfg.Awaited(name) && g.bucket(name) == nil
+}
+
+// isLoaded says the buckets were read, without reading them.
+func (g *Gateway) isLoaded() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.loaded && !g.closed
+}
+
 // commitIn is commit for changes in a bucket. Those of a bucket another
 // device keeps are asked of that device, after an entry too long for a
 // tail was put in a listing of its own here, by the device that holds

@@ -3,8 +3,8 @@
 A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside.
 
-- Status: Draft. Nothing of it is built. The ground was tried on 23 December 2026
-- Version: 1
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is built and was tried on a test cluster with a build of it; its exit with released binaries is not run. Step 3 (seats) is not built
+- Version: 2
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
@@ -41,8 +41,10 @@ a small program that hands the seats over.
 The ground was tried on 23 December 2026 on a test cluster with Velero
 1.19: with the released agent, a policy of the cluster, and a script in
 the place of the person, Velero backed up and restored the files of
-volumes and ran its upkeep through agents in the pods it had made. The
-results are below. Nothing of the design is built.
+volumes and ran its upkeep through agents in the pods it had made. Step
+2 was then built and the same was run with no script: nothing was typed
+in any pod. The results of both are below. Seats are not built, and in
+both trials every pod made itself a device from the phrase.
 
 ## Who it is for, and what it is not
 
@@ -104,10 +106,35 @@ type: `attach` in each new pod, and then it let the pod's program start.
 | A pod whose program has ended | It ended as completed. The agent did not keep it alive. |
 | What was left | Ten devices of the member in half an hour. Each is a device for good, and each is a row on the hub's page for a week. |
 
-Not tried: anything of the design, since none of it is built. Several
-nodes. Velero's other way of moving volume data, from snapshots: the
-policy names its pods' labels and no such pod was made. A volume of many
-gigabytes. The keeping device or a pod killed in the middle. The whole
+### Step 2, with no script
+
+The same day and cluster, after step 2 was built. The agents in Velero's
+pods ran a build of this change, started with `--s3-attach` and with
+`redundanet s3 ready` as their startup probe. The script was gone:
+nothing was typed in any pod. The keeping device stayed on the released
+3.0.81, which needs nothing new to answer. The identity was still the
+phrase's Secret. The two backups were run again with the change as it
+is handed over, after two corrections the first run led to: an agent
+that reaches no storage server in its first second asks again within a
+second and says nothing of it in its log, and an attachment moves only
+when its device has answered nothing for thirty seconds.
+
+| Tried | Result |
+| --- | --- |
+| A volume of 205 files, 34.6 MB, backed up | Completed 24 s after it was asked for (23 and 28 s in two more runs). The agent had its identity and its interface within a second, and was attached 12 s later: the roots of three devices name the bucket, and the two lost ones were waited for, 10 seconds. The program started one second after the agent said it was ready, and ran for 3 s. |
+| The namespace deleted with its volume, then restored | Completed. Content, owners, modes and the link identical. |
+| Three volumes in one backup | Completed in 43 s (43 and 39 s in two more runs). Three pods alive at once, each attached by itself 12 to 13 s after its start. The three waited side by side. |
+| Velero's upkeep of two repositories | Both jobs succeeded, in 20 and 19 s, 12 of them the attaching. |
+| What the cluster kept of the probe | Two lines for each pod, a dozen times: the buckets not read yet, then a bucket named at start not attached yet. Neither names a bucket. |
+| A pod with `--phrase-file` and no Secret | It ran and waited, with no restart, and said so once in its log. `s3 ready` said no. The Secret was made, and 75 s later, when the cluster had put the file into the pod, the device made itself and the agent ran, in the same container. |
+| The words of the phrase in the pods' logs | One of the twelve is in them, and is as often in the log of an agent that read no phrase: an ordinary word of the log. |
+
+Not tried, of either: seats, since they are not built. Released
+binaries. Several nodes. Velero's other way of moving volume data, from
+snapshots: the policy names its pods' labels and no such pod was made. A
+volume of many gigabytes. The keeping device or a pod killed in the
+middle. Two devices that answer for one name, and a take-over followed,
+which the agent's own tests cover and no cluster has seen. The whole
 cluster lost and brought back with its volumes' files.
 
 ## What binds the design
@@ -150,24 +177,38 @@ Velero's server pod                     a pod Velero makes for a volume
 and which `pod` hands on. From the start, and until it is done:
 
 - **The name is not this device's to make.** Until the bucket is attached
-  a request for it is answered `503 SlowDown`, and a request to make it is
-  answered that it is there. Without this a tool that makes the bucket it
-  does not find, as restic does, would make one of this device's own, and
-  the device could never attach to the other.
+  every request for it is answered `503 SlowDown`, the request to make it
+  too, and `s3 make` and `s3 copy` refuse the name. Without this a tool
+  that makes the bucket it does not find, as restic does, would make one
+  of this device's own, and the device could never attach to the other.
+  A device that already has a bucket of its own of that name attaches to
+  none, and is not ready.
 - **Which device.** The agent reads the roots as `attach` does and asks
   every device whose root names the bucket, all at once. It attaches to
   the one that answers that it shares the bucket with this device. A
   device that has not answered when the probe's time is over, 10 seconds
   today, counts as away. The bucket is attached when every device asked
-  has answered or that time is over.
+  has answered or that time is over. A device whose root does not read
+  is asked like one whose root names the bucket.
 - **None answers.** It asks again, a few seconds apart at first and then
   every thirty.
 - **Two answer.** It attaches to neither and says so. Those are the two
-  buckets RFC 0004 warns of, and a person decides which one lives.
-- **An attachment it has.** It is kept while its keeping device answers.
-  When that device does not answer and another one answers for the name,
-  the attachment moves. That is how a device follows a take-over. It is so
-  only for the names given at start.
+  buckets RFC 0004 warns of, and a person decides which one lives. A
+  device whose interface is off still answers that the bucket is its to
+  share, and counts as one of the two.
+- **An attachment it has.** It is kept while its keeping device answers
+  for the bucket. When that device has answered nothing for thirty
+  seconds, no request of a program and no question of the agent, and
+  another one alone answers for the name, the attachment moves. That is
+  how a device follows a take-over. One answer that is late moves
+  nothing: a second device that shares a bucket of the same name is
+  another bucket. While no other answers, it stays where it was. It is so
+  only for the names given at start, and `s3 detach` refuses such a name:
+  the agent would attach again.
+
+The attachment is written where `attach` writes it, in the device's
+`s3-shared.json`, with nothing added to that file: an agent started
+later without the flag has an attachment like any other.
 
 `--s3-attach BUCKET=DEVICE` names the device, as `--from` does. Nothing is
 searched and no other device is asked.
@@ -175,10 +216,11 @@ searched and no other device is asked.
 ### It says when it is ready
 
 `redundanet s3 ready` ends with 0 when all of this is true: the device has
-its identity, its S3 interface is on, the key file it was asked for is
-written, and every bucket named with `--s3-attach` is attached, with a
-word from its keeping device no older than thirty seconds. Otherwise it
-ends with 1 and one line that says what is missing first.
+its identity, its S3 interface listens and has read its buckets, the key
+file it was asked for is written, and every bucket named with
+`--s3-attach` is attached, with a word from its keeping device no older
+than thirty seconds. Otherwise it ends with 1 and one line that says what
+is missing first. It is so too when no agent runs.
 
 It waits for nothing. Whatever asks, asks again. In a cluster it is the
 startup probe of the agent's container, and the cluster starts the program
@@ -342,7 +384,9 @@ keeping device answers them with the questions of RFC 0004, released in
   Secret does.
 - **After a take-over a start is slower.** While the lost device's root
   still names the bucket, every device waits the probe's ten seconds
-  before it is attached, unless the device is named.
+  before it is attached, unless the device is named: 12 seconds from the
+  agent's start in the trial, where two lost devices' roots name the
+  bucket. Pods made together wait together.
 - **The policy needs Kubernetes 1.36.** On an older cluster the agent is
   written into a pod's own definition, which is possible only for pods
   whose definition is yours.
@@ -391,12 +435,12 @@ Each ends with something that runs.
 
 1. **The ground.** No code. Tried on 23 December 2026: "What was tried",
    above.
-2. **Attach and ready.** `--s3-attach`, `redundanet s3 ready`, and a
-   `pod` that waits when its phrase file is not there. The docs of the
-   three. Exit, with released binaries on a test cluster: the trial above
-   again with no script in it, the identity still from the phrase's
-   Secret, which is for a trial and is not what the page tells anyone to
-   do.
+2. **Attach and ready.** Built. `--s3-attach`, `redundanet s3 ready`, and
+   a `pod` that waits when its phrase file is not there. The docs of the
+   three. Tried on 23 December 2026 with a build of it: "Step 2, with no
+   script", above. Exit, with released binaries on a test cluster: that
+   trial again, the identity still from the phrase's Secret, which is for
+   a trial and is not what the page tells anyone to do.
 3. **Seats.** `seats make`, `lend`, `return`, `identity take`, `pod
    --seats`; the policy and the one that hands seats over, in
    `agent/deploy/velero`; the hard rules below in `CLAUDE.md`; the page
@@ -413,17 +457,20 @@ Each ends with something that runs.
    carries a label; databases and the attack drill, which are the next
    part of the cluster plan and not of this document.
 
+The hard rules of step 2, which are in `CLAUDE.md` with it:
+
+- A bucket named with `--s3-attach` is never made by this device, and
+  until it is attached its requests are answered `503`.
+- A device that finds two devices answering for one name attaches to
+  neither.
+- `redundanet s3 ready` names no bucket.
+
 The hard rules of step 3:
 
 - A seat is made with the phrase, and with nothing else.
 - A seat is lent to one name at a time. Its text is on no command line,
   in no file left behind and in no log.
 - `identity take` writes over no identity.
-- A bucket named with `--s3-attach` is never made by this device, and
-  until it is attached its requests are answered `503`.
-- A device that finds two devices answering for one name attaches to
-  neither.
-- `redundanet s3 ready` names no bucket.
 
 ## What this changes in RFC 0004
 

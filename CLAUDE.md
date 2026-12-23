@@ -171,6 +171,14 @@ that chain.
   no change to send later, and holds nothing of the bucket: no tree and
   no tail. `s3-shared.json` is read strictly, and a list the agent does
   not read shares nothing and is not written over.
+- **A bucket named with `--s3-attach` is never made by that device**
+  (RFC 0005). Until it is attached every request for it is answered
+  `503`, the one to make it too (`awaited` in `internal/s3`): a tool
+  that makes the bucket it does not find would make a second one. The
+  agent attaches only to a device that alone answers for the name: two
+  that answer are two buckets, and it attaches to neither. It makes no
+  take-over. `redundanet s3 ready` names no bucket, since what runs it
+  keeps its line where more people read.
 - **No bucket name and no key on the status page, in the log or in the
   diagnostics bundle.** `internal/s3` logs counts and codes
   (`TestTheLogNamesNoBucketAndNoKey` reads the log after every kind of

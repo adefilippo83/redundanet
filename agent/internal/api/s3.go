@@ -28,6 +28,8 @@ type S3 interface {
 	Unshare(bucket string, devices []identity.Key) ([]identity.Key, error)
 	Attach(ctx context.Context, bucket string, from identity.Key) (*s3.Attachment, error)
 	Detach(bucket string) error
+	// Whether a program beside the agent may start (RFC 0005).
+	Ready(ctx context.Context) *s3.Ready
 }
 
 // S3Shared is the answer to sharing a bucket and to taking it back: who
@@ -82,6 +84,24 @@ func (s *Server) apiS3Status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, s.s3().Status(r.Context()))
+}
+
+// apiS3Ready answers `redundanet s3 ready`. It is answered in every
+// state of the agent, the one without an identity too: what asks is
+// whatever starts the program beside the agent, and it asks until the
+// answer is yes.
+func (s *Server) apiS3Ready(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAPI(w, r) {
+		return
+	}
+	switch rt := s.rt(); {
+	case rt == nil:
+		writeJSON(w, &s3.Ready{Missing: "this device has no identity yet"})
+	case rt.S3 == nil:
+		writeJSON(w, &s3.Ready{Missing: "this device has no S3 interface: it runs no backup jobs, or the interface's settings did not read (see the agent's log)"})
+	default:
+		writeJSON(w, rt.S3.Ready(r.Context()))
+	}
 }
 
 func (s *Server) apiS3On(w http.ResponseWriter, r *http.Request) {
@@ -351,6 +371,12 @@ func (c *Client) S3Attach(ctx context.Context, bucket, from string) (*s3.Attachm
 // S3Detach makes this device's interface no longer answer it.
 func (c *Client) S3Detach(ctx context.Context, bucket string) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/s3/detach", map[string]string{"bucket": bucket}, nil)
+}
+
+// S3Ready asks the agent whether a program beside it may start.
+func (c *Client) S3Ready(ctx context.Context) (*s3.Ready, error) {
+	var out s3.Ready
+	return &out, c.do(ctx, http.MethodGet, "/api/s3/ready", &out)
 }
 
 // S3Status asks the agent how its S3 interface is.

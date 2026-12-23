@@ -100,6 +100,9 @@ func (g *Gateway) Point(ctx context.Context, name string, from PointFrom) *apiEr
 	if err := g.ready(ctx); err != nil {
 		return asAPI(err)
 	}
+	if g.awaited(name) {
+		return errAwaited
+	}
 	own := from.Device.IsZero() || from.Device == g.cfg.Device
 	var x *snapshot.Index
 	var waiting []record

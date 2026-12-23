@@ -109,6 +109,10 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 	}
 	b := g.bucketFor(name)
 	if b == nil {
+		if g.awaited(name) {
+			w.op = "awaited"
+			return errAwaited
+		}
 		w.op = "no-bucket"
 		return errNoSuchBucket
 	}

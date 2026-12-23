@@ -134,8 +134,13 @@ type ServiceConfig struct {
 	// pod. It is written when the agent starts, when the pair is made
 	// and when it is renewed.
 	Credentials string
-	Log         *slog.Logger
-	Now         func() time.Time
+	// AttachAtStart is the buckets other devices of the member keep that
+	// the agent attaches to by itself (--s3-attach, RFC 0005).
+	AttachAtStart []AutoAttach
+	Log           *slog.Logger
+	Now           func() time.Time
+	// times shortens the waits of the attaching; a test's.
+	times autoTimes
 	// Tune changes the gateway's own settings before it is made; a test's.
 	Tune func(*Config)
 }
@@ -167,6 +172,12 @@ type Service struct {
 	asking map[uint64]*asking
 	askSeq uint64
 	counts map[string]map[identity.Key]*asked
+
+	// The names given at start (auto.go). The map is not changed after
+	// NewService.
+	auto  map[string]*autoAttach
+	times autoTimes
+	autoFlags
 }
 
 type running struct {
@@ -203,6 +214,9 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		s.log.Error("the list of the buckets this device shares did not read; it shares none and is attached to none", "err", err)
 	}
 	s.place(shr.clone())
+	if err := s.setAuto(cfg.AttachAtStart, cfg.times); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -215,6 +229,7 @@ func (s *Service) Start(ctx context.Context) {
 	defer s.mu.Unlock()
 	s.base = ctx
 	s.export()
+	s.startAuto(ctx)
 	if !s.set.On {
 		return
 	}
@@ -239,7 +254,7 @@ func (s *Service) gateway() (*Gateway, error) {
 	cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Member: s.cfg.Member, Device: s.cfg.Device, Access: s.set.Access, Secret: s.set.Secret,
 		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now,
 		Pages:    s.cfg.Pages != nil && s.cfg.Pages(),
-		Attached: s.keeperOf, AttachedList: s.attachedList, Deleted: s.deleted}
+		Attached: s.keeperOf, AttachedList: s.attachedList, Deleted: s.deleted, Awaited: s.awaits}
 	if s.cfg.Tune != nil {
 		s.cfg.Tune(&cfg)
 	}
@@ -302,6 +317,7 @@ func (s *Service) serve(ln net.Listener) error {
 	}()
 	s.run, s.why = r, ""
 	s.live.Store(g)
+	s.wakeAuto()
 	s.log.Info("the S3 interface is on", "addr", r.addr)
 	return nil
 }
@@ -511,6 +527,9 @@ type Status struct {
 	// interface answers too (RFC 0004).
 	Shared   []SharedStatus   `json:"shared,omitempty"`
 	Attached []AttachedStatus `json:"attached,omitempty"`
+	// Awaited is the buckets named at the agent's start (--s3-attach)
+	// that are not attached yet (RFC 0005).
+	Awaited []AwaitedStatus `json:"awaited,omitempty"`
 	// SharingError is why the list of the two did not read.
 	SharingError string `json:"sharing_error,omitempty"`
 }
@@ -536,6 +555,7 @@ func (s *Service) Status(ctx context.Context) *Status {
 		st.CleanupWaits = s.cfg.CleanupWaits()
 	}
 	st.Shared, st.Attached = s.sharingStatus(ctx)
+	st.Awaited = s.awaitedStatus()
 	st.SharingError = s.shrErr
 	if g == nil {
 		return &st
@@ -673,6 +693,9 @@ func (s *Service) Make(ctx context.Context, name string) (made bool, err error) 
 	if s.keeperOf(name) != nil {
 		return false, nil
 	}
+	if s.awaits(name) {
+		return false, errors.New(whyAtStart)
+	}
 	e := g.MakeBucket(ctx, name)
 	if e != nil && e.Code == "BucketAlreadyOwnedByYou" {
 		return false, nil
@@ -690,6 +713,9 @@ func (s *Service) Copy(ctx context.Context, bucket, name, at string, device iden
 	}
 	if s.keeperOf(name) != nil {
 		return errors.New("this device is attached to a bucket of that name, which another device keeps: give the copy another name, or detach first")
+	}
+	if s.awaits(name) {
+		return errors.New(whyAtStart)
 	}
 	return asError(g.Point(ctx, name, PointFrom{Device: device, Bucket: bucket, At: at}))
 }
