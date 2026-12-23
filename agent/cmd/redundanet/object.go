@@ -45,6 +45,9 @@ func runObject(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := noSeat(rc.state); err != nil {
+		return err
+	}
 	e, closeAll, err := newEngine(ctx, rc, *timeout)
 	if err != nil {
 		return err

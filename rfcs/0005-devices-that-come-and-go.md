@@ -4,7 +4,7 @@ A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside, and so does
 every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats) is being built: the device that keeps a bucket makes, lends, ends and revokes seats, which is in the code and not released; no agent runs as a seat yet
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is built and not released: it was tried with a build on two test networks, and its exit, with released binaries, is to come
 - Version: 3
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
@@ -292,6 +292,63 @@ device that keeps it, which is step 4. A seat that an agent made: no
 agent makes one yet, so the certificate came from the tool and the device
 behind it was the tool. A device of the member on Windows asked by a
 seat: the tests run there, and no trial did.
+
+### Step 4, with a build
+
+The same day, for step 4, with a build of it. Three networks.
+
+First one machine's loopback, on a network that was joined: two hubs and
+three storage servers, of which one hub and one storage server ran the
+released 3.0.83 and the rest this build. A device of the member kept a
+bucket there and made the seats. A second device, with an empty data
+directory, took one. Then the same with two of the three storage servers
+on the released 3.0.82, which does not know a seat.
+
+Then a test network that was joined, whose hubs and storage servers are
+on other machines and run 3.0.83. The keeping device was a laptop, a new
+device of a member of that network made from the member's phrase, which
+is a trial's. The devices on seats were two virtual machines. They
+reached the keeping device and the storage servers through a hub's relay
+and, once the paths were made, directly.
+
+| What was done | What happened |
+| --- | --- |
+| `seats make`, with the phrase typed | The seats are made and listed as free. |
+| `seats lend NAME --bucket BUCKET --out FILE` | One line, in a file for its owner alone. The same name again wrote the same seat. |
+| `identity take`, on a device with no identity | The seat is the device's identity: its key, its certificate and the device that made it, and no secret of the member. A second `identity take` was refused. |
+| The agent on the seat, with `--s3 --s3-attach BUCKET` | `s3 ready` answered within two seconds. `s3 status` says that the device runs on a seat, and which device made it. |
+| rclone through the seat: 22 files, one of 23 MB in parts | Stored. The seat and the keeping device each read them back, byte for byte. |
+| The seat reads a file that the keeping device stored | Read. |
+| restic through the seat: `init`, `backup`, `check --read-data`, `restore` | No error, and the restored files are the ones backed up. |
+| The seat's program makes a bucket, and lists a bucket shared with every device and one shared with nobody | `403` for the first. The two others are answered as a bucket that is not there, and the program is shown the lent bucket alone. |
+| On the seat: `s3 make`, `s3 share`, `s3 history`, `seats`, `backup run`, `restore list`, and attaching to another bucket | Refused, each, with the reason. |
+| A start as a container makes it, `pod --seat-file FILE`, with the file not there | It waits and says so. Two seconds after the file came, `s3 ready` answered. |
+| The same, started again: with the same seat in the file, with the file gone, with another seat in the file | It goes on, it goes on, and it stops: a device that takes a seat starts with an empty data directory. |
+| `identity take` beside an agent that was waiting for its identity | The agent goes on with the seat at once. |
+| Two seats that each store an object every second, and one of them is ended | The ended seat's next request, a second later, is answered `403`, and so is every one after it. The other seat stored on, and no request of its failed. |
+| `seats revoke`, with the phrase typed | The storage servers and the hubs refuse the seat's device, its program hears `503`, and the seat left the list. The other seat stored on. |
+| A seat that stores while two of three storage servers are on 3.0.82 | The two refuse its connection. The shares they refused went to the server that knows seats, and the object was stored and read. With that server stopped as well: `503`, and one line in the agent's log that says why. |
+
+No log of any run, on either side, has a bucket's name, a key, the name
+of a lending or the text of a seat. On the test network the keeping
+device's log has no warning.
+
+The agent's own tests hold the same and more, in one process: every
+command of what a seat keeps none of; a seat's identity beside a member
+secret; a file that names no keeper, or the device itself; a seat that
+is ended while its change waits; a bucket deleted while it is lent; the
+bytes of a seat's object stored again by the seat after the member's
+cleanup deleted it, which an upload of the owner's brings back as it
+does for any device. Each rule was taken out in turn, and each time a
+test failed.
+
+Not tried in these trials. Released binaries, which are step 4's exit. A
+seat that an agent made, asking for everything it may not with a tool:
+step 3's trials did so with a certificate that the tool made, and the
+exit does it with a lent seat. Windows, on either side: the tests run
+there, and no trial did. A cluster, which is step 5. More seats than a
+handful, and the member's bound of 256 revocations met in a trial: the
+tests meet it.
 
 ## What binds the design
 
@@ -796,6 +853,8 @@ Each ends with something that runs.
    same day: "Step 3's exit, with released binaries", above.
 4. **Seats.** `seats make`, `lend`, `end`, `revoke`, `identity take`,
    `pod --seat-file`, `pod --seats`, and the agent that runs as a seat.
+   Built, and tried on 23 December 2026 with a build of it: "Step 4,
+   with a build", above.
    Exit, with released binaries and the keeping device on another
    machine: a program stores and reads through a seat; an ended seat is
    answered nothing; a revoked one is refused by the storage servers; a

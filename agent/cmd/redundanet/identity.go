@@ -38,7 +38,7 @@ import (
 // as a file.
 func runIdentity(args []string) error {
 	if len(args) == 0 {
-		return errors.New("identity: a subcommand is needed: init, show, check, pair, device-key, certify, accept-certificate")
+		return errors.New("identity: a subcommand is needed: init, show, check, pair, take, device-key, certify, accept-certificate")
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -50,6 +50,8 @@ func runIdentity(args []string) error {
 		return identityCheck(rest)
 	case "pair":
 		return identityPair(rest)
+	case "take":
+		return identityTake(rest)
 	case "device-key":
 		return identityDeviceKey(rest)
 	case "certify":

@@ -49,6 +49,12 @@ var (
 // object a seat wrote (RFC 0005): its key is the seat's own.
 var ErrSeatsObject = errors.New("engine: the object was written by a seat, with a key of its own: the network's repair restores its shares, and this device does not")
 
+// ErrSeat is a seat's engine saying that a seat keeps nothing (RFC
+// 0005): it stores an object and reads one, and has no root, no listing
+// of the member's objects, no delete and no repair. The storage servers
+// refuse a seat each of these; the engine does not ask.
+var ErrSeat = errors.New("engine: this device runs on a seat, which stores and reads objects and keeps nothing: no root, no list, no delete, no repair")
+
 // Range is a byte range of an object.
 type Range struct{ Offset, Length int64 }
 
@@ -182,8 +188,14 @@ type Config struct {
 
 // Native is the engine over the storage protocol.
 type Native struct {
-	cfg     Config
-	conv    [32]byte
+	cfg Config
+	// conv is the secret an object's key is made from: the member's
+	// convergence secret, or on a seat a secret of the seat's own.
+	conv [32]byte
+	// seat says the device's certificate is a seat's: it holds no secret
+	// of the member, so it has no root key, and its objects have a
+	// descriptor of version 2.
+	seat    bool
 	rootKey [32]byte
 	log     *slog.Logger
 
@@ -212,9 +224,47 @@ func New(cfg Config) (*Native, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	e := &Native{cfg: cfg, conv: object.ConvergenceSecret(cfg.Secret), log: cfg.Log.With("component", "engine")}
-	copy(e.rootKey[:], cfg.Secret.Subkey(labelRootKey, 32))
+	e := &Native{cfg: cfg, log: cfg.Log.With("component", "engine")}
+	if cfg.Cert.Seat() {
+		// A seat holds no key of the member: not the member secret, and
+		// nothing made from it. Its certificate says what it is, and a
+		// seat that was handed a secret all the same does not start.
+		if cfg.Secret != (identity.MemberSecret{}) {
+			return nil, errors.New("engine: a seat holds no secret of the member")
+		}
+		e.seat, e.conv = true, object.OwnSecret(cfg.Device)
+		return e, nil
+	}
+	e.conv = memberConv(cfg.Secret)
+	copy(e.rootKey[:], memberRootKey(cfg.Secret))
 	return e, nil
+}
+
+// memberConv and memberRootKey are the two keys the engine makes from
+// the member's secret, and the only places in this package that touch
+// it: TestTheMemberSecretIsUsedWhereTheListSays holds the list.
+func memberConv(s identity.MemberSecret) [32]byte { return object.ConvergenceSecret(s) }
+
+func memberRootKey(s identity.MemberSecret) []byte { return s.Subkey(labelRootKey, 32) }
+
+// check is the key a read holds an object's plaintext to, as its last
+// check: the member's convergence secret. A seat has none, and makes no
+// such check; an object a seat wrote is held to none by anybody
+// (object.Decode).
+func (e *Native) check() *[32]byte {
+	if e.seat {
+		return nil
+	}
+	return &e.conv
+}
+
+// encode makes an object of bytes: under the member's secret, or on a
+// seat under the seat's own, which the descriptor's version says.
+func (e *Native) encode(spool io.ReaderAt, size int64, ph object.Hash, p object.Params) (*object.Encoded, error) {
+	if e.seat {
+		return object.EncodeOwnKey(spool, size, ph, p, e.conv, e.cfg.Member)
+	}
+	return object.Encode(spool, size, ph, p, e.conv, e.cfg.Member)
 }
 
 // Census is what this node's own server holds; only a storage node has one.

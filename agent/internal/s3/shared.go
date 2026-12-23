@@ -408,6 +408,9 @@ const badName = "a bucket's name is 3 to 63 lower-case letters, digits, dots and
 // named, beside those named before. It answers who the bucket is shared
 // with from now on: nil for every device.
 func (s *Service) Share(ctx context.Context, bucket string, devices []identity.Key) ([]identity.Key, error) {
+	if s.seat() {
+		return nil, ErrSeatKeeps
+	}
 	if !bucketName.MatchString(bucket) {
 		return nil, errors.New(badName)
 	}
@@ -470,6 +473,9 @@ func keysOf(devices []string) []identity.Key {
 // answered for a device it is taken from ends, and the next is refused.
 // It answers who the bucket is still shared with.
 func (s *Service) Unshare(bucket string, devices []identity.Key) ([]identity.Key, error) {
+	if s.seat() {
+		return nil, ErrSeatKeeps
+	}
 	if !bucketName.MatchString(bucket) {
 		return nil, errors.New(badName)
 	}
@@ -574,6 +580,16 @@ func (s *Service) Attach(ctx context.Context, bucket string, from identity.Key) 
 	}
 	if from == s.cfg.Device {
 		return nil, errors.New("that is this device: a bucket of its own needs no attaching")
+	}
+	if s.seat() {
+		// A seat's buckets are on the device that made it. No root is
+		// read to find another, and none is asked.
+		if from.IsZero() {
+			from = s.cfg.Keeper
+		}
+		if from != s.cfg.Keeper {
+			return nil, errors.New("this device runs on a seat, and attaches to the device that made the seat and to no other")
+		}
 	}
 	g, err := s.own(ctx)
 	if err != nil {

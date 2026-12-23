@@ -172,7 +172,10 @@ func runS3(args []string) error {
 		if st.Error != "" {
 			fmt.Println(st.Error)
 		}
-		if st.Listening && st.Error == "" {
+		if st.Seat != "" {
+			fmt.Printf("this device runs on a seat, made by the device %s: it keeps no bucket, and answers the ones the seat was lent with\n", short(st.Seat))
+		}
+		if st.Listening && st.Error == "" && st.Seat == "" {
 			if len(st.Buckets) == 0 {
 				fmt.Println("no buckets: a tool makes its own, and redundanet s3 make NAME makes one for a tool that does not")
 			}

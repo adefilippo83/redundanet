@@ -275,7 +275,7 @@ func (e *Native) read(ctx context.Context, rc object.ReadCap, desc *object.Descr
 		return true
 	})
 	if rng == nil {
-		return object.Decode(ctx, w, rc, desc, &e.conv, srcs)
+		return object.Decode(ctx, w, rc, desc, e.check(), srcs)
 	}
 	if rng.Offset < 0 || rng.Length < 0 || uint64(rng.Offset+rng.Length) > rc.Size {
 		return errors.New("engine: range outside the object")
@@ -323,6 +323,9 @@ func (e *Native) Check(ctx context.Context, rc object.ReadCap) (*Health, error) 
 // missing share numbers and place them. Repair without the owner, by hub
 // tasks and workers, comes in M5.
 func (e *Native) Repair(ctx context.Context, rc object.ReadCap) (*Health, error) {
+	if e.seat {
+		return nil, ErrSeat
+	}
 	desc, hl, sources, err := e.locate(ctx, rc, false)
 	if err != nil {
 		return hl, err

@@ -25,6 +25,9 @@ func (g *Gateway) MakeBucket(ctx context.Context, name string) *apiError {
 	if g.awaited(name) {
 		return errAwaited
 	}
+	if g.cfg.Seat {
+		return errSeatKeeps
+	}
 	e := g.commit(ctx, record{Op: opMake, Bucket: name})
 	if e != nil && e.Code != "BucketAlreadyOwnedByYou" {
 		return e

@@ -75,3 +75,12 @@ func writeError(w http.ResponseWriter, r *http.Request, e *apiError) {
 	}
 	writeXML(w, e.Status, errorBody{Code: e.Code, Message: e.Message, Resource: r.URL.Path})
 }
+
+// errSeatKeeps answers a request to make a bucket on a device that runs
+// on a seat (RFC 0005). A bucket named with --s3-attach is answered 503
+// before this, attached or not, so a tool that makes the bucket it does
+// not find is told to wait for that one and is refused any other.
+var errSeatKeeps = &apiError{http.StatusForbidden, "AccessDenied", "this device runs on a seat, which keeps no bucket: it reads and writes the buckets its seat was lent with"}
+
+// ErrSeatKeeps is the same for the commands: what a seat keeps none of.
+var ErrSeatKeeps = errors.New("this device runs on a seat, which keeps no bucket: it reads and writes the buckets its seat was lent with, on the device that made the seat")

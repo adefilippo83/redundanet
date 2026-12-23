@@ -63,6 +63,9 @@ func (e *Native) openRoot(ct []byte) (*Root, error) {
 // either way; a root that missed quorum belongs to a run that did not
 // complete, and the caller retries with a new version.
 func (e *Native) PutRoot(ctx context.Context, root Root) (uint64, error) {
+	if e.seat {
+		return 0, ErrSeat
+	}
 	servers, _, err := e.servers()
 	if err != nil {
 		return 0, err
@@ -116,6 +119,9 @@ func (e *Native) PutRoot(ctx context.Context, root Root) (uint64, error) {
 // highest version per device, opens the member's own, and reports how
 // many servers answered: any S-W+1 answers include every confirmed root.
 func (e *Native) GetRoots(ctx context.Context, member identity.Key) (*Roots, error) {
+	if e.seat {
+		return nil, ErrSeat
+	}
 	servers, _, err := e.servers()
 	if err != nil {
 		return nil, err
@@ -176,6 +182,9 @@ func (e *Native) GetRoots(ctx context.Context, member identity.Key) (*Roots, err
 // most what the manifest lets that server hold for the member, so no one
 // server can report the member over its allocation by itself.
 func (e *Native) Usage(ctx context.Context) (Usage, error) {
+	if e.seat {
+		return Usage{}, ErrSeat
+	}
 	servers, _, err := e.servers()
 	if err != nil {
 		return Usage{}, err

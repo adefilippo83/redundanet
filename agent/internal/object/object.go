@@ -33,6 +33,7 @@ const (
 	nonceSize          = 12
 	MaxShares          = 255 // share numbers fit a byte; Reed-Solomon allows 256 shards
 	labelConvergence   = "redundanet/3/object/convergence"
+	labelOwnKey        = "redundanet/3/object/own-key"
 	domainDescriptor   = "object-descriptor"
 )
 
@@ -111,6 +112,17 @@ func (p Params) check() error {
 func ConvergenceSecret(ms identity.MemberSecret) [32]byte {
 	var out [32]byte
 	copy(out[:], ms.Subkey(labelConvergence, 32))
+	return out
+}
+
+// OwnSecret is what a device that holds no secret of the member, a seat,
+// has in the place of the member's convergence secret: a secret of its
+// own, from its device key. The same bytes stored twice by one seat are
+// one object, and no other device makes that object's key. An object
+// keyed with it has a descriptor of version DescriptorOwnKey.
+func OwnSecret(dev *identity.DeviceKey) [32]byte {
+	var out [32]byte
+	copy(out[:], dev.Subkey(labelOwnKey, 32))
 	return out
 }
 

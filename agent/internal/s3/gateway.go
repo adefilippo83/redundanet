@@ -46,7 +46,11 @@ type Config struct {
 	Engine engine.Engine
 	// Head is the device's root: the one the backup runs and the
 	// conversions of this process publish through.
-	Head   *head.Head
+	Head *head.Head
+	// Seat says the device runs on a seat (RFC 0005): it keeps no bucket
+	// and has no root, so there is no head, and every bucket it answers
+	// is one the device that made the seat keeps.
+	Seat   bool
 	Member identity.Key
 	Device identity.Key
 	// Access and Secret are the one key pair the gateway takes, until
@@ -215,8 +219,8 @@ type together struct{ begun bool }
 // New makes a gateway; nothing is read until the first request, or until
 // Run has gone a second.
 func New(cfg Config) (*Gateway, error) {
-	if cfg.Engine == nil || cfg.Head == nil || cfg.Access == "" || cfg.Secret == "" {
-		return nil, errors.New("s3: an engine, the device's head and a key pair are required")
+	if cfg.Engine == nil || (cfg.Head == nil) != cfg.Seat || cfg.Access == "" || cfg.Secret == "" {
+		return nil, errors.New("s3: an engine, the device's head (and none on a seat) and a key pair are required")
 	}
 	if cfg.HardTail <= 0 || cfg.HardTail > hardTail {
 		cfg.HardTail = hardTail
@@ -379,6 +383,18 @@ func (g *Gateway) ready(ctx context.Context) error {
 		return errClosed
 	}
 	if ok {
+		return nil
+	}
+	if g.cfg.Seat {
+		// A seat keeps no bucket: there is no root to take hold of and
+		// nothing to read. No change is ever made here, so nothing waits
+		// and nothing is folded.
+		st := newState()
+		g.mu.Lock()
+		g.state, g.entries, g.loaded = st, st.held(), true
+		g.epoch++
+		g.mu.Unlock()
+		g.log.Info("this device runs on a seat: it keeps no bucket, and answers the ones its seat was lent with")
 		return nil
 	}
 	k, err := g.cfg.Head.Hold(ctx)

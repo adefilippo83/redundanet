@@ -11,6 +11,13 @@ type DeviceKey struct {
 	priv ed25519.PrivateKey
 }
 
+// Subkey derives a secret of this device's own, for one purpose, from
+// its device key. It is made from nothing of the member: a seat, which
+// holds no key of the member, has one (RFC 0005).
+func (k *DeviceKey) Subkey(purpose string, n int) []byte {
+	return derive(k.priv.Seed(), "redundanet/3/device/secret/"+purpose, n)
+}
+
 // NewDeviceKey draws a key.
 func NewDeviceKey() (*DeviceKey, error) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
