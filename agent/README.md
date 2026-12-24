@@ -48,7 +48,7 @@ The binary, package by package:
 | `internal/restore` | List a member's device roots and indexes, browse a snapshot without fetching what is not asked for, restore through a root opened on the target folder (no name, `..` or symlink takes a write out of it) with temporary names and renames, mtime and permission bits after the data, name mapping and a report that is complete with exceptions, and the unattended restore test, which walks: the files no test read back for longest, from every set's newest snapshot, each reached through the snapshot's directories, for a bounded time; several files read at once in a restore and in a restore test (`inflight.go`, on `internal/flight`): a restore's exceptions stay in the snapshot's order and a folder's time is set after what is in it, a name is held while it is written, so two entries that are one file to the target are written beside each other (`take`), a name with no room for the temporary ending is written under a short name of its own in the same folder (`beside`), and an entry is given its name only if what is at the name is what was there when it was taken (`settle`), the folders of the top are restored one after the other, and a test's records, clock and free space keep one caller; a read of a restore or of a restore test that failed for want of an answer (`ErrUnreachable`, `ErrOutOfReach`) is made again from the file's beginning after each of `readPauses`, until one read has used them all (`read`, `patience`) | Done, with tests |
 | `internal/flight` | What a job has with the storage servers at the same time: a room for so many pieces of work and so many bytes of them together, where a piece larger than the room goes alone and one that waits is not passed by smaller ones, and a pool that does what it is given and what that pushes, stops at the first error and begins nothing after a stop. The backup, the restore, the restore tests and the cleanup's walk take their turn in it | Done, with tests |
 | `internal/statement` | What a device signs about itself for a hub that asks for it: the statement of a run of a backup set (`backup`: times, counts, sizes and how the run ended) and of a restore test (counts, sizes and times under the domain `restore-test`, with the device's certificate), a storage server's of one day's scrub (`scrub`) and of what it holds per member (`share-inventory`), their check, and the outbox, `statements.json`, that keeps what no hub acknowledged and the next number of each kind | Done, with tests and known answers |
-| `internal/report` | A hub's monthly evidence report, for whoever has to check one: the record a hub signs under the domain `evidence-report`, the tar file it travels in with the manifests and the statements, and `Verify`, which checks all of it against the operator keys the reader trusts and reads nothing else. `redundanet report verify` prints the result. No hub of this program writes a report: `Seal` and `Write` are there for the tests and for a hub that does | Done, with tests and a known answer |
+| `internal/report` | A hub's monthly evidence report, for whoever has to check one: the record a hub signs under the domain `evidence-report`, the tar file it travels in with the manifests and the statements, and `Verify`, which checks all of it against the operator keys the reader trusts and reads nothing else. `redundanet report verify` prints the result. A report is a whole network's (version 1 of the record) or one member's (version 2, which names the member): `own` holds every row of a member's record to that member and its statements to backup runs and restore tests, and `Verify` holds each statement's certificate to the member. No hub of this program writes a report: `Seal` and `Write` are there for the tests and for a hub that does | Done, with tests and a known answer |
 | `internal/jobs` | The agent's job runner: `backup.yaml` with the sets, the schedule (daily runs, weekly restore test), one run at a time, restore in the background, a job that did not complete tried again after a day, a cleanup that stopped for want of answers after an hour, and the status the page and the census show | Done, with tests |
 | `internal/semver` | Version strings: MAJOR.MINOR.PATCH with an optional pre-release suffix such as `-alpha.1`, ordered as Semantic Versioning orders them, shared by the release index, the manifest's `min_version` and the running-version check | Done, with tests |
 | `internal/version` | The build's version string | Done |
@@ -750,9 +750,16 @@ one names a listed storage device.
   hub and frame 17 the hub's acknowledgement.
 - Evidence report: a deterministic CBOR record a hub signs with its key
   under the domain `evidence-report`, for one calendar month, UTC: `v`
-  (1), `network`, `hub`, `from`, `to`, `made`, `recorded` (since when
+  (1, or 2 for one member's), `network`, `hub`, `member` (in version 2
+  and in no other: whose the record is), `from`, `to`, `made`,
+  `recorded` (since when
   the hub kept its daily records, absent when that is before the month),
-  and seven lists, each in a fixed order with nothing twice.
+  and seven lists, each in a fixed order with nothing twice. In version
+  2 every row is the member's: `placement`, `deletions` and `devices`
+  name no other member, a run in `missing` is of a device the record
+  lists, and `statements` has backup runs and restore tests alone, since
+  a scrub and an inventory say what a storage device holds for every
+  member. A record of version 1 has no `member`, not even an empty one.
   `revisions`, by number: `revision`, `sha256` of the manifest file and
   `since`, when the hub began to serve it; absent where the hub did not
   note the time, and a reader then goes by when the revision was signed,
@@ -772,8 +779,9 @@ one names a listed storage device.
   `revisions/NUMBER/manifest.yaml` and `manifest.sig` for each revision
   listed, and `statements/KIND/DEVICE-NUMBER.cbor` for each statement
   listed, and nothing else. A reader takes a version it knows and no
-  field beyond it; `TestKnownAnswer` in `internal/report` pins the
-  bytes and the signature.
+  field beyond it; `TestKnownAnswer` and
+  `TestKnownAnswerOfAMembersReport` in `internal/report` pin the bytes
+  and the signature of each version.
 - TLS: 1.3 only, ALPN `redundanet/1`, no resumption, a self-signed Ed25519
   leaf with the device certificate in a critical extension under the
   project's OID 1.3.6.1.4.1.67508.1.1 (IANA private enterprise number

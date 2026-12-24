@@ -252,6 +252,12 @@ It then prints what the report says: the revisions; each device's backup runs, h
 
 `--trust` takes an operator key or the network's descriptor (`rn3:net:...`), which names the operators; give it more than once for several. Take the key from the network's operator, not from whoever handed you the report. Without `--trust` the command uses the operators of the network this program was built for, and only for a report of that network.
 
+A report is a whole network's or one member's, and the hub's signature covers which. A member's report is for a member that shows its own proof to somebody else, and the command says whose it is on its first line. For such a report a fifth thing has to hold, from 3.0.87:
+
+5. The member is a member of those manifests, every statement is signed by a device that member certified, and the record names no other member: the placement, the deletions and the devices are that member's.
+
+A member's report has the member's backup runs and restore tests. It has no scrub and no inventory: those say what a storage server holds, which is every member's whose shares are on it, so they are in the network's report alone. A file with one is refused, whoever's the storage server is. The manifests in the file list every member's name and key, as they do on every device of the network. An agent before 3.0.87 does not read a member's report and says so.
+
 A report says what was signed and when the hub had it. It does not say that a device told the truth: a statement is as true as its signer, and the device is its member's. The times are the hub's and the devices' own clocks.
 
 ## Maintainer commands

@@ -12,6 +12,14 @@
 // members' certificates make the devices' statements good. Nobody has to
 // take the hub's word for what a device said.
 //
+// A report is a whole network's or one member's. A member's report is
+// for a member that shows its own proof to somebody else: every row of it
+// is that member's, and it has nothing of another member's. It has the
+// member's backup runs and restore tests and no scrub or inventory, which
+// say what a storage device holds for every member. Its record has a
+// version of its own and names the member, so that the hub's signature
+// covers whose it is and nobody takes a part for the whole.
+//
 // No hub of this program writes a report: the community's hub keeps no
 // statements. The record and the file are here so that anyone can check a
 // report with a program whose source and builds are public.
@@ -26,10 +34,17 @@ import (
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/statement"
 )
 
-// Version is the version of the record this program reads.
-const Version = 1
+// The versions of the record this program reads. Version is a whole
+// network's record. VersionMember is one member's: it names the member,
+// and every row of it is that member's. A new meaning of a record is a
+// new version, never a field.
+const (
+	Version       = 1
+	VersionMember = 2
+)
 
 // Domain is the domain a report is signed under.
 const Domain = "evidence-report"
@@ -49,6 +64,9 @@ type Record struct {
 	V       int          `cbor:"v"`
 	Network string       `cbor:"network"`
 	Hub     identity.Key `cbor:"hub"`
+	// Member is whose the record is, in version 2 and in no other. A
+	// record of version 1 is the whole network's and names none.
+	Member identity.Key `cbor:"member,omitzero"`
 	// From is the month's first moment and To the first moment of the
 	// next, both UTC.
 	From time.Time `cbor:"from"`
@@ -142,11 +160,15 @@ type Device struct {
 }
 
 // Seal encodes a record and signs it with a hub's key. It fills in the
-// version and the hub's key and brings the times to the second, UTC. No
-// hub of this program calls it: it is here for the tests and for whoever
-// writes a hub that makes reports.
+// version, which is one member's when the record names a member and the
+// whole network's when it names none, and the hub's key, and brings the
+// times to the second, UTC. No hub of this program calls it: it is here
+// for the tests and for whoever writes a hub that makes reports.
 func Seal(hub *identity.DeviceKey, r Record) (body, signature []byte, err error) {
 	r.V, r.Hub = Version, hub.ID()
+	if !r.Member.IsZero() {
+		r.V = VersionMember
+	}
 	second := func(t time.Time) time.Time {
 		if t.IsZero() {
 			return t
@@ -201,11 +223,22 @@ func Parse(body []byte) (*Record, error) {
 	if err := identity.Unmarshal(body, &r); err != nil {
 		return nil, fmt.Errorf("report: %w", err)
 	}
-	if r.V != Version {
-		return nil, fmt.Errorf("report: version %d, and this program reads version %d", r.V, Version)
+	if r.V != Version && r.V != VersionMember {
+		return nil, fmt.Errorf("report: version %d, and this program reads versions %d and %d", r.V, Version, VersionMember)
 	}
 	if err := r.check(); err != nil {
 		return nil, err
+	}
+	// A record of the whole network has no field for a member at all: an
+	// empty one is a field that version does not have.
+	if r.V == Version {
+		var fields map[string]any
+		if err := identity.UnmarshalLenient(body, &fields); err != nil {
+			return nil, fmt.Errorf("report: %w", err)
+		}
+		if _, has := fields["member"]; has {
+			return nil, errors.New("report: only a record of version 2 names a member")
+		}
 	}
 	return &r, nil
 }
@@ -224,6 +257,12 @@ func hash(b []byte) bool { return len(b) == 32 }
 func (r *Record) check() error {
 	if r.Network == "" {
 		return errors.New("report: it names no network")
+	}
+	switch {
+	case r.V == VersionMember && r.Member.IsZero():
+		return errors.New("report: a record of version 2 is one member's, and this one names no member")
+	case r.V != VersionMember && !r.Member.IsZero():
+		return errors.New("report: only a record of version 2 names a member")
 	}
 	if !month(r.From, r.To) {
 		return errors.New("report: it is not for a calendar month, UTC")
@@ -298,6 +337,63 @@ func (r *Record) check() error {
 		}
 		if i > 0 && !r.Devices[i-1].Device.Less(d.Device) {
 			return errors.New("report: the devices are in the order of their keys, each once")
+		}
+	}
+	if r.V == VersionMember {
+		return r.own()
+	}
+	return nil
+}
+
+// OneMembers says whether the record is one member's and not a whole
+// network's.
+func (r *Record) OneMembers() bool { return r.V == VersionMember }
+
+// memberKinds is the kinds of statement a member's report has: what the
+// member's devices say of the member's own data. A scrub and an inventory
+// say what a storage device holds, which is every member's it holds
+// shares of, so neither is here, whoever's the device is. A new kind is
+// not a member's until this list says so.
+var memberKinds = map[string]bool{statement.KindBackup: true, statement.KindRestoreTest: true}
+
+// own is what makes a record of version 2 one member's: every row that
+// names a member names that one, every device a row is about is one the
+// record lists, and every statement is of a kind a member's report has.
+// Whether the devices are that member's is not for the record to say:
+// Verify holds each statement's certificate to it.
+func (r *Record) own() error {
+	listed := map[identity.Key]bool{}
+	for _, d := range r.Devices {
+		if d.Member != r.Member {
+			return errors.New("report: a member's report lists a device of another member")
+		}
+		listed[d.Device] = true
+	}
+	notOwn := func(kind string) error {
+		return fmt.Errorf("report: a %s is not in a member's report, which has that member's backup runs and restore tests and nothing a storage device says of what it holds", kind)
+	}
+	for _, s := range r.Statements {
+		if !memberKinds[s.Kind] {
+			return notOwn(s.Kind)
+		}
+		listed[s.Device] = true
+	}
+	for _, m := range r.Missing {
+		if !memberKinds[m.Kind] {
+			return notOwn(m.Kind)
+		}
+		if !listed[m.Device] {
+			return errors.New("report: a member's report says numbers are missing of a device it does not list")
+		}
+	}
+	for _, p := range r.Placement {
+		if p.Member != r.Member {
+			return errors.New("report: a member's report has the placement of another member")
+		}
+	}
+	for _, d := range r.Deletions {
+		if d.Member != r.Member {
+			return errors.New("report: a member's report has the deletions of another member")
 		}
 	}
 	return nil

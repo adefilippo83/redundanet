@@ -301,6 +301,17 @@ that chain.
   the one in force on the server's own clock. All of it is in
   `internal/store` (`lock.go`); a new way to drop data goes through it.
   `--trial-day` stays refused on the built-in network.
+- **A member's report says whose it is under the hub's signature, and
+  has nothing of another member.** Version 2 of the report's record
+  (`internal/report`) is one member's and names it; version 1 is a whole
+  network's and has no such field. `own` holds every row of a member's
+  record to that member and its statements to the kinds on `memberKinds`,
+  backup runs and restore tests: a scrub and an inventory say what a
+  storage device holds for every member, so neither is in it, whoever's
+  the device is. `Verify` holds each statement's certificate to the
+  member. A new kind of statement is not a member's until that list says
+  so, and a new meaning of the record is a new version
+  (`TestMembersRecordsThatAreNone`, `TestKnownAnswerOfAMembersReport`).
 - **Signed records are deterministic CBOR under one domain per kind**;
   known-answer tests pin the encodings. A change to one is a format change.
 

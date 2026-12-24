@@ -734,7 +734,7 @@ func TestRecordsThatAreNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(){
-		"a later version":                    func() { m["v"] = 2 },
+		"a later version":                    func() { m["v"] = 3 },
 		"a field this version does not have": func() { m["addresses"] = []string{"192.0.2.7"} },
 	} {
 		change()
