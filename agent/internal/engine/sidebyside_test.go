@@ -146,6 +146,9 @@ func (w *watch) meet(kind, step string) {
 	}
 }
 
+// watchedRead is the most that one read of a watched stream takes.
+const watchedRead = 16 << 10
+
 type watched struct {
 	wire.Stream
 	w      *watch
@@ -207,6 +210,13 @@ func (s *watched) Read(p []byte) (int, error) {
 		} else if err != nil {
 			return 0, err
 		}
+	}
+	// A read takes a little at a time. A stream gives all that waits on
+	// it, which is a whole block when the reader was slow, and a fault
+	// that goes by how much was read would then meet the stream a block
+	// later than it means to.
+	if len(p) > watchedRead {
+		p = p[:watchedRead]
 	}
 	n, err := s.Stream.Read(p)
 	s.got += n

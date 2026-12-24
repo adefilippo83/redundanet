@@ -425,11 +425,25 @@ func TestSourcesReadAheadOverOneRequest(t *testing.T) {
 		t.Fatalf("%d requests for an empty range", got)
 	}
 	release()
-	// After the release nothing runs, and a read says so.
+	// After the release no request runs. A source that was primed and
+	// then released has at most the one block it had read ahead when the
+	// release reached it: past that block a read says that the request
+	// is over, and makes none of its own.
 	srcs[1].Prime(0, 5)
 	release()
-	if _, err := srcs[1].Read(ctx, 0); err == nil {
-		t.Fatal("a block was read from a source that was released")
+	n.Store(0)
+	seg := 0
+	if b, err := srcs[1].Read(ctx, 0); err == nil {
+		if !bytes.Equal(b, o.blocks[2][0]) {
+			t.Fatal("the block a released source had read ahead is not the one asked for")
+		}
+		seg = 1
+	}
+	if _, err := srcs[1].Read(ctx, seg); err == nil {
+		t.Fatal("a source that was released read past the block it had read ahead")
+	}
+	if got := n.Load(); got != 0 {
+		t.Fatalf("%d requests from a source that was released", got)
 	}
 }
 
