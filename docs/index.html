@@ -727,7 +727,7 @@
                 <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="hero.statusBtn">See the live network</a>
                 <a href="#how-it-works" class="btn btn-secondary" data-i18n="hero.howBtn">How it works</a>
             </div>
-            <p class="hero-also"><a href="#kubernetes" data-i18n="hero.k8s"><strong>Kubernetes</strong> Back up a cluster, and get it back from twelve words &#8594;</a></p>
+            <p class="hero-also"><a href="#kubernetes" data-i18n="hero.k8s"><strong>Kubernetes</strong> Back up a cluster with its volumes, and get it back &#8594;</a></p>
             <p class="hero-meta" data-i18n="hero.meta">GPL-3.0 &middot; Linux, macOS, Windows, Raspberry Pi, Kubernetes &middot; S3 for restic, rclone and Velero &middot; one program that updates itself</p>
         </div>
     </section>
@@ -979,7 +979,7 @@ restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
         <div class="container">
             <div class="section-title">
                 <h2 data-i18n="k8s.title">It backs up Kubernetes</h2>
-                <p data-i18n="k8s.subtitle">Lose a namespace or the whole cluster, and get it back from twelve words</p>
+                <p data-i18n="k8s.subtitle">Lose a namespace or the whole cluster, and get it back with its volumes</p>
             </div>
             <div class="s3-flow">
                 <div class="s3-machine">
@@ -1016,18 +1016,18 @@ restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
                 <div class="card">
                     <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7"/></svg></div>
                     <h3 data-i18n="k8s.velero.title">A whole cluster, with Velero</h3>
-                    <p data-i18n="k8s.velero.desc">Velero keeps its backups in a bucket of the agent that runs beside its server: the objects of every namespace and of the cluster itself. The files of volumes are the chart's part.</p>
+                    <p data-i18n="k8s.velero.desc">Velero keeps its backups in a bucket of the agent: the objects of every namespace and of the cluster itself, and the files of volumes. The agent runs beside Velero's server and in every pod Velero makes.</p>
                 </div>
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></div>
-                    <h3 data-i18n="k8s.back.title">Back from twelve words</h3>
-                    <p data-i18n="k8s.back.desc">Outside the cluster you keep twelve words. On a new cluster they make a new device, which takes over the lost one's backups, and the restore runs. In a trial, a test cluster wiped whole had its programs running again 99 seconds after Velero was installed on a new one.</p>
+                    <div class="icon"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3M13 10l2 2"/></svg></div>
+                    <h3 data-i18n="k8s.back.title">No key of yours in the cluster</h3>
+                    <p data-i18n="k8s.back.desc">The cluster holds seats: identities with no key of yours, lent by a device of yours that stays outside it, and ended when you say. Your twelve words never enter the cluster. In a trial, a test cluster wiped whole came back on a new one with every file of its volumes the same, and nobody typed the words.</p>
                 </div>
             </div>
 <pre><code>git clone https://github.com/adefilippo83/redundanet
 helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
   --set backup.bucket=web --set 'backup.volumes={web-data}'</code></pre>
-            <p class="center muted note" data-i18n="k8s.note">Tried on a small test cluster, up to the loss of the whole cluster. A pod with the agent is a device of a member, and what it stores counts against that member's allocation.</p>
+            <p class="center muted note" data-i18n="k8s.note">Tried on a small test cluster of one node, up to the loss of the whole cluster. What a cluster stores counts against its member's allocation, and it stores and reads only while the device that lends the seats is on.</p>
             <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/kubernetes.md" data-i18n="k8s.link">Back up a cluster, step by step</a></p>
         </div>
     </section>
