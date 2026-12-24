@@ -4,7 +4,7 @@ A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside, and so does
 every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is released in 3.0.84, and its exit was met with released binaries on a test network. Step 5 (the cluster: the chart and Velero on seats, the policy and the one that hands seats over) is released in 3.0.85, and its exit was met with released binaries on a test cluster. Of step 6, a lending that only reads and the policy for any pod with a label are built, for 3.0.86, and were tried with a build on that cluster, as was the attack drill; what else was put off waits, each thing for its own decision
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is released in 3.0.84, and its exit was met with released binaries on a test network. Step 5 (the cluster: the chart and Velero on seats, the policy and the one that hands seats over) is released in 3.0.85, and its exit was met with released binaries on a test cluster. Step 6 (a lending that only reads, the policy for any pod with a label, and the attack drill) is released in 3.0.86, and its exit was met with released binaries on that cluster; what else was put off waits, each thing for its own decision
 - Version: 3
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
@@ -598,6 +598,68 @@ added after that build, and tried with a second one. Beside the released
 was lent. With the file removed it lent. When the lendings that only
 read were ended, the book was version 1 again without the word in it,
 and the released 3.0.85 read it.
+
+### Step 6's exit, with released binaries
+
+On 24 December 2026, after 3.0.86 was released, with its released
+binaries: the image `ghcr.io/adefilippo83/redundanet:3.0.86` in every
+pod, and the archive for macOS on the keeping device, checked against
+the signed index. The files of `agent/deploy` were the ones of the tag.
+They name the image of 3.0.85: the trials ran them with the image of
+3.0.86, and the labelled pod once more with the image the files name.
+The cluster, Velero and the network were those of the trial above, and
+the keeping device was the same laptop outside the cluster. The volumes
+were small again: a few files to 9 MB each.
+
+| What step 6's exit asks | What happened, with released binaries |
+| --- | --- |
+| A pod that asks with a label | The Deployment of the trial above. The cluster put the agent first, the pod was handed a seat six seconds after it was made by the one that hands seats over, the container before the program saw the key file, which was the pod's user's alone, and the program, restic, saved a snapshot. With the image the files name, 3.0.85, the same. |
+| A pod that cannot be given the agent | Asked of the cluster without making anything: no volume for the key file, no user, root, a label that names no bucket, a namespace that was not named. Each was refused, with its reason. A pod without the label was left as it was, in a named namespace and in another, and a pod with a note of its own for Velero kept it. |
+| Velero and such a pod | A backup of the namespace with the files of volumes took the program's two volumes and none of the device's three, with no warning. The namespace was deleted with its volume and restored: `Completed`, everything came back but the pool's Secret, which no backup holds, the pod waited for a seat, and five seconds after the Secret was made again it ran, with one agent in it. The ten entries of its volume were as recorded before, in content, owners and modes, a file made by hand among them. |
+| A seat that only reads | A pod on one restored with restic before its program started, and listed and checked the repository, each with `--no-lock`. With restic's lock, to back up, and to forget and prune, it was refused with the keeping device's words, and the bucket had as many snapshots after as before. The keeping device counted no change for that lending. |
+| Lending to read only beside an earlier agent | With the released 3.0.85 kept beside the keeping device's agent, `seats lend --read-only` was refused and named the file to remove: no seat was lent, no file was written and the book stayed version 1. A lending that writes was made beside the same file. With the file removed the seat was lent to read only, and the book was version 2. |
+| Velero on seats that only read | Its server and its pool. Velero itself refused a backup to a location it was told is read-only. A deleted namespace was restored, objects and both volumes, by pods on such seats. Then Velero's server was refused the four files it stores about a restore: the restore stayed `FinalizingPartiallyFailed`, tried again seventeen times in nine minutes, and ended `PartiallyFailed` eight seconds after Velero was given seats that write. |
+| A database in a labelled pod | PostgreSQL 18.7 as its image's user, on a bucket that was empty. A dump taken while four clients wrote was one moment: 93,092 transactions were made while it ran, and restored beside the database its four tables added up to the same sum. Five jobs ran one after another on one seat of the pool. The namespace was deleted with the database's volume and restored by Velero: 27 seconds after the pool's Secret was made again the database was ready, filled from the newest dump, and its four tables were the same as recorded, row for row. The password of before opened it over the network, and no password was refused. With the keeping device away, the pod and its volume were deleted and the pod made again: it waited, with nothing started and the volume empty, and half a minute after the keeping device was back the database was there, the same again. |
+| An earlier agent put back | The released 3.0.85 on the keeping device, with five seats lent to read only in its book. It said that the book is not the file it writes, lent nothing when asked, and answered no pod, the one on a seat that writes included. The file was the same after, byte for byte, and with the released 3.0.86 back both pods were answered. When the lendings that only read were ended the book was version 1 again without the word in it, and the released 3.0.85 read it. |
+
+**The drill, again.** Somebody who has taken the cluster, with Velero on
+seats that write. The bucket held 1,135 keys and 1.3 GB.
+
+| | |
+| --- | --- |
+| The attacker | One seat of the pool, taken out of the cluster's Secret and run outside the cluster with the released 3.0.86, as an agent of its own: ready within ten seconds. It listed the whole bucket, wrote other bytes over five keys, deleted all 1,135 with two requests in four seconds and stored three keys of its own. Fifteen seconds, all of it. |
+| What it was refused | Another bucket of the same keeping device, lent to other seats: answered as one that is not there, to list, read and write. Making a bucket and deleting the bucket: `403`. A setting of the bucket: `501`, there is none. |
+| What the owner saw | Velero's location `Unavailable` within ten seconds. `s3 status` on the keeping device: 1,166 changes under the name of the pool's lending, 1,143 of them the attacker's. |
+| `seats end`, for every seat the cluster held | Two seconds later the copied seat was refused its listing and a write, with `403`. |
+| `seats revoke`, with the phrase | Both hubs closed the channel of the copied seat, and of the server's, in the second the revocation reached them, and refused its certificate after. Its agent had no path to any device: a request to it was answered `503` after 40 seconds. |
+| `s3 set-back`, to the last state kept before the attack | One second. The bucket had 1,113 keys and 1.3 GB again. |
+| The cluster again | New seats, lent that minute, in the two Secrets: Velero's location was `Available` seven seconds after the Secrets were replaced, and it listed its backups. A namespace of three volumes was deleted and restored from a backup made before the attack: `Completed`, and all 150 entries of the volumes, 132 files, the same as recorded before the attack in content, owners and modes. |
+| What was lost | The 22 keys stored in the hour of the attack, before it: a backup that Velero had called `Completed` thirteen seconds before the attacker's agent was started. Velero no longer listed it. |
+
+What the exit found.
+
+- **Nothing that the build's trials had not found.** Every line went as
+  it did with the build. The hour of a bucket's history is the same
+  limit as before, and is in "Limits".
+- **The files name the image of the release before.** A pod's agent on a
+  seat does the same in 3.0.85 and in 3.0.86, since what step 6 added is
+  held by the keeping device alone, and the labelled pod ran on both.
+  The files are as they were.
+- **The earlier agent is looked for beside the agent that runs.** It is
+  the agent that writes the book, so a file beside the command that
+  asks, in another folder, holds nothing back. The first try of the
+  trial put the file there and lent a seat, which was ended.
+
+No log of an agent in a pod, nor the keeping device's, had a bucket's
+name, a key or the text of a seat, and the keeping device's log had no
+warning.
+
+Not tried, of step 6, still. Of a database: a dump of more than tens of
+megabytes, its roles, a point in time between two dumps, a database
+other than PostgreSQL, and one that an operator runs. An attacker who
+fills the member's allocation, or one who waits longer than the bucket's
+history days, and an attacker's agent on another network than the
+keeping device's. A cluster of several nodes.
 
 ## What binds the design
 
@@ -1255,8 +1317,9 @@ Each ends with something that runs.
    version 2 of its book while such a lending stands. A policy for any
    pod that carries a label: `agent/deploy/pods`. Both were tried with a
    build, a database's own dump in a labelled pod with them, and the
-   attack drill was run: "Step 6, with a build". **Its exit:** the same
-   with released binaries.
+   attack drill was run: "Step 6, with a build". Exit: the same with
+   released binaries. Met on 24 December 2026 with 3.0.86: "Step 6's
+   exit, with released binaries", above.
 7. **Later, each its own decision.** None of these is started.
    - *A keeping device with keys of its own.* It would take the member
      secret off the keeping device, which is what "Limits" says of it. It
