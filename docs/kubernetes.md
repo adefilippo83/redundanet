@@ -309,7 +309,7 @@ velero backup create NAME --default-volumes-to-fs-backup
 velero restore create --from-backup NAME
 ```
 
-Velero makes a pod for every volume it backs up or restores, and one for the upkeep of every repository. Each is made with the agent in it and no identity. The one that hands seats over gives it a seat, the agent attaches to the bucket, and Velero's program starts when the bucket answered: three to four seconds after the pod was made on the test cluster. When the pod is gone its seat is free again. Nothing is typed and nothing waits for a person.
+Velero makes a pod for every volume it backs up or restores, and one for the upkeep of every repository. Each is made with the agent in it and no identity. The one that hands seats over gives it a seat, the agent attaches to the bucket, and Velero's program starts when the bucket answered: three to five seconds after the pod was made on the test cluster. When the pod is gone its seat is free again. Nothing is typed and nothing waits for a person.
 
 - **How many seats.** Velero makes the pods of one of your pods' volumes together, and for a restore those of the whole restore, and it moves one volume at a time on a node unless it is told otherwise. A pod that finds no seat free waits, with its program not started, and is given the first seat that comes free; the log of the one that hands seats over says how many wait. Velero's node agent has a time of its own after which it gives up on a pod that is not ready (`--data-mover-prepare-timeout`, 30 minutes as installed): the volume is then `Failed` and the backup `PartiallyFailed`, which was tried with the time set to three minutes. A pool as large as the most volumes one pod of yours mounts makes no pod wait in a backup, and for a restore a larger one is quicker.
 - **The device that keeps the bucket has to be on** when Velero stores or reads. It was killed for 45 seconds in the middle of a volume, and the backup completed.
@@ -416,9 +416,11 @@ Ending takes nothing back that was read, and an ended seat's certificate is stil
 
 ```bash
 kubectl -n velero patch backupstoragelocation default --type merge -p '{"spec":{"accessMode":"ReadOnly"}}'
-velero restore create --from-backup NAME --wait
+velero restore create --from-backup NAME --exclude-namespaces velero --include-cluster-resources=true --wait
 kubectl -n velero patch backupstoragelocation default --type merge -p '{"spec":{"accessMode":"ReadWrite"}}'
 ```
+
+Velero's own namespace is left out: the new cluster has a Velero of its own, and what a backup holds of the old one is its records of work that is done. With a namespace left out, Velero puts back what belongs to no namespace, such as the definition of a custom resource or a cluster role, only when it is asked to, which is what `--include-cluster-resources=true` is for.
 
 **4. The lost cluster's seats** are ended on the keeping device, and revoked if the cluster was taken and not just lost ([Changing what a cluster holds](#changing-what-a-cluster-holds)).
 
@@ -441,7 +443,7 @@ No bytes move, and what the lost pod had stored last is there too ([s3.md](s3.md
 
 What comes back is what Velero restores: the objects, and the files of the volumes that were backed up with them. A volume that was not comes back empty, and a Job that had run does not come back. On a cluster that has things already, such as its own system objects, Velero leaves them as they are, and counts a warning for each that differs from the backup. In each volume it restored it leaves a folder `.velero`.
 
-A backup of the whole cluster holds Velero's own namespace too, and the restore puts back what it finds of it that the new cluster does not have. On the test cluster that was Velero's record of an earlier restore of a volume, a `PodVolumeRestore` with no state, which did nothing. Later it kept `velero uninstall` from finishing, until its finalizer was taken off by hand: `kubectl -n velero patch podvolumerestore NAME --type merge -p '{"metadata":{"finalizers":null}}'`.
+Both parts of that command were found on the test cluster. A restore that took Velero's own namespace too put back Velero's record of an earlier restore of a volume, a `PodVolumeRestore` with no state, which did nothing and later kept `velero uninstall` from finishing, until its finalizer was taken off by hand: `kubectl -n velero patch podvolumerestore NAME --type merge -p '{"metadata":{"finalizers":null}}'`. And a restore that left the namespace out without asking for the cluster's own objects ended `PartiallyFailed`: every volume and namespace was back, and two custom resources were not, because their definition was not there.
 
 A namespace that the chart backs up is better left out of Velero's restore (`--exclude-namespaces`) and brought back the chart's way ([The namespace is gone](#the-namespace-is-gone)). Restored by Velero, its backup pod waits for the claim of its device's volume, which is in no backup of Velero's.
 
@@ -505,9 +507,18 @@ With seats, on the same kind of cluster and network, with Velero 1.19.0 and a bu
 - A backup while the member's allocation was used up: Velero called it `Failed`, and the reason it gave was the agent's own words, with the numbers.
 - A pod given no seat for longer than Velero waits, with a pool that held no seat and Velero's time set to three minutes for the trial: the pod waited with its program not started, Velero called the volume `Failed` and the backup `PartiallyFailed` after the three minutes, and removed the pod. With the pool back, the next backup completed.
 
+With seats again, with released binaries: the image 3.0.85 in every pod, the released 3.0.85 on the keeping device and the files of that release's tag, on the same cluster and network. The volumes were smaller: twelve, of 2 MB to 229 MB, 397 MB together in 4,777 files and folders.
+
+- Velero's server on a seat, with pools of two, three and six seats: backups, a namespace deleted with its volume and restored the same, three volumes on a pool of two, six pods at once on a pool of six, and Velero's upkeep of two repositories. Nothing was typed in any pod.
+- In the middle of a volume: the pod deleted by force, Velero's program killed, the agent killed, the keeping device killed for 45 seconds, and the one that hands seats over deleted while two pods held seats and a third waited. Each did what [The files of volumes](#the-files-of-volumes) says.
+- A pod given no seat for the three minutes the trial set: the volume `Failed` and the backup `PartiallyFailed`. And a pod that waited 23 minutes with Velero's own time, and stored its volume when the pool held seats again.
+- The seats changed between two backups, without the phrase. An agent started with the old Secret never said that it was ready, and after `seats revoke --seat-file` one started with it was refused by the hubs too.
+- The whole state of the cluster removed with every volume, and a new, empty cluster started on the same machine, twice. Velero listed its backups 75 seconds after it was installed with new seats. With the command of [The cluster is gone](#the-cluster-is-gone) the restore was `Completed` in 28 minutes, twelve volumes through a pool of three seats: every entry of every volume the same as recorded before the loss in content, owner, group, mode and link, every namespace and its objects, the cluster's own objects and two custom resources. Velero counted 149 warnings, each for an object the new cluster had already. The first time, without `--include-cluster-resources=true`, the restore was `PartiallyFailed`: the volumes and the namespaces were whole, and two custom resources with their definition, a cluster role and its binding were missing.
+- The chart's pod on a seat, as the chart ships, which is from the image 3.0.84, and then with the image 3.0.85: the first backup by itself; the pod deleted, and the next one on the same seat and the same snapshots; the namespace deleted with its volume and brought back with a seat and no phrase, the 203 files the same in content, owners and modes, 27 seconds after the namespace was made again; restic killed in the middle of a backup, and the pod deleted by force in the middle of one with `backup.keep` set.
+
 No log of an agent in a pod, nor the keeping device's, has a bucket's name, a key or the text of a seat.
 
-Not tried with seats: the released image for the files of volumes, which the release that carries `seats show` is the first to have; a cluster of several nodes; a volume of many gigabytes; a pool of more than four seats; Velero's other way of moving a volume's data, from snapshots; its Helm chart; and another version of Velero.
+Not tried with seats: a cluster of several nodes; a volume of many gigabytes; with released binaries, the keeping device in Velero's pod and the chart's pod while the keeping device is away for a quarter of an hour, which were tried with a build; Velero's other way of moving a volume's data, from snapshots; its Helm chart; and another version of Velero.
 
 ## Limits
 

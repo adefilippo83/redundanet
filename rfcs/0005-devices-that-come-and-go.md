@@ -4,7 +4,7 @@ A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside, and so does
 every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is released in 3.0.84, and its exit was met with released binaries on a test network. Step 5 (the cluster: the chart and Velero on seats, the policy and the one that hands seats over) is built and was tried with a build of it on a test cluster; its exit, with released binaries, waits for the release that carries it
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is released in 3.0.84, and its exit was met with released binaries on a test network. Step 5 (the cluster: the chart and Velero on seats, the policy and the one that hands seats over) is released in 3.0.85, and its exit was met with released binaries on a test cluster
 - Version: 3
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
@@ -450,6 +450,79 @@ Not tried, of step 5. Released binaries, which are its exit. A cluster of
 several nodes. A volume of many gigabytes. A pool of more than four
 seats. Velero's other way of moving a volume's data, from snapshots: the
 cluster's volume driver makes none. Windows nodes.
+
+### Step 5's exit, with released binaries
+
+On 24 December 2026, after 3.0.85 was released, with its released
+binaries: the image `ghcr.io/adefilippo83/redundanet:3.0.85` in every
+pod, pulled by the name the files have, and the archive for macOS on the
+keeping device, checked against the signed index. The files of
+`agent/deploy` were the ones of the tag. The cluster, Velero and the
+network were those of the trial above, and the keeping device was the
+same laptop outside the cluster, with the bucket of that trial. No word
+of a phrase and no key of the member was in the cluster at any moment.
+
+The volumes were small on purpose. The trial's member had little of its
+allocation left, since what a trial deletes counts until it is purged:
+twelve volumes, nine of them of 5 to 9 MB, one of 2 MB, one of 69 MB
+to 106 MB and one of 229 MB in 4,100 files.
+
+| What step 5's exit asks | What happened |
+| --- | --- |
+| Backups, restores and upkeep with no phrase and no member secret in the cluster | Velero was installed with the tag's files, its server on a seat from a Secret and a pool of two seats: all of it ran 34 s after Velero's own installer was started. A volume was backed up in 30 s. Its namespace was deleted with the volume and restored: 204 files, with content, owners, modes and a link the same. Three volumes went in one backup. Velero's upkeep finished for both repositories. In every pod Velero made the agent started within a second of the pod and Velero's program three to five seconds after it, and nothing was typed in any pod. |
+| More pods than seats | Three pods on a pool of two: the third waited with its program not started, the log of the one that hands seats over said so, and it was handed the first seat that came free, 13 s later. A pool of six: six pods at once, each on a seat of its own. A backup of the whole cluster took twelve volumes through that pool, and a restore put twelve back through a pool of three. With a pool that held no seat, and Velero's time for a pod it made set to three minutes for the trial: the pod waited with its program not started, Velero called the volume `Failed` and the backup `PartiallyFailed` after the three minutes, and removed the pod. With Velero's own time, a pod waited 23 minutes for a seat, by a slip of the trial that left the pool empty, and stored its volume within 30 s of the pool holding seats again. |
+| A pod killed in the middle | The pod deleted by force before Velero had called its volume done: Velero went on waiting for it until its server and node agent were started again, then called the backup `Failed`, and the next one was whole. Velero's program killed in a pod when the agent beside it had been handed 4 of 16 new megabytes: the volume `Failed`, the backup `PartiallyFailed` after 80 s, the next one whole. The agent killed in a pod at the same point: it started again in the pod on its seat, and that backup completed. |
+| The keeping device killed in the middle | Killed for 45 s before a pod's volume was done, and started again: that backup, which was ten seconds from its end in the runs before it, completed about 20 s after the device was back. So did the next. |
+| The one that hands seats over restarted in the middle | Deleted while two pods held seats and a third waited. Its next pod asked each of the three which device it was, handed out nothing until they had answered, and gave the third the seat that came free. The pods were asked every two seconds which device they were: no two living pods were ever the same one. |
+| The seats changed between two backups, and the old Secret tried after | Seven new seats were lent and the three old ones ended, with no phrase; the two Secrets were replaced and Velero's server restarted. The one that hands seats over read the new pool by itself, and the two backups after it stored through new seats. An agent started with the old Secret did not say that it was ready in the 90 s it was asked: the keeping device answered it nothing. After `seats revoke --seat-file`, with the phrase typed on the keeping device, that device refused its certificate. An agent started with that Secret afterwards was refused by the hubs as well, and said that the device that keeps the bucket does not answer for it. |
+| The whole cluster lost and brought back with its volumes' files, the phrase not typed | A backup of the whole cluster took twelve volumes, 397 MB in 4,777 entries, in four minutes. The cluster's whole state and every volume were removed and an empty cluster started on the same machine, twice. Each time Velero was installed with the tag's files and with seats that the keeping device lent that minute, and listed its backups 73 s and 75 s after. The second time, with the command the page has now, the restore was `Completed` in 28 minutes, twelve volumes through a pool of three seats. Every entry of every volume was as recorded before the loss, in path, kind, owner, group, mode, link and content, and so were the namespaces, their objects by name, the cluster's own objects of the trial and two custom resources. Velero counted 149 warnings, each for an object the new cluster had already, and brought back no record of an earlier restore. A backup was stored after. The phrase was not typed and nothing was taken over. The first time is below, under what the exit found. |
+| The chart with a seat in the phrase's place | The chart as it ships, which starts from the image 3.0.84. The pod took its seat from the Secret and made its first backup by itself. The pod was deleted: the next one, with an empty folder, was the same seat on the same snapshots, and `restic check` read them without an error. The namespace was deleted with its volume, its Secret and the release, and brought back with a seat and no phrase, with nothing taken over: the 203 files and the link the same in content, owners and modes, and the program running 27 s after the namespace was made again. restic killed in the middle of a backup, which left a lock, and the pod deleted by force in the middle of one with `backup.keep` set: each time the next backup stored what was missing and kept what the rule says, and `restic check` found no error. Then the release was given the image 3.0.85: the same seat, a backup by itself, and `restic check` without an error. |
+| Everything under "not tried" that a single node allows | Released binaries, in every line of this table. A pool of more than four seats, above. A volume of many gigabytes was not tried: the trial's member had no room for one. |
+
+What the exit found:
+
+- **A restore that leaves a namespace out leaves the cluster's own
+  objects out too.** The restore of the whole cluster left Velero's own
+  namespace out, which answers the question the build's trial left: the
+  new cluster has a Velero of its own, and no record of the old one came
+  back. But with a namespace left out, Velero puts back the objects that
+  belong to no namespace only when it is asked to. The first restore
+  ended `PartiallyFailed`, with two errors: two custom resources whose
+  definition was not there, and a cluster role and its binding were
+  missing too. The volumes, the namespaces and their other objects were
+  whole. The same restore asked again on that cluster with
+  `--include-cluster-resources=true` put them back in 18 s, and the
+  cluster was lost a second time to try the command whole: that is the
+  line of the table. The page gives the command with
+  `--include-cluster-resources=true`.
+- **A hub keeps the channel of a revoked seat that is open.** The pod
+  with the old seat ran through its revocation. The keeping device
+  refused its certificate from that moment, and the pod's channels to the
+  two hubs, made before, were still up when it was looked at two and a
+  half minutes later. A hub holds a certificate to the revocations when a
+  channel is made, and closes none that is open; a device and a storage
+  server close theirs. Nothing is given to a seat through a hub but a
+  relay to devices that refuse it. Not changed here.
+- **A kill that came late.** With volumes this small the trial's first
+  kill of Velero's program came when the program was done, and killed
+  nothing: it waited for Velero to say that bytes had moved. The kills
+  of the program and of the agent in a pod were made again, going by
+  what the agent's process had been handed, and those are the ones in
+  the table.
+
+No log of an agent in a pod, nor the keeping device's, has a bucket's
+name, a key or the text of a seat, and the one that hands seats over
+printed none. The keeping device's log has no warning, and neither has
+the log of any agent in a pod of Velero's or of the chart. The pods
+started with the old Secret logged that their bucket was not attached
+and, once the seat was revoked, that the channels to the hubs were down.
+
+Not tried, of step 5. A cluster of several nodes. A volume of many
+gigabytes: the largest was 229 MB. The keeping device in the cluster with
+released binaries, and the chart's pod while the keeping device is away
+for longer than restic tries: both were tried with the build. Velero's
+other way of moving a volume's data, from snapshots: the cluster's volume
+driver makes none. Windows nodes.
 
 ## What binds the design
 
@@ -1000,7 +1073,9 @@ Each ends with something that runs.
    that hands seats over restarted in the middle; the seats changed
    between two backups, and the old Secret tried after; the whole cluster
    lost and brought back with its volumes' files, the phrase not typed;
-   everything under "not tried" that a single node allows.
+   everything under "not tried" that a single node allows. Met on 24
+   December 2026 with 3.0.85, but for a volume of many gigabytes: "Step
+   5's exit, with released binaries", above.
 6. **Later, each its own decision:** a keeping device with keys of its
    own; certificates that end; no Secret at all; an attachment that only
    reads, for a pod that only restores; a general policy for any pod that
