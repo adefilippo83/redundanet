@@ -610,7 +610,7 @@ Know this of it. A dump is a moment: what the database wrote after the newest du
 
 ## A cluster that was taken
 
-Somebody who takes a cluster holds what the cluster holds: with seats, the seats in its Secrets. This was tried as a drill on the test cluster, with Velero on seats, a keeping device outside the cluster, and a bucket of 1,027 keys and 1.3 GB that held the backups of the trials before, more than forty ([What was tried](#what-was-tried)).
+Somebody who takes a cluster holds what the cluster holds: with seats, the seats in its Secrets. This was tried as a drill on the test cluster, with Velero on seats, a keeping device outside the cluster, and a bucket of 1,027 keys and 1.3 GB that held the backups of the trials before, more than forty ([What was tried](#what-was-tried)). The numbers here are those of the first run, with a build of 3.0.86; a second run, with the released 3.0.86, went the same way.
 
 **What the attacker did.** One seat of the pool was copied out of the Secret to another machine, which ran the released agent on it and was ready ten seconds later. From there:
 
@@ -722,6 +722,15 @@ With a build of 3.0.86, on the same cluster and network, for [Any pod with a lab
 - An agent of 3.0.85 put back on the keeping device while seats were lent to read only: it said that it does not read the book of seats, answered no pod, the one on a seat that writes included, and left the file as it was. With the build back, both pods were answered again.
 - The drill of [A cluster that was taken](#a-cluster-that-was-taken), with the released 3.0.85 as the attacker's agent.
 - PostgreSQL 18.7 in a labelled pod with a job that dumps it, as [A database](#a-database) says.
+
+With released binaries of 3.0.86, the same again: the image 3.0.86 in every pod, the released 3.0.86 on the keeping device and the files of that release's tag, on the same cluster and network. The files name the image of 3.0.85, and the labelled pod ran with that one too.
+
+- The pod with the label was handed a seat six seconds after it was made, and restic saved its snapshot. The same pods as before were refused, each with its reason.
+- Velero's backup of that namespace took the program's two volumes and none of the device's three, with no warning. The namespace was deleted with its volume and restored: the pod ran five seconds after the pool's Secret was made again, its volume as recorded.
+- On a seat that only reads, restic restored, listed and checked with `--no-lock`, and was refused its lock, a backup and a forget. Velero on such seats refused a backup itself, restored a deleted namespace with its volumes, and its server was refused the files it stores about a restore, as [above](#a-pod-that-only-restores).
+- `seats lend --read-only` was refused while the released 3.0.85 was kept beside the keeping device's agent, and named the file to remove. The released 3.0.85 put back on the keeping device while seats were lent to read only answered no pod and left the book as it was.
+- PostgreSQL 18.7 in a labelled pod, as [A database](#a-database) says: a dump taken under load was one moment, the namespace came back from Velero's restore and the newest dump with every row as recorded, and with the keeping device away the pod waited and started nothing.
+- The drill of [A cluster that was taken](#a-cluster-that-was-taken) a second time, with the released 3.0.86 as the attacker's agent and a bucket of 1,135 keys. The copied seat deleted every key within fifteen seconds of its start. It was refused two seconds after `seats end`, both hubs closed its channel in the second of `seats revoke`, `set-back` took one second, and Velero's location was `Available` seven seconds after the cluster had its new seats. A namespace of three volumes came back from a backup made before the attack, all 150 entries the same. A backup stored thirteen seconds before the attack, in the same hour, was lost, as the first time.
 
 No log of an agent in a pod, nor the keeping device's, has a bucket's name, a key or the text of a seat.
 
