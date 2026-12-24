@@ -356,6 +356,21 @@ func (b *bucket) put(elems []string, folder bool, e *snapshot.Entry) (int, *apiE
 	return added, nil
 }
 
+// has says whether a key is there: an object, or the folder a key ending
+// in a slash names. The caller holds the lock and has preloaded the path.
+func (b *bucket) has(elems []string, folder bool) bool {
+	n := b.root
+	for _, el := range elems {
+		if n.kids == nil {
+			return false
+		}
+		if n = n.kids[el]; n == nil {
+			return false
+		}
+	}
+	return n != b.root && n.isDir() == folder
+}
+
 // remove takes a key away, and the folders it leaves empty. A key that is
 // not there is no error, as in S3.
 func (b *bucket) remove(elems []string, folder bool) {

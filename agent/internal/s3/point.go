@@ -39,8 +39,8 @@ type PointFrom struct {
 }
 
 // stateOf finds a state of a bucket in an index: a snapshot of the
-// bucket, or one of those kept when the bucket was set back; with no id,
-// the bucket's newest.
+// bucket, one of those kept when the bucket was set back, or what it held
+// before a removal; with no id, the bucket's newest.
 func stateOf(x *snapshot.Index, bucket, at string) *snapshot.Snapshot {
 	var snap *snapshot.Snapshot
 	for i := range x.Snapshots {
@@ -48,7 +48,7 @@ func stateOf(x *snapshot.Index, bucket, at string) *snapshot.Snapshot {
 		switch {
 		case s.Set == setOf(bucket) && (at == "" || s.ID == at):
 			snap = s
-		case s.Set == keptSetOf(bucket) && at != "" && s.ID == at:
+		case (s.Set == keptSetOf(bucket) || s.Set == beforeSetOf(bucket)) && at != "" && s.ID == at:
 			snap = s
 		}
 	}

@@ -639,8 +639,9 @@ type State struct {
 	Keys  int64     `json:"keys"`
 	Bytes int64     `json:"bytes"`
 	// Kind is "" for a state the bucket was folded into, "replaced" for
-	// what the bucket was when it was set back, and "deleted" for the
-	// mark that the bucket was deleted then.
+	// what the bucket was when it was set back, "before" for what it held
+	// before a key was deleted or given other content, and "deleted" for
+	// the mark that the bucket was deleted then.
 	Kind string `json:"kind,omitempty"`
 }
 
@@ -688,6 +689,8 @@ func (s *Service) History(ctx context.Context, bucket string, days int) (*Histor
 		case sn.Set == setOf(bucket):
 		case sn.Set == keptSetOf(bucket):
 			st.Kind = "replaced"
+		case sn.Set == beforeSetOf(bucket):
+			st.Kind = "before"
 		default:
 			continue
 		}

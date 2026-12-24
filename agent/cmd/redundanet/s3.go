@@ -268,7 +268,7 @@ func runS3(args []string) error {
 		if *days > 0 {
 			fmt.Printf("%s keeps its earlier states for %d days from now on.\n", h.Bucket, h.Days)
 		} else {
-			fmt.Printf("%s keeps the last state of each hour for a day, and of each day for %d days.\n", h.Bucket, h.Days)
+			fmt.Printf("%s keeps the last state of each hour for a day, and of each day for %d days. What it held before a key was deleted or replaced it keeps for two hours, then the first of each hour for a day, and of each day for those days.\n", h.Bucket, h.Days)
 		}
 		for _, s := range h.States {
 			note := ""
@@ -277,6 +277,8 @@ func runS3(args []string) error {
 				note = "  the bucket was deleted then"
 			case "replaced":
 				note = "  what the bucket was when it was set back"
+			case "before":
+				note = "  before a key was deleted or replaced"
 			}
 			fmt.Printf("  %s  %8d keys  %10s%s\n", s.ID, s.Keys, humanBytes(s.Bytes), note)
 		}
