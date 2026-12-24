@@ -1,0 +1,71 @@
+# The agent beside Velero's server, on a seat:
+#
+#   kubectl -n velero patch deployment velero --patch-file seat.yaml
+#
+# for a bucket that a device of yours outside the cluster keeps. The pod
+# holds a seat that device lent, from the Secret redundanet-seat, and no
+# key of yours: it reads and writes the bucket it was lent with and
+# nothing else (docs/kubernetes.md, "Velero with seats"). sidecar.yaml is
+# the other way, with the device that keeps the bucket in this pod.
+#
+# Velero was installed with its AWS plugin, --no-secret and
+# s3Url=http://127.0.0.1:4471.
+#
+# What is yours to change: "velero" after "--s3-attach", the bucket's
+# name; and 1002 and 1001, the user and group of Velero's image (Velero
+# 1.19). For a network that is not the one built into the agent, "--join"
+# and its descriptor go at the head of the arguments.
+spec:
+  # One pod is one device: the old pod goes before the new one comes.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  template:
+    metadata:
+      labels:
+        # Velero backs up no pod with this label, and so no folder of it:
+        # the device's folder and the S3 key file are in no backup. The
+        # Deployment is backed up, and makes the pod again.
+        velero.io/exclude-from-backup: "true"
+    spec:
+      securityContext:
+        fsGroup: 1001
+      initContainers:
+      - name: redundanet
+        image: ghcr.io/adefilippo83/redundanet:3.0.85
+        # A sidecar: it starts before Velero and stops after it.
+        restartPolicy: Always
+        args: ["--seat-file", "/seat/seat", "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", "velero"]
+        # Velero starts when the agent has its seat and its bucket.
+        startupProbe:
+          exec: {command: ["/usr/local/bin/redundanet", "s3", "ready"]}
+          periodSeconds: 1
+          timeoutSeconds: 5
+          failureThreshold: 900
+        securityContext:
+          runAsUser: 1002
+          runAsGroup: 1001
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        volumeMounts:
+        - {name: redundanet-device, mountPath: /data}
+        - {name: redundanet-s3, mountPath: /rn}
+        - {name: redundanet-seat, mountPath: /seat, readOnly: true}
+      containers:
+      - name: velero
+        env:
+        - {name: AWS_SHARED_CREDENTIALS_FILE, value: /rn/credentials}
+        volumeMounts:
+        - {name: redundanet-s3, mountPath: /rn, readOnly: true}
+      volumes:
+      # The device ends with the pod: the next pod takes the seat that is
+      # in the Secret then.
+      - name: redundanet-device
+        emptyDir: {}
+      - name: redundanet-s3
+        emptyDir: {medium: Memory}
+      - name: redundanet-seat
+        secret: {secretName: redundanet-seat, optional: true}

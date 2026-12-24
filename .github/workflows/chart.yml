@@ -1,7 +1,9 @@
-# The Helm chart that backs up a namespace, agent/deploy/chart: what can be
-# checked of it without a cluster. helm and jq are the runner image's own,
-# so nothing is downloaded; a runner without them fails at the first line
-# that calls one. What was tried on a cluster is in docs/kubernetes.md.
+# The Helm chart that backs up a namespace, agent/deploy/chart, and the
+# files that put the agent beside Velero, agent/deploy/velero: what can be
+# checked of them without a cluster. helm and jq are the runner image's
+# own, so nothing is downloaded; a runner without them fails at the first
+# line that calls one. What was tried on a cluster is in
+# docs/kubernetes.md.
 name: chart
 
 on:
@@ -9,11 +11,13 @@ on:
     branches: [main]
     paths:
       - "agent/deploy/chart/**"
+      - "agent/deploy/velero/**"
       - ".github/workflows/chart.yml"
   pull_request:
     branches: [main]
     paths:
       - "agent/deploy/chart/**"
+      - "agent/deploy/velero/**"
       - ".github/workflows/chart.yml"
 
 permissions:
@@ -29,5 +33,17 @@ jobs:
         run: |
           helm version --short
           jq --version
-      - name: The chart renders and its jq program gives known answers
+      - name: The chart renders and its jq programs give known answers
         run: bash agent/deploy/chart/check.sh
+      # seats.sh is run by the runner's sh. A pod runs it with busybox's
+      # shell, which the runner image does not promise: where it is there,
+      # the check runs with it too, and the step says which it was.
+      - name: The one that hands seats over, against a made-up cluster
+        run: |
+          bash agent/deploy/velero/check.sh
+          if command -v busybox >/dev/null; then
+            SHELL_UNDER_TEST="busybox sh" bash agent/deploy/velero/check.sh
+            echo "run with sh and with busybox's shell"
+          else
+            echo "run with sh alone: this runner has no busybox"
+          fi

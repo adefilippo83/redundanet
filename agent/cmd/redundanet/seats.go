@@ -21,7 +21,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/seat"
 )
 
-// ---- seats | seats make N | lend NAME | end NAME | revoke ----
+// ---- seats | seats make N | lend NAME | end NAME | revoke | show ----
 //
 // A seat (RFC 0005) is an identity of the member made ahead for a device
 // that will come later: a device key, a certificate whose one role is
@@ -35,7 +35,8 @@ import (
 // it through the agent, which is the book's one writer.
 //
 // The text of a seat goes to the output of `lend` and to nothing else:
-// never to an argument, and never to a log.
+// never to an argument, and never to a log. `show` reads texts and says
+// which seats they are, and prints nothing of them.
 
 // seatsOut and seatsErr are where the commands write; a test's are its
 // own.
@@ -48,7 +49,7 @@ var (
 )
 
 func runSeats(args []string) error {
-	const subs = "make, lend, end, revoke; and none, for the list"
+	const subs = "make, lend, end, revoke, show; and none, for the list"
 	sub := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		sub, args = args[0], args[1:]
@@ -59,7 +60,7 @@ func runSeats(args []string) error {
 	fs.Var(&buckets, "bucket", "lend: a `bucket` of this device the seats are lent with, and the flag again for another")
 	count := fs.Int("count", 0, "lend: how many seats under the name (default 1)")
 	out := fs.String("out", "", "lend: write the seats to this `file`, for its owner alone, and not to the output")
-	seatFile := fs.String("seat-file", "", "revoke: revoke the seats in this `file`, a seat's text on a line each, and not the ones that were ended here: for the seats of a keeping device that is lost")
+	seatFile := fs.String("seat-file", "", "revoke: revoke the seats in this `file`, a seat's text on a line each, and not the ones that were ended here: for the seats of a keeping device that is lost; show: read the seats from this file and not from the input")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -67,13 +68,21 @@ func runSeats(args []string) error {
 	if sub != "lend" && (len(buckets) != 0 || *count != 0 || *out != "") {
 		return errors.New("--bucket, --count and --out are for seats lend")
 	}
-	if sub != "revoke" && *seatFile != "" {
-		return errors.New("--seat-file is for seats revoke")
+	if sub != "revoke" && sub != "show" && *seatFile != "" {
+		return errors.New("--seat-file is for seats revoke and seats show")
 	}
 	switch sub {
-	case "", "make", "lend", "end", "revoke":
+	case "", "make", "lend", "end", "revoke", "show":
 	default:
 		return fmt.Errorf("seats: unknown subcommand %q: %s", sub, subs)
+	}
+	// show before anything of this device is read: it asks no agent and
+	// needs no data directory, so it runs where there is no device.
+	if sub == "show" {
+		if len(pos) != 0 {
+			return errors.New("seats show: a seat is read from the input or from --seat-file, never from the command line: a command line is seen by others")
+		}
+		return seatsShow(*seatFile)
 	}
 	c, err := localClient(*dir)
 	if err != nil {
@@ -489,6 +498,59 @@ func seatsRevokeEnded(c *api.Client, seed identity.Seed, self *seatsSelf, keys [
 // seatsRead is the first release whose agent reads an object a seat wrote
 // (version 2 of the descriptor, RFC 0005 step 3).
 const seatsRead = "3.0.83"
+
+// seatsShowMax bounds what `seats show` reads: the most seats a device
+// keeps, each a text of at most a couple of thousand bytes.
+const seatsShowMax = 4 << 20
+
+// seatsShow says which seats a file or the input holds: a line for each,
+// in the order they were read, that begins with the key of the device the
+// seat is, as `identity show` gives it on the device that took the seat.
+// So whoever holds seats for devices that come and go, such as the pods
+// of a cluster, tells which seat a device runs on and which is free
+// without a list of its own. It takes no seat, asks no agent and reads
+// no data directory. Nothing of a text is printed, and an error names a
+// line by its number.
+func seatsShow(file string) error {
+	var (
+		raw []byte
+		err error
+	)
+	if file != "" {
+		f, oerr := os.Open(file)
+		if oerr != nil {
+			return fmt.Errorf("the seat file does not read: %w", oerr)
+		}
+		raw, err = io.ReadAll(io.LimitReader(f, seatsShowMax+1))
+		_ = f.Close()
+		if err != nil {
+			return fmt.Errorf("the seat file does not read: %w", err)
+		}
+	} else if raw, err = io.ReadAll(io.LimitReader(stdin, seatsShowMax+1)); err != nil {
+		return err
+	}
+	zero := func() {
+		for i := range raw {
+			raw[i] = 0
+		}
+	}
+	if len(raw) > seatsShowMax {
+		zero()
+		return fmt.Errorf("more than %d bytes were given, and that is no file of seats", seatsShowMax)
+	}
+	seats, err := seat.ParseAll(raw)
+	zero()
+	if err != nil {
+		return err
+	}
+	if len(seats) == 0 {
+		return errors.New("no seat was given: a seat is one line, as redundanet seats lend prints it")
+	}
+	for _, s := range seats {
+		fmt.Fprintf(seatsOut, "%s  network %s  made by %s\n", s.Device(), s.Network(), s.Keeper)
+	}
+	return nil
+}
 
 // seatsGuard refuses to lend a seat on a device that keeps, beside its
 // agent, an earlier agent that does not read what a seat writes: a way

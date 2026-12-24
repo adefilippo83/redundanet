@@ -2,6 +2,13 @@
 {{- if and (not .Values.backup.objects) (not .Values.backup.volumes) (not .Values.restore) }}
 {{- fail "nothing to back up: backup.objects is false and backup.volumes is empty" }}
 {{- end }}
+{{- $seat := .Values.identity.seatSecret }}
+{{- if and $seat .Values.identity.phraseSecret }}
+{{- fail "identity.seatSecret and identity.phraseSecret: a pod is a device of its own, from the phrase, or runs on a seat, and not both" }}
+{{- end }}
+{{- if and $seat .Values.device.existingClaim }}
+{{- fail "identity.seatSecret and device.existingClaim: a pod on a seat has no volume of its own" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -9,7 +16,8 @@ metadata:
   labels:
     {{- include "rb.labels" . | nindent 4 }}
 spec:
-  # One pod for a device: a second one would wait for the device's volume.
+  # One pod for a device: a second one would wait for the device's volume,
+  # or be the same seat twice.
   replicas: 1
   strategy: {type: Recreate}
   selector:
@@ -19,6 +27,10 @@ spec:
     metadata:
       labels:
         {{- include "rb.selector" . | nindent 8 }}
+        # A Velero on the same cluster backs up no pod with this label,
+        # and so no folder of it: the device's is in no backup of
+        # Velero's. Your volumes are backed up from your own pods.
+        velero.io/exclude-from-backup: "true"
       annotations:
         checksum/scripts: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
@@ -61,12 +73,29 @@ spec:
             - --phrase-file
             - /phrase/phrase
             {{- end }}
+            {{- if $seat }}
+            - --seat-file
+            - /seat/seat
+            {{- end }}
             {{- if not .Values.selfUpdate }}
             - --no-update
             {{- end }}
             - --s3
             - --s3-credentials
             - /rn/credentials
+            {{- if $seat }}
+            - --s3-attach
+            - {{ .Values.backup.bucket | quote }}
+            {{- end }}
+          {{- if $seat }}
+          # restic starts when the bucket answers, and not before: until
+          # then the pod's state says what the agent waits for.
+          startupProbe:
+            exec: {command: ["/usr/local/bin/redundanet", "s3", "ready"]}
+            periodSeconds: 2
+            timeoutSeconds: 5
+            failureThreshold: 450
+          {{- end }}
           securityContext:
             runAsUser: 65532
             runAsGroup: 65532
@@ -82,6 +111,9 @@ spec:
             - {name: rn, mountPath: /rn}
             {{- if .Values.identity.phraseSecret }}
             - {name: phrase, mountPath: /phrase, readOnly: true}
+            {{- end }}
+            {{- if $seat }}
+            - {name: seat, mountPath: /seat, readOnly: true}
             {{- end }}
         {{- if .Values.backup.objects }}
         # Answers the pod's loopback with the service account's rights, and
@@ -128,6 +160,7 @@ spec:
             - {name: OBJECTS, value: {{ .Values.backup.objects | quote }}}
             - {name: RESTORE, value: {{ .Values.restore | quote }}}
             - {name: PHRASE_SECRET, value: {{ .Values.identity.phraseSecret | quote }}}
+            - {name: SEAT_SECRET, value: {{ $seat | quote }}}
           securityContext:
             runAsUser: 0
             runAsGroup: 0
@@ -151,7 +184,13 @@ spec:
             {{- end }}
       volumes:
         - name: device
+          {{- if $seat }}
+          # A seat is taken from its Secret at every start, so nothing of
+          # the device has to outlive the pod.
+          emptyDir: {}
+          {{- else }}
           persistentVolumeClaim: {claimName: {{ include "rb.claim" . }}}
+          {{- end }}
         # The key pair of the pod's S3 port, in memory: the agent writes it
         # and restic reads it.
         - name: rn
@@ -163,6 +202,10 @@ spec:
         {{- if .Values.identity.phraseSecret }}
         - name: phrase
           secret: {secretName: {{ .Values.identity.phraseSecret | quote }}, optional: true}
+        {{- end }}
+        {{- if $seat }}
+        - name: seat
+          secret: {secretName: {{ $seat | quote }}, optional: true}
         {{- end }}
         {{- if .Values.backup.objects }}
         - name: objects

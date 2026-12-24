@@ -1,41 +1,94 @@
 # The agent beside Velero
 
-Two files that put the agent in the pod of [Velero](https://velero.io)'s
-server, so that Velero's backups of a cluster's objects go to the network.
+The files that put the agent beside [Velero](https://velero.io), so that
+Velero's backups go to the network: the objects of a cluster, and the
+files of its volumes.
 [kubernetes.md](../../../docs/kubernetes.md#with-velero) has the install,
-the way back when the cluster is lost, what was tried and what is not
-built.
+the way back when the cluster is lost, what was tried and the limits.
 
-- `device.yaml`: the claim for the device's volume, in the namespace
-  `velero`.
-- `sidecar.yaml`: a patch for Velero's Deployment
-  (`kubectl -n velero patch deployment velero --patch-file sidecar.yaml`).
-  It adds the agent's container ([deploy/image](../image/README.md)) as a
-  sidecar, the volumes it needs, and the path of the S3 key file for
-  Velero.
+There are two ways, by where the device that keeps Velero's bucket is.
 
-## What the patch changes in Velero's pod
-
-| | |
-| --- | --- |
-| `redundanet` | a new container, started before Velero and stopped after it: the agent, with the S3 interface on the pod's loopback at `127.0.0.1:4471` |
-| `velero` | reads its S3 key pair from the file the agent writes (`AWS_SHARED_CREDENTIALS_FILE`), on a volume in memory that it mounts read-only |
-| the pod | is replaced, never run twice (`Recreate`): it is one device |
-
-The device's volume is mounted by the agent's container alone. Velero
-holds the key pair of the pod's port and nothing of the member.
-
-The agent writes the key file for its owner alone, so it runs as the user
-Velero runs as. Velero 1.19's image runs as user 1002 and group 1001, and
-the patch has those numbers in `runAsUser`, `runAsGroup` and `fsGroup`.
-For an image that runs as another user, change the three.
-
-The patch gives the identity by `--phrase-file`, from a Secret named
-`redundanet-phrase` that is read once and then deleted
-([deploy/image](../image/README.md#the-identity)). For a network that is
-not the one built into the agent, `"--join", "DESCRIPTOR"` goes at the
-head of the arguments.
+| | The keeping device is outside the cluster | The keeping device is Velero's pod |
+| --- | --- | --- |
+| Velero's server | `seat.yaml`: the agent on a seat, from the Secret `redundanet-seat` | `device.yaml` and `sidecar.yaml`: the agent as a whole device, from the twelve words |
+| What the cluster holds | seats, which open one bucket | the member's keys, on the device's volume |
+| The pods Velero makes | `node-agent.yaml`, `policy.yaml`, `seats.yaml` and `seats.sh`, with the pool in the Secret `redundanet-seat-pool` | the same four |
 
 Velero is installed with `--no-secret` and
 `s3Url=http://127.0.0.1:4471`, and makes no bucket: `redundanet s3 make`
-in the agent's container does (from 3.0.81).
+does, on the device that keeps it.
+
+## The files
+
+- `seat.yaml`: a patch for Velero's Deployment. The agent
+  ([deploy/image](../image/README.md)) is a sidecar that takes the seat
+  in the Secret `redundanet-seat` at every start (`--seat-file`) and
+  attaches to the bucket by itself (`--s3-attach`). Its folder ends with
+  the pod: there is no claim.
+- `device.yaml` and `sidecar.yaml`: the claim for a device's volume, and
+  the patch that makes Velero's pod a whole device, from a Secret with the
+  twelve words that is read once and then deleted. `--seats 16` has it
+  make seats while the phrase is there, for the pods Velero makes.
+- `node-agent.yaml`: a patch for Velero's node agent, with the place of
+  the S3 key file. Velero copies it into every pod it makes for a
+  volume's files.
+- `policy.yaml`: a MutatingAdmissionPolicy and its binding. The cluster
+  adds the agent to every pod Velero makes as it goes, with a folder that
+  ends with the pod and a label that says the pod waits for a seat.
+- `seats.yaml` and `seats.sh`: the one that hands seats over. One pod
+  that reads the pool and gives each labelled pod a seat no other pod
+  runs on.
+- `check.sh`: what is checked of these files without a cluster, which is
+  `seats.sh` against a made-up `kubectl` and agent. The workflow `chart`
+  runs it.
+
+Each file says at its head what is yours to change in it: the bucket's
+name, the user and group of Velero's image, the namespace, and the
+descriptor of a network that is not the one built into the agent.
+
+## What a pod of Velero's is given
+
+| | |
+| --- | --- |
+| `redundanet` | a container that starts before Velero's program and is stopped after it: the agent, with the S3 interface on the pod's loopback at `127.0.0.1:4471` |
+| Velero's program | reads its S3 key pair from the file the agent writes (`AWS_SHARED_CREDENTIALS_FILE`), on a volume in memory that it mounts read-only |
+| Velero's server pod | is replaced, never run twice (`Recreate`): it is one device, or one seat |
+
+The agent writes the key file for its owner alone, so it runs as the user
+Velero runs as. Velero 1.19's image runs as user 1002 and group 1001, and
+the files have those numbers. For an image that runs as another user,
+change them.
+
+A pod the policy adds the agent to starts its program when `redundanet s3
+ready` says that the bucket answers, which is after the pod was handed
+its seat. The agent there has a read-only root and no capability, the
+service account's token is not in its container, and it runs the agent of
+its image (`--no-update`).
+
+## The one that hands seats over
+
+It needs Kubernetes 1.36: it is a shell from one image with `kubectl` and
+the agent taken out of their own images, mounted as volumes. Its rights
+are its namespace's, and three: to read the pool's Secret, to list and
+read pods, and to run a command in them.
+
+- It looks every two seconds at the pods that carry the label, and gives
+  the first that waits the first seat no pod runs on, by piping the
+  seat's line into `redundanet identity take` in that pod's agent
+  container. A seat's text is in no argument and in no line of its log,
+  which names pods and the first eight characters of a seat's device.
+- A seat is free again when the pod that ran on it has ended or is gone,
+  by the cluster's word. With more pods than seats the others wait, and
+  the log says how many.
+- It keeps which pod runs on which seat in its own memory. A new pod of
+  it asks each pod that was there before it which device it is
+  (`redundanet identity show`), and hands out nothing until each has
+  answered, has ended or is gone.
+- It reads the pool again when the Secret changes: a pool replaced is
+  followed without a restart. A line that is no seat is passed by and
+  named by its number.
+- One of it runs, and no more (`replicas: 1`, `Recreate`): two would give
+  one seat to two pods.
+
+`redundanet seats show` (from 3.0.85) is how it knows which device a line
+of the pool is, without taking it.

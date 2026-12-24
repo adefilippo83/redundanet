@@ -10,7 +10,7 @@
 #   DIR/apply/2-workloads.json   the deployments and their like
 #
 # In neither: what a cluster makes again by itself (pods, events,
-# endpoints, leases), and the Secret the phrase came from. Not in apply/:
+# endpoints, leases), and the Secret the phrase or the seat came from. Not in apply/:
 # what another object owns, jobs, and this release's own objects
 # (objects.jq).
 out=$1
@@ -60,7 +60,7 @@ while read -r gv; do
     case "$name" in events|endpoints|endpointslices|leases|pods|podmetrics) continue ;; esac
     file=$name${group:+.$group}.json
     if get "/$gv/namespaces/$ns/$name" "$tmp/list.json" &&
-      jq -c --arg phrase "$PHRASE_SECRET" 'if $phrase != "" and .kind == "SecretList" then .items |= map(select(.metadata.name != $phrase)) else . end' \
+      jq -c --arg phrase "$PHRASE_SECRET" --arg seat "$SEAT_SECRET" -f /scripts/own.jq \
         "$tmp/list.json" > "$new/raw/$file"; then
       :
     elif [ -f "$out/raw/$file" ]; then

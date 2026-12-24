@@ -554,6 +554,82 @@ func TestRevocationsAreBounded(t *testing.T) {
 	}
 }
 
+// Records that arrive together are all kept, in memory and in the file:
+// a member that revokes several seats sends them at once, and each comes
+// from every hub and from the member's device. Each wrote its own copy of
+// the list through one file name: one of them then said that its record
+// was not kept, or an older copy was written last and the file lacked a
+// record.
+func TestRevocationsThatArriveTogetherAreAllKept(t *testing.T) {
+	w := newWorld(t)
+	r := newRepo(t)
+	r.publish(t, w.op, w.manifestYAML(1, false, w.op), time.Now())
+	dir := t.TempDir()
+	m, err := Open(Config{DataDir: dir, Descriptor: w.descriptor(r), Fetch: fetchFrom(r)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Refresh(context.Background())
+	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	file := filepath.Join(dir, fileRevocations)
+	const together = 8
+	total := 0
+	for round := 0; round < 12; round++ {
+		var records []*identity.SignedRevocation
+		for i := 0; i < together; i++ {
+			d, _ := identity.NewDeviceKey()
+			rv, err := identity.Revoke(w.alice, identity.Revocation{Network: "testnet", Device: d.ID(), Serial: uint64(1000*round + i), RevokedAt: at})
+			if err != nil {
+				t.Fatal(err)
+			}
+			records = append(records, rv)
+		}
+		// Each record twice, as from two hubs.
+		errs := make(chan error, 2*together)
+		added := make(chan bool, 2*together)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, rv := range append(records, records...) {
+			wg.Add(1)
+			go func(rv *identity.SignedRevocation) {
+				defer wg.Done()
+				<-start
+				ok, err := m.AddRevocation(rv)
+				errs <- err
+				added <- ok
+			}(rv)
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		close(added)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("round %d: a record that arrived with others was not kept: %v", round, err)
+			}
+		}
+		news := 0
+		for ok := range added {
+			if ok {
+				news++
+			}
+		}
+		if news != together {
+			t.Fatalf("round %d: %d records were new to the list, of %d that arrived twice", round, news, together)
+		}
+		total += together
+		if got := len(m.Revocations()); got != total {
+			t.Fatalf("round %d: the list holds %d records, %d arrived", round, got, total)
+		}
+		if got := len(loadRevocations(file, slog.New(slog.DiscardHandler))); got != total {
+			t.Fatalf("round %d: the file holds %d records, %d arrived", round, got, total)
+		}
+	}
+	if _, err := os.Stat(file + ".tmp"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a file on its way was left behind: %v", err)
+	}
+}
+
 // A record that arrives before the manifest that lists its member is not
 // lost: it applies when that manifest does.
 func TestARevocationWaitsForTheManifestThatListsItsMember(t *testing.T) {

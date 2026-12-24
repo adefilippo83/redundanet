@@ -7,6 +7,14 @@
 {{ if .Values.restore }}
 It is in restore mode: no backup is made, and the volumes are mounted
 writable. docs/kubernetes.md, "The namespace is gone", is the way through.
+{{- else if .Values.identity.seatSecret }}
+The pod runs on the seat in the Secret {{ .Values.identity.seatSecret }}: it holds no key of
+yours and keeps no bucket. It stores to the bucket {{ .Values.backup.bucket }}, which the
+device that made the seat keeps: that device has to be on when the pod
+stores. The Secret stays, and the pod takes its seat from it at every
+start. Another seat: replace the Secret, then
+
+  {{ $k }} rollout restart deploy/{{ $n }}
 {{- else if .Values.identity.phraseSecret }}
 The device takes its identity from the Secret {{ .Values.identity.phraseSecret }}, once.
 When the pod runs, delete it:

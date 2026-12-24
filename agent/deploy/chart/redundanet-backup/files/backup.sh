@@ -30,7 +30,12 @@ fi
 # A lock in the repository is restic's own, of a run that was cut off: the
 # bucket is this pod's alone, and no other restic runs in it now. restic
 # by itself would count such a lock as stale only after half an hour.
-if ! pgrep -f '^/usr/bin/restic' >/dev/null 2>&1; then restic unlock --remove-all >/dev/null 2>&1; fi
+# The bucket of a pod on a seat is another device's, which may have lent it
+# to more than this pod: there only the locks restic itself counts as stale
+# are taken off.
+if ! pgrep -f '^/usr/bin/restic' >/dev/null 2>&1; then
+  if [ -n "$SEAT_SECRET" ]; then restic unlock >/dev/null 2>&1; else restic unlock --remove-all >/dev/null 2>&1; fi
+fi
 
 if [ "$OBJECTS" = true ]; then
   /bin/sh /scripts/objects.sh /backup/objects || { echo "backup: the objects could not be read, so no backup is made without them"; exit 1; }

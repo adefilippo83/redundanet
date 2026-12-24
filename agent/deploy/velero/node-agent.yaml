@@ -1,0 +1,24 @@
+# The place of the S3 key file, for Velero's node agent:
+#
+#   kubectl -n velero patch daemonset node-agent --patch-file node-agent.yaml
+#
+# Velero copies its node agent's volumes and settings into every pod it
+# makes for a volume's files. With this patch such a pod has the volume
+# the agent writes its key pair to and the setting that points Velero at
+# it; the agent itself is added by the cluster (policy.yaml).
+spec:
+  template:
+    metadata:
+      labels:
+        # Velero backs up no pod with this label, and so no folder of it.
+        velero.io/exclude-from-backup: "true"
+    spec:
+      containers:
+      - name: node-agent
+        env:
+        - {name: AWS_SHARED_CREDENTIALS_FILE, value: /rn/credentials}
+        volumeMounts:
+        - {name: redundanet-s3, mountPath: /rn, readOnly: true}
+      volumes:
+      - name: redundanet-s3
+        emptyDir: {medium: Memory}

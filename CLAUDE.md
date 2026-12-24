@@ -246,9 +246,10 @@ that chain.
   agent in one answer, the one to `seats lend`, which the command
   prints to its output, or writes to the file `--out` names for its
   owner alone, and nowhere else; it comes in by a file or the
-  input. The log says how many seats and the short names of their
-  devices: no text, no name of a lending and no bucket
-  (`TestTheLogHoldsNothingOfASeat`,
+  input. `seats show` reads seats that way too, and says which device
+  each is and nothing of a text (`TestSeatsShow`). The log says how many
+  seats and the short names of their devices: no text, no name of a
+  lending and no bucket (`TestTheLogHoldsNothingOfASeat`,
   `TestTheLogOfAKeepingDeviceSaysNothingOfASeatsBuckets`). An error
   about a text repeats no part of it. The requests about seats on the
   local API are the command line's alone (`needSeats` in
@@ -354,14 +355,38 @@ checks of it without a cluster (the workflow `chart`). The pod sets no
 `fsGroup`, which would change the group of the files it backs up; the
 service account's token is in the `kubectl` container alone and reads
 only; the agent and `kubectl` are sidecar containers so that restic is
-stopped before them.
+stopped before them. With `identity.seatSecret` the pod runs on a seat in
+the phrase's place: it has no claim, the seat's Secret is mounted in the
+agent's container alone, and the Secret its identity came from, the
+phrase's or the seat's, is left out of the backup (`files/own.jq`).
 
-`agent/deploy/velero` is a patch that puts the agent beside Velero's
-server, for Velero's backups of a cluster's objects (`docs/kubernetes.md`,
-"With Velero", tried the same way). The agent runs there as the user of
-Velero's image, because the S3 key file is for its owner alone, and Velero
-is given no Secret with the key pair. Velero's volume data, which runs in
-pods Velero makes itself, is not built.
+`agent/deploy/velero` puts the agent beside Velero's server and in the
+pods Velero makes as it goes, for the files of volumes and for its upkeep
+(`docs/kubernetes.md`, "With Velero", tried the same way). `seat.yaml`
+runs the server on a seat that a device outside the cluster lent;
+`device.yaml` and `sidecar.yaml` make the server's pod a device of the
+member that keeps the bucket. `policy.yaml` has the cluster add the agent
+to the pods Velero makes, and `seats.yaml` with `seats.sh` is the one
+that hands each of them a seat of a pool. The agent runs there as the
+user of Velero's image, because the S3 key file is for its owner alone,
+and Velero is given no Secret with the key pair.
+`agent/deploy/velero/check.sh` runs `seats.sh` against a made-up cluster
+(the workflow `chart`).
+
+- **The one that hands seats over gives a seat to one living pod.** It
+  hands out nothing until every pod that was there before it has said
+  which device it is, has ended or is gone, and only one of it runs
+  (`replicas: 1`, `Recreate`). A seat's text goes from the pool's Secret
+  to the input of `identity take` in the pod: it is in no argument, in
+  no line the script prints and in no file but the one in the pod's
+  memory. Its account reads the pool's Secret, reads the pods of its
+  namespace and runs a command in them, and nothing else.
+- **No folder of a device is in a backup.** Every pod these files and
+  the chart make or change, and every claim of a device's volume, carries
+  `velero.io/exclude-from-backup` (`check.sh` in both folders holds them
+  to it): without it Velero took the S3 key file of its own pod. A Secret
+  with a seat or the phrase is labelled the same by the person who makes
+  it, as the page says.
 
 ## Conventions
 

@@ -1,10 +1,13 @@
-{{- if not .Values.device.existingClaim }}
+{{- if and (not .Values.device.existingClaim) (not .Values.identity.seatSecret) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ include "rb.claim" . }}
   labels:
     {{- include "rb.labels" . | nindent 4 }}
+    # In no backup of a Velero on the same cluster: the volume holds the
+    # member's keys.
+    velero.io/exclude-from-backup: "true"
   annotations:
     # The device is this volume: `helm uninstall` leaves it, and the same
     # release installed again is the same device.
