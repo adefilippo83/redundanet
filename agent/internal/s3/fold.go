@@ -50,6 +50,13 @@ type bucketPlan struct {
 	base string // the top listing of the snapshot the plan was made on
 	keep bool   // the bucket was set back: its newest snapshot is kept
 	top  string
+	// changed says the bucket differs from its newest snapshot, and the
+	// fold makes it one. before says the fold makes an entry of what the
+	// bucket holds, for the removal that waits for it (guard): of the
+	// snapshot it makes, or of the newest one when nothing changed. at is
+	// the time of that entry.
+	changed, before bool
+	at              time.Time
 }
 
 // planDir copies what differs under a folder. The caller holds the lock.
@@ -288,8 +295,11 @@ func (g *Gateway) fold(ctx context.Context) error {
 	k, epoch, cut := g.held, g.epoch, len(g.journal)
 	var plans []*bucketPlan
 	for _, b := range g.buckets {
-		if b.changed {
-			plans = append(plans, &bucketPlan{b: b, name: b.name, ver: b.root.ver, root: planDir(b.root), e: b.root.e, sent: b.sent, base: b.top, keep: b.keep})
+		switch {
+		case b.changed:
+			plans = append(plans, &bucketPlan{b: b, name: b.name, ver: b.root.ver, root: planDir(b.root), e: b.root.e, sent: b.sent, base: b.top, keep: b.keep, changed: true, before: b.before})
+		case b.before:
+			plans = append(plans, &bucketPlan{b: b, name: b.name, ver: b.root.ver, e: b.root.e, base: b.top, top: b.top, before: true})
 		}
 	}
 	var gone []string
@@ -310,6 +320,9 @@ func (g *Gateway) fold(ctx context.Context) error {
 
 	// The listings, while changes go on.
 	for _, bp := range plans {
+		if !bp.changed {
+			continue
+		}
 		if bp.root != nil {
 			c, err := g.writePlan(ctx, bp.root)
 			if err != nil {
@@ -368,7 +381,7 @@ func (g *Gateway) fold(ctx context.Context) error {
 			return at.Format(snapshotID), at
 		}
 		for _, bp := range plans {
-			if bp.keep {
+			if bp.changed && bp.keep {
 				// The bucket was set back. What it was just before is its
 				// newest snapshot, and that one goes into the set of the
 				// kept ones, where it stays for the history days whatever
@@ -382,9 +395,21 @@ func (g *Gateway) fold(ctx context.Context) error {
 					}
 				}
 			}
-			sid, at := id()
-			x.Snapshots = append(x.Snapshots, snapshot.Snapshot{ID: sid, Started: at, Finished: now, Set: setOf(bp.name), Folders: []string{bp.name},
-				Top: bp.top, Files: bp.e.Entries, Bytes: bp.e.Bytes, Uploaded: bp.sent})
+			if bp.changed {
+				sid, at := id()
+				x.Snapshots = append(x.Snapshots, snapshot.Snapshot{ID: sid, Started: at, Finished: now, Set: setOf(bp.name), Folders: []string{bp.name},
+					Top: bp.top, Files: bp.e.Entries, Bytes: bp.e.Bytes, Uploaded: bp.sent})
+			}
+			if bp.before {
+				// What the bucket holds, before the removal that waits for
+				// this fold: the same tree as its newest snapshot, under a
+				// set of its own, where pruneBuckets keeps it by the time
+				// of the removal and not by the hour it fell in.
+				sid, at := id()
+				x.Snapshots = append(x.Snapshots, snapshot.Snapshot{ID: sid, Started: at, Finished: now, Set: beforeSetOf(bp.name), Folders: []string{bp.name},
+					Top: bp.top, Files: bp.e.Entries, Bytes: bp.e.Bytes})
+				bp.at = at
+			}
 		}
 		for _, name := range gone {
 			had := false
@@ -441,13 +466,22 @@ func (g *Gateway) fold(ctx context.Context) error {
 				return
 			}
 			for _, bp := range plans {
-				if bp.root != nil {
-					bp.root.settle()
+				if bp.changed {
+					if bp.root != nil {
+						bp.root.settle()
+					}
+					bp.b.top, bp.b.keep = bp.top, false
+					bp.b.sent -= bp.sent
+					if bp.b.root.ver == bp.ver {
+						bp.b.changed = false
+					}
 				}
-				bp.b.top, bp.b.keep = bp.top, false
-				bp.b.sent -= bp.sent
-				if bp.b.root.ver == bp.ver {
-					bp.b.changed = false
+				if bp.before {
+					// The entry has all that was stored until the plan.
+					bp.b.before, bp.b.entered = false, bp.at
+					if bp.b.root.ver == bp.ver {
+						bp.b.fresh, bp.b.every = nil, false
+					}
 				}
 			}
 			for _, name := range gone {
@@ -473,14 +507,46 @@ func (g *Gateway) fold(ctx context.Context) error {
 	return nil
 }
 
+// beforeAll is for how long every entry of what a bucket held before a
+// removal is kept. An entry older than beforeFresh holds nothing for a
+// removal that comes now, which has one of its own made: so the entry a
+// removal goes by is there for beforeAll less beforeFresh after it, an
+// hour.
+const (
+	beforeAll   = 2 * time.Hour
+	beforeFresh = time.Hour
+)
+
 // pruneBuckets applies a bucket's history to its snapshots and leaves
 // every other set's alone: the newest stays, then the last of each hour
 // for a day and the last of each day for the bucket's history days. What
 // a bucket was when it was set back stays for those days too, and a
-// bucket deleted longer ago than that is forgotten.
+// bucket deleted longer ago than that is forgotten. It is the one place
+// a state of a bucket is dropped.
+//
+// What a bucket held before a removal (beforeSetOf) is kept by the time
+// of the removal: every entry for beforeAll, the first of each hour for
+// a day and the first of each day for the history days. The first, where
+// a state of the bucket is the last: nothing that comes later in the
+// hour or in the day, such as what somebody who empties the bucket goes
+// on to do, takes the place of the entry made before it began.
 func pruneBuckets(snaps []snapshot.Snapshot, days func(bucket string) int, pinned func(id string) bool, now time.Time) []snapshot.Snapshot {
 	keep := map[string]bool{}
 	seen := map[string]bool{}
+	// The first entry of each hour and of each day of what a bucket held
+	// before a removal: the snapshots are in the order they were made.
+	firstOf := map[string]bool{}
+	for i := range snaps {
+		s := &snaps[i]
+		if !strings.HasPrefix(s.Set, snapshot.BucketSetPrefix+beforePrefix) {
+			continue
+		}
+		for _, of := range []string{s.Set + "/h/" + s.Started.UTC().Format("2006-01-02T15"), s.Set + "/d/" + s.Started.UTC().Format("2006-01-02")} {
+			if !seen[of] {
+				seen[of], firstOf[of+"/"+s.ID] = true, true
+			}
+		}
+	}
 	for i := len(snaps) - 1; i >= 0; i-- {
 		s := &snaps[i]
 		name, ok := strings.CutPrefix(s.Set, snapshot.BucketSetPrefix)
@@ -491,6 +557,11 @@ func pruneBuckets(snaps []snapshot.Snapshot, days func(bucket string) int, pinne
 		age := now.Sub(s.Started)
 		if of, ok := strings.CutPrefix(name, keptPrefix); ok {
 			keep[s.ID] = age <= time.Duration(days(of))*24*time.Hour
+			continue
+		}
+		if of, ok := strings.CutPrefix(name, beforePrefix); ok {
+			hour, day := s.Set+"/h/"+s.Started.UTC().Format("2006-01-02T15")+"/"+s.ID, s.Set+"/d/"+s.Started.UTC().Format("2006-01-02")+"/"+s.ID
+			keep[s.ID] = age <= beforeAll || age <= 24*time.Hour && firstOf[hour] || age <= time.Duration(days(of))*24*time.Hour && firstOf[day]
 			continue
 		}
 		if name != uploadsName && !bucketName.MatchString(name) {

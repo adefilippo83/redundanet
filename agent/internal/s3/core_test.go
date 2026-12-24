@@ -128,8 +128,10 @@ func TestABucketIsASnapshot(t *testing.T) {
 	r4.must(r4.do("HEAD", "/docs", nil, nil, nil), 404)
 	r4.fold()
 	x := r4.index()
-	if n := len(x.Snapshots); n != 2 {
-		t.Fatalf("%d snapshots after the bucket was deleted, want the one before and the one that says so", n)
+	// Between them is what the bucket held before its first key was
+	// taken away, which is the same tree as the snapshot before.
+	if n := len(x.Snapshots); n != 3 || x.Snapshots[1].Set != beforeSetOf("docs") || x.Snapshots[1].Top != x.Snapshots[0].Top || len(x.Snapshots[2].Folders) != 0 {
+		t.Fatalf("%d snapshots after the bucket was deleted, want the one before, what it held before a removal and the one that says so", n)
 	}
 	rep, err = restore.Restore(ctx, r.e, &x.Snapshots[0], nil, t.TempDir(), restore.Options{})
 	if err != nil || rep.Files != int64(len(files)) {
@@ -146,9 +148,10 @@ func TestABucketIsASnapshot(t *testing.T) {
 	}
 }
 
-// A fold writes its listings beside the changes that go on: none waits
-// for it, what was changed meanwhile stays in the root's tail, and both
-// are there after a restart.
+// A fold writes its listings beside the changes that go on: one that
+// takes no key away does not wait for it, what was changed meanwhile
+// stays in the root's tail, and both are there after a restart. A change
+// that takes a key away waits (TestARemovalWhileAFoldIsAtWork).
 func TestChangesGoOnDuringAFold(t *testing.T) {
 	ctx := context.Background()
 	m, d := ids()
@@ -170,10 +173,6 @@ func TestChangesGoOnDuringAFold(t *testing.T) {
 		want[k] = random(50+i, uint64(100+i))
 		r.put("bkt", k, want[k])
 	}
-	r.must(r.do("DELETE", "/bkt/f0/k00", nil, nil, nil), 204)
-	delete(want, "f0/k00")
-	want["f1/k01"] = []byte("written again while the fold wrote the old one")
-	r.put("bkt", "f1/k01", want["f1/k01"])
 	if got := r.keys("bkt", "", 1000); len(got) != len(want) {
 		t.Fatalf("%d keys during the fold, want %d", len(got), len(want))
 	}
@@ -182,7 +181,7 @@ func TestChangesGoOnDuringAFold(t *testing.T) {
 		t.Fatalf("the fold ended while its listing waited: %v", err)
 	default:
 	}
-	if st := r.g.Stats(); st.DuringFold != 22 || st.Folds != 1 { // the one fold is the one that made the bucket
+	if st := r.g.Stats(); st.DuringFold != 20 || st.Folds != 1 { // the one fold is the one that made the bucket
 		t.Fatalf("%d changes written during the fold, %d folds done", st.DuringFold, st.Folds)
 	}
 	open()
@@ -190,11 +189,20 @@ func TestChangesGoOnDuringAFold(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The index holds the thirty of before, the root's tail the rest.
-	if n := r.waiting(); n != 22 {
-		t.Fatalf("%d changes in the root after the fold, want the 22 made meanwhile", n)
+	if n := r.waiting(); n != 20 {
+		t.Fatalf("%d changes in the root after the fold, want the 20 made meanwhile", n)
 	}
 	if snap := r.index().Latest(); snap == nil || snap.Files != 30 {
 		t.Fatalf("the fold's snapshot: %+v", snap)
+	}
+	// A key is taken away and another written again: the fifty are
+	// folded first, and these two wait in the tail.
+	r.must(r.do("DELETE", "/bkt/f0/k00", nil, nil, nil), 204)
+	delete(want, "f0/k00")
+	want["f1/k01"] = []byte("written again after the fold wrote the old one")
+	r.put("bkt", "f1/k01", want["f1/k01"])
+	if n, be := r.waiting(), r.befores("bkt"); n != 2 || len(be) != 1 || be[0].Files != 50 {
+		t.Fatalf("after a key was taken away: %d changes in the root, entries %+v", n, be)
 	}
 	same := func(r *rig, when string) {
 		t.Helper()
@@ -543,10 +551,11 @@ func TestACopyAndASetBack(t *testing.T) {
 	r.must(r.do("DELETE", "/live/a", nil, nil, nil), 204)
 	r.fold()
 	x := r.index()
-	if len(x.Snapshots) != 2 {
-		t.Fatalf("%d snapshots, want one of each hour", len(x.Snapshots))
+	// Between them is what the bucket held before a was taken away.
+	if len(x.Snapshots) != 3 || x.Snapshots[1].Set != beforeSetOf("live") || x.Snapshots[1].Files != 3 {
+		t.Fatalf("%d snapshots, want one of each hour and what the bucket held before a key was taken away", len(x.Snapshots))
 	}
-	first, second := x.Snapshots[0].ID, x.Snapshots[1].ID
+	first, second := x.Snapshots[0].ID, x.Snapshots[2].ID
 	puts := r.e.Puts
 
 	point := func(name, from, at string, replace bool) int {
@@ -676,7 +685,10 @@ func TestABucketIsTakenOver(t *testing.T) {
 	mustBe(t, r2.point("live", PointFrom{Device: lost, Bucket: "live"}), 200)
 	// It is folded before it is answered: this device's index names the
 	// bucket, with what the lost device's root carried, and nothing waits.
-	if x := r2.index(); len(x.Snapshots) != 1 || x.Snapshots[0].Set != "s3:live" || x.Snapshots[0].Files != 2 || r2.note() != "" {
+	// Among the changes was a key taken away: what the bucket held before
+	// that is this device's too.
+	if x := r2.index(); len(x.Snapshots) != 2 || x.Snapshots[0].Set != beforeSetOf("live") || x.Snapshots[0].Files != 3 ||
+		x.Snapshots[1].Set != "s3:live" || x.Snapshots[1].Files != 2 || r2.note() != "" {
 		t.Fatalf("after the taking over: %+v, note %q", x.Snapshots, r2.note())
 	}
 	same := func(r *rig, when string) {

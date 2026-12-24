@@ -60,9 +60,9 @@ type Config struct {
 	// read-back test stopped.
 	DataDir string
 	// History is for how many days a bucket keeps its earlier states: the
-	// newest, the last of each hour for a day, and the last of each day
-	// for that many. Nil, or a number that is not positive, is
-	// DefaultHistoryDays.
+	// newest, the first and the last of each minute for an hour, the last
+	// of each hour for a day, and the last of each day for that many. Nil,
+	// or a number that is not positive, is DefaultHistoryDays.
 	History func(bucket string) int
 	// SoftTail is how long the note in the root gets before a fold begins
 	// in the background, and HardTail what it never passes: a write that
@@ -127,7 +127,18 @@ type bucket struct {
 	changed bool   // differs from its newest snapshot
 	sent    int64  // bytes of objects stored since then
 	top     string // the top listing of its newest snapshot, "" before the first
-	last    time.Time
+	// What the bucket held before a removal is an entry (beforeSetOf),
+	// and entered is when its newest was made. fresh is the keys stored
+	// since, whose content no entry holds yet; every says they are not
+	// known by name, and any key may be one. before says the next fold
+	// makes an entry. guardFull is when the bucket may again make
+	// guardBurst at once of the entries it could go without.
+	entered   time.Time
+	fresh     map[string]struct{}
+	every     bool
+	before    bool
+	guardFull time.Time
+	last      time.Time
 	// keep says the bucket was set back since its newest snapshot was
 	// written: the next fold keeps that snapshot for the history days.
 	keep bool
@@ -269,6 +280,16 @@ func setOf(bucket string) string { return snapshot.BucketSetPrefix + bucket }
 
 func keptSetOf(bucket string) string { return snapshot.BucketSetPrefix + keptPrefix + bucket }
 
+// beforePrefix begins the name, after "s3:", of the set of what a bucket
+// held before a key of it was taken away or given other content. An
+// entry of it is a snapshot as any state of the bucket is, of the same
+// tree as the state the bucket had then. An agent that does not know the
+// set leaves it as it is, as it does any set under the buckets' prefix:
+// it reads no state of it, and drops none.
+const beforePrefix = ".before."
+
+func beforeSetOf(bucket string) string { return snapshot.BucketSetPrefix + beforePrefix + bucket }
+
 // historyDays is for how many days a bucket keeps its earlier states.
 func (g *Gateway) historyDays(bucket string) int {
 	if g.cfg.History != nil {
@@ -306,10 +327,19 @@ func (g *Gateway) build(ctx context.Context, x *snapshot.Index, recs []record) (
 	// The newest snapshot of each bucket's set is the bucket.
 	newest := map[string]*snapshot.Snapshot{}
 	first := map[string]time.Time{}
+	// entry is each bucket's newest entry of what it held before a
+	// removal. A bucket whose newest snapshot is of that tree has had
+	// nothing stored since, but for what the changes say; of one whose
+	// newest snapshot is another, the keys stored since are not known.
+	entry := map[string]*snapshot.Snapshot{}
 	for i := range x.Snapshots {
 		s := &x.Snapshots[i]
 		name, ok := strings.CutPrefix(s.Set, snapshot.BucketSetPrefix)
 		if !ok || strings.HasPrefix(name, keptPrefix) {
+			continue
+		}
+		if of, ok := strings.CutPrefix(name, beforePrefix); ok {
+			entry[of] = s
 			continue
 		}
 		newest[name] = s
@@ -344,7 +374,11 @@ func (g *Gateway) build(ctx context.Context, x *snapshot.Index, recs []record) (
 			st.upTop = s.Top
 			continue
 		}
-		st.buckets[name] = &bucket{name: name, root: root, created: first[name], top: s.Top, last: s.Finished}
+		b := &bucket{name: name, root: root, created: first[name], top: s.Top, last: s.Finished}
+		if en := entry[name]; en != nil {
+			b.entered, b.every = en.Started, en.Top != s.Top
+		}
+		st.buckets[name] = b
 	}
 	for i := range recs {
 		if e := g.apply(ctx, st, &recs[i]); e != nil {
@@ -607,17 +641,19 @@ func (g *Gateway) apply(ctx context.Context, st *state, rec *record) *apiError {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		created, keep := time.Unix(0, rec.At), false
+		var full time.Time
 		if old := st.buckets[rec.Bucket]; old != nil {
 			if rec.Flags&flagReplace == 0 {
 				return &apiError{409, "BucketAlreadyOwnedByYou", "the bucket exists"}
 			}
 			// What the bucket was is its newest snapshot: the committer
 			// folds a bucket before it sets it back.
-			created, keep = old.created, old.keep || old.top != ""
+			created, keep, full = old.created, old.keep || old.top != "", old.guardFull
 		}
 		e := *entry
 		e.Name, e.UTF8 = snapshot.MakeName(rec.Bucket)
-		st.buckets[rec.Bucket] = &bucket{name: rec.Bucket, root: &node{e: e}, created: created, changed: true, keep: keep, last: time.Unix(0, rec.At)}
+		// The tree it names has no entry of its own yet: entered is zero.
+		st.buckets[rec.Bucket] = &bucket{name: rec.Bucket, root: &node{e: e}, created: created, changed: true, keep: keep, guardFull: full, last: time.Unix(0, rec.At)}
 		delete(st.gone, rec.Bucket)
 		return nil
 	case opRemove:
@@ -685,6 +721,7 @@ func (g *Gateway) apply(ctx context.Context, st *state, rec *record) *apiError {
 		}
 		g.entries += added
 		b.changed = true
+		b.stored(rec.Key)
 		for _, c := range capsOf(entry) {
 			if rc, err := object.ParseReadCap(c); err == nil {
 				b.sent += int64(rc.Size)
@@ -879,17 +916,34 @@ func (g *Gateway) commitBatch(ctx context.Context, batch []*pending) {
 				g.mu.Unlock()
 			}
 		}
-		if before || !g.room(&p.rec, p.size) {
+		// And before a key is taken away or given other content, so that
+		// what the bucket held until then is a state of its own.
+		var guarded *bucket
+		spent := false
+		if !before {
+			guarded, spent = g.guard(ctx, &p.rec)
+		}
+		if before || guarded != nil || !g.room(&p.rec, p.size) {
 			// A tail at its limit: the write waits for the fold that
 			// shortens it.
 			flush()
 			waited := time.Now()
 			if err := g.Fold(ctx); err != nil {
 				g.log.Warn("a change waited for a fold that did not complete; it is refused", "err", err)
+				if guarded != nil {
+					g.unguard(guarded, spent)
+					p.done <- errNoState
+					continue
+				}
 				p.done <- &apiError{503, "SlowDown", "the changes that wait are at their limit; ask again"}
 				continue
 			}
 			g.stats.wait(time.Since(waited))
+			if guarded != nil && !g.entered(guarded) {
+				g.unguard(guarded, spent)
+				p.done <- errNoState
+				continue
+			}
 			if !g.room(&p.rec, p.size) {
 				p.done <- &apiError{503, "SlowDown", "the changes that wait are at their limit; ask again"}
 				continue
@@ -913,6 +967,135 @@ func (g *Gateway) commitBatch(ctx context.Context, batch []*pending) {
 	g.mu.Unlock()
 	if soft {
 		g.startFold(ctx)
+	}
+}
+
+// guardBurst is how many entries a bucket may make at once of those it
+// could go without, and guardEvery how long it takes to be allowed one
+// more: writing over many keys costs a fold every ten seconds, and not
+// one for every key.
+const (
+	guardBurst = 5
+	guardEvery = 10 * time.Second
+)
+
+// freshMost is how many keys stored since a bucket's last entry are known
+// by name. Past it any key may be one of them.
+const freshMost = 4096
+
+// stored notes that a key was given content no entry holds.
+func (b *bucket) stored(key string) {
+	switch {
+	case b.every:
+	case len(b.fresh) >= freshMost:
+		b.every, b.fresh = true, nil
+	default:
+		if b.fresh == nil {
+			b.fresh = map[string]struct{}{}
+		}
+		b.fresh[key] = struct{}{}
+	}
+}
+
+// guard says whether a change waits for a fold, which makes an entry of
+// what its bucket holds (beforeSetOf): the bucket as it is, with the
+// changes that waited in it and without this one. The change takes a key
+// away or gives it other content. It names the bucket, and says whether
+// one of the bucket's guardBurst was spent on it.
+//
+// What the key holds is in no entry: it was stored since the last one,
+// or the last one is older than beforeFresh and would be gone before
+// the hour after this removal is over. Then the fold is made, whatever
+// it costs: nothing that was stored is taken away before a state holds
+// it. Without it the content would be in one state with its removal,
+// which is in none.
+//
+// The last entry holds what the key holds, and other keys were stored
+// since. The fold is made while the bucket's guardBurst last, so that
+// the entry is the bucket as it was the moment before, and is left out
+// past them: what was stored since is in an entry before it is taken
+// away, by the rule above, and the newest entry is guardEvery old at
+// most.
+//
+// Nothing was stored since the last entry: it is the bucket as it was
+// before the first of these removals, and nothing is folded. So emptying
+// a bucket costs one fold, whatever the number of its keys.
+//
+// A key that is not there is not taken away, a folder made again loses
+// nothing, and a bucket another device keeps has its entries there.
+func (g *Gateway) guard(ctx context.Context, rec *record) (*bucket, bool) {
+	if rec.Op != opPut && rec.Op != opDelete {
+		return nil, false
+	}
+	b := g.bucket(rec.Bucket)
+	if b == nil || b.keeper != nil {
+		return nil, false
+	}
+	// An entry of a time further from now than beforeFresh, on either
+	// side, holds nothing: one of a later time is of a clock that was
+	// set back since.
+	holds := func() bool {
+		age := g.cfg.Now().Sub(b.entered)
+		return !b.entered.IsZero() && age <= beforeFresh && age >= -beforeFresh && !b.every
+	}
+	g.mu.Lock()
+	still := holds() && len(b.fresh) == 0
+	g.mu.Unlock()
+	if still {
+		return nil, false
+	}
+	elems, folder, e := splitKey(rec.Key)
+	if e != nil || (folder && rec.Op == opPut) {
+		return nil, false
+	}
+	// A path that does not load is the change's own trouble: apply says
+	// so, and nothing is folded for it.
+	if err := g.preload(ctx, b, elems); err != nil {
+		return nil, false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !b.has(elems, folder) {
+		return nil, false
+	}
+	spent := false
+	if _, fresh := b.fresh[rec.Key]; holds() && !fresh {
+		// A time further on than the bucket's folds can put it is of a
+		// clock that was set back since: the count begins again.
+		now := g.cfg.Now()
+		if b.guardFull.Before(now) || b.guardFull.Sub(now) > guardBurst*guardEvery {
+			b.guardFull = now
+		}
+		if b.guardFull.Sub(now) > (guardBurst-1)*guardEvery {
+			return nil, false
+		}
+		b.guardFull, spent = b.guardFull.Add(guardEvery), true
+	}
+	b.before = true
+	return b, spent
+}
+
+// errNoState refuses a removal whose entry could not be made: the key is
+// not taken away without it.
+var errNoState = &apiError{503, "SlowDown", "what the bucket held before this change could not be made a state of its own; ask again"}
+
+// entered says the fold a removal waited for made the entry: the bucket
+// is the one the removal was held for, and the fold took its word. The
+// buckets may have been read again meanwhile, and then it did not.
+func (g *Gateway) entered(b *bucket) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.stale && g.buckets[b.name] == b && !b.before
+}
+
+// unguard takes back what guard set for a removal that was refused: the
+// fold it was allowed is the bucket's again.
+func (g *Gateway) unguard(b *bucket, spent bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	b.before = false
+	if spent {
+		b.guardFull = b.guardFull.Add(-guardEvery)
 	}
 }
 

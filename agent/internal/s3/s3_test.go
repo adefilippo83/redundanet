@@ -51,6 +51,9 @@ type rig struct {
 type clock struct {
 	mu  sync.Mutex
 	off time.Duration
+	// still is a clock that shows noon and what the test added, and does
+	// not go by itself: for a test that counts by the minute.
+	still bool
 }
 
 // began is when the tests began, and noon the time their clocks show for
@@ -64,6 +67,9 @@ var (
 func (c *clock) now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.still {
+		return noon.Add(c.off)
+	}
 	return noon.Add(time.Since(began)).Add(c.off)
 }
 
@@ -654,6 +660,15 @@ func TestHistory(t *testing.T) {
 		at(20*day, "s3:long", "long"), at(12*day, "s3:long", "long"), at(40*day, "s3:.kept.long", "long"), at(25*day, "s3:.kept.long", "long"), at(time.Minute, "s3:long", "long"),
 		// A set under the prefix that is no bucket of this version's.
 		at(300*day, "s3:.later", "x"), at(299*day, "s3:.later", "x"),
+		// What a bucket held before a removal: every one for two hours,
+		// the first of each hour for a day, the first of each day for the
+		// bucket's days. The first, where a state is the last.
+		at(10*day, "s3:.before.abc", "abc"), at(6*day+3*h, "s3:.before.abc", "abc"), at(6*day+2*h+30*time.Minute, "s3:.before.abc", "abc"),
+		at(30*h, "s3:.before.abc", "abc"), at(29*h, "s3:.before.abc", "abc"),
+		at(23*h, "s3:.before.abc", "abc"), at(22*h+50*time.Minute, "s3:.before.abc", "abc"), at(22*h, "s3:.before.abc", "abc"),
+		at(122*time.Minute, "s3:.before.abc", "abc"), at(121*time.Minute, "s3:.before.abc", "abc"),
+		at(119*time.Minute, "s3:.before.abc", "abc"), at(59*time.Minute, "s3:.before.abc", "abc"), at(58*time.Minute, "s3:.before.abc", "abc"), at(10*time.Minute, "s3:.before.abc", "abc"), at(time.Minute, "s3:.before.abc", "abc"),
+		at(40*day, "s3:.before.long", "long"), at(20*day, "s3:.before.long", "long"),
 	}
 	days := func(bucket string) int {
 		if bucket == "long" {
@@ -668,7 +683,9 @@ func TestHistory(t *testing.T) {
 	want := "[home@960h0m0s s3:abc@144h0m0s s3:abc@26h0m0s s3:abc@5h0m0s s3:abc@5m0s s3:late@72h0m0s s3:late@48h0m0s" +
 		" s3:.kept.abc@145h0m0s s3:.kept.abc@5h5m0s s3:.kept.abc@5h4m0s" +
 		" s3:long@480h0m0s s3:long@288h0m0s s3:.kept.long@600h0m0s s3:long@1m0s" +
-		" s3:.later@7200h0m0s s3:.later@7176h0m0s]"
+		" s3:.later@7200h0m0s s3:.later@7176h0m0s" +
+		" s3:.before.abc@147h0m0s s3:.before.abc@30h0m0s s3:.before.abc@23h0m0s s3:.before.abc@22h0m0s s3:.before.abc@2h2m0s" +
+		" s3:.before.abc@1h59m0s s3:.before.abc@59m0s s3:.before.abc@58m0s s3:.before.abc@10m0s s3:.before.abc@1m0s s3:.before.long@480h0m0s]"
 	if fmt.Sprint(got) != want {
 		t.Fatalf("kept:\n got %v\nwant %v", got, want)
 	}

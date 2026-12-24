@@ -4,7 +4,7 @@ A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside, and so does
 every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is released in 3.0.84, and its exit was met with released binaries on a test network. Step 5 (the cluster: the chart and Velero on seats, the policy and the one that hands seats over) is released in 3.0.85, and its exit was met with released binaries on a test cluster. Step 6 (a lending that only reads, the policy for any pod with a label, and the attack drill) is released in 3.0.86, and its exit was met with released binaries on that cluster; what else was put off waits, each thing for its own decision
+- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is released in 3.0.84, and its exit was met with released binaries on a test network. Step 5 (the cluster: the chart and Velero on seats, the policy and the one that hands seats over) is released in 3.0.85, and its exit was met with released binaries on a test cluster. Step 6 (a lending that only reads, the policy for any pod with a label, and the attack drill) is released in 3.0.86, and its exit was met with released binaries on that cluster; the finding of its drill, that an hour of a bucket's history is one state, is closed by a state made before a removal, built for 3.0.88 and tried with a build on that cluster ("A state before a removal, with a build"); what else was put off waits, each thing for its own decision
 - Version: 3
 - Date: 2026-12-23
 - Author: Alessandro De Filippo
@@ -661,6 +661,98 @@ fills the member's allocation, or one who waits longer than the bucket's
 history days, and an attacker's agent on another network than the
 keeping device's. A cluster of several nodes.
 
+### A state before a removal, with a build
+
+On 24 December 2026, for the finding of step 6's drill: an hour of a
+bucket's history was one state, and a backup stored seconds before a
+bucket was emptied was in none. The keeping device ran a build of 3.0.88;
+the attacker's agent was the released 3.0.86 and the pods ran the image
+of 3.0.86. The cluster, Velero and the network were those of the trials
+above. Nothing in a seat, in a pod or in the cluster's files changed:
+the states are the keeping device's.
+
+**What is built.** Before a key is deleted or given other content, the
+keeping device folds the bucket and makes an entry of what it holds, a
+snapshot of the same tree in a hidden set of its own, `s3:.before.NAME`.
+`s3 history` lists it, and `s3 set-back` and `s3 copy` take it.
+
+- A key that holds something no entry has, because it was stored since
+  the last one or the last one is older than an hour, is never taken
+  away without one. The request waits for the fold. No count and no time
+  leaves that fold out, and a removal whose entry cannot be made is
+  answered `503 SlowDown` and not made.
+- A key the last entry holds, while other keys were stored since, has an
+  entry made for five such requests in a row and then for one every ten
+  seconds. That entry is the bucket as it was the moment before, and a
+  bucket can go without it: what was stored in between is in an entry
+  before it is taken away in its turn. So writing over many keys does
+  not cost a fold for each.
+- With nothing stored since the last entry, none is made. Emptying a
+  bucket costs one.
+- Every entry is kept for two hours, then the first of each hour for a
+  day and the first of each day for the history days. The first, where
+  the bucket's own states keep the last: nothing that comes later in the
+  hour takes the place of the entry made before it began.
+
+An agent before this one makes no entry and lists none. The set's name
+is no bucket's to it, so it leaves the entries it finds as they are.
+
+**Two designs that failed the drill.** Both limited every entry by time,
+and both times the cluster's own program fell into the gap.
+
+| | What it did | How the drill ended |
+| --- | --- | --- |
+| First | A state before a removal when the bucket's newest state was a minute old or older, and the first and the last state of each minute kept for an hour. | Velero's upkeep deleted a key 47 seconds before the backup was complete, which made that minute's state. The attack came a second after the backup, inside the minute: the backup's 22 keys were in no state. |
+| Second | An entry in a set of its own whenever something was stored since the last, five at once and then one a minute. | Velero took keys of its own away five times in 20 seconds during its backup. The five were used, the backup stored nine more keys, and the attack a second later had no entry. |
+
+A rate is a gap, whoever uses it up, and an attacker who knows it can
+use it up on purpose. What is built has no rate on the entry that keeps
+content from being lost. The count that is left limits only entries a
+bucket can go without.
+
+**The drill, a third time.** The bucket held 1,126 keys and 1.3 GB.
+
+| | |
+| --- | --- |
+| The backup | Velero backed up a namespace of two volumes in half a minute, and called it `Completed`. It deleted or wrote over keys of its own six times as it went: six entries, each a wait of about 1.2 seconds for the one request. The last has all 1,148 keys. |
+| The attacker | A seat lent for the drill under a lending of its own, run outside the cluster with the released 3.0.86. It was not copied out of the cluster's Secret this time: what a copied seat does was tried twice above. Two seconds after the backup was complete it wrote other bytes over five keys, in six seconds since each waited for an entry, deleted all 1,148 keys with two requests in four seconds, and stored three keys of its own. |
+| What the bucket had | The entry the attacker's first change made: the bucket as Velero left it, 1,148 keys. One from two and a half seconds before, which Velero's own last write made: copies of the bucket at the two differed in one key of Velero's. And five that the attacker's next changes made: four before its other overwrites, each with all 1,148 keys and the attacker's bytes in one to four of them, and one in the deleting, with 1,144 keys, before the first key was taken away whose content no entry held, which was the attacker's own. |
+| `seats end` | 36 seconds after the attack began. The seat was refused its listing with `403`. |
+| `s3 set-back`, to the entry before Velero's last write | Two seconds. The bucket had 1,148 keys and 1.3 GB again. The entry after it, the attacker's first change's, was the one to take, and was taken for one of the attacker's. |
+| The cluster again | Velero listed the backup. The namespace was deleted and restored from it: `Completed`, and the 13 entries of its volume were the same as recorded before the backup in content, owners and modes, a file written just before the backup among them. |
+| What was lost | Nothing that was stored: the entry of the attacker's first change has every key as Velero left it. The bucket itself went back one write of Velero's further, and Velero restored from that. |
+
+What it found.
+
+- **A program's own removals are many.** Velero deletes and writes over
+  keys of its own during a backup, several in seconds. Each costs it a fold,
+  about 1.2 seconds on this bucket. The backup took half a minute with
+  them, as it did without.
+- **A removal waits for a fold that is at work.** Before this, a fold
+  wrote its listings beside every change. A change that takes a key away
+  now waits for it, and then for its own.
+- **The history does not say who.** Seven entries were made in ten
+  seconds, six of them with 1,148 keys: Velero's, the one of the
+  attacker's first change, which is the bucket as it was, and the
+  attacker's. In the trial the one before the right one was taken. The
+  owner goes by the time of the first change that was not theirs, and an
+  entry of that time or before it. An entry that said which lending's
+  change made it would settle that, and is not built.
+- **The entries count.** A program that stores a key and deletes it at
+  once, time and again, has an entry made each time and is slowed to
+  about one such pair a second; all of them stay in the device's index
+  for two hours.
+
+No log of the keeping device had a bucket's name, a key or the text of a
+seat.
+
+Not tried. The two hours after which the entries are thinned, and the
+first of an hour and of a day: the tests hold them, and no cluster ran
+that long. A bucket of many more keys, where a fold takes longer. restic,
+which makes one entry in a run when it takes its lock off. A seat copied
+out of the Secret, with this build. Released binaries: these lines are a
+build's.
+
 ## What binds the design
 
 Read in the released agent (3.0.81), or measured in the trials.
@@ -1181,11 +1273,18 @@ Step 2 of this document needs none of this, and nothing it does changes.
 - **A tool that writes when it reads is refused.** restic wants
   `--no-lock`. Velero restores and then does not call the restore
   complete, since it stores its own record of one in the bucket.
-- **A bucket goes back to a state it kept, and no further.** The last
-  state of an hour for a day, and of a day for the history days. What
-  was stored after that state and before an attack is lost with it, and
-  an attack that nobody sees for longer than the history days has
-  deleted the backups. A seat cannot change the history days.
+- **A bucket goes back to what it held the moment before a removal for
+  an hour, and after that to a state it kept, and no further.** From
+  3.0.88 the keeping device makes an entry before a key is taken away
+  ("A state before a removal, with a build"), and the entry a removal
+  goes by is there for at least an hour after it. Past two hours a
+  bucket has the first entry of each hour for a day and of each day for
+  the history days, beside the last state of each: what was stored after
+  the one it goes back to and before an attack is lost with it. With a
+  keeping device before 3.0.88 that is so from the first minute. An
+  attack that nobody sees for longer than the history days has deleted
+  the backups. A seat cannot change the history days, and it cannot
+  drop an entry.
 - **Every pod of a named namespace that carries the label is handed a
   seat of that namespace's pool**, whatever bucket its label names. A
   database's pod, which only reads its dumps, holds a seat that can

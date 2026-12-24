@@ -154,6 +154,25 @@ that chain.
   from memory alone. The tail never passes its hard limit: a write that
   would is made after a fold or refused with `503 SlowDown`. Stopping the
   agent folds nothing.
+- **Nothing that was stored in a bucket is taken away before a state
+  holds it.** Before a key is deleted or given other content, `guard` in
+  `internal/s3` has the committer fold the bucket and make an entry of
+  what it holds in the hidden set `s3:.before.NAME` (`beforeSetOf`),
+  whenever the key holds something no entry has: stored since the last
+  one, or the last one older than `beforeFresh`. That fold is never left
+  out for a count or a time, and a removal whose entry cannot be made is
+  refused with `503 SlowDown`, not made without it
+  (`TestTheEntriesABucketCouldGoWithout`, `TestARemovalWaitsForItsState`).
+  The only entries a count limits are those the bucket could go without,
+  of a key the last entry holds. Two designs that limited the others by
+  time failed the trial of a cluster that was taken
+  (`TestABucketEmptiedJustAfterABackup`): a rate is a gap, and the
+  program's own upkeep falls into it. `pruneBuckets` is the one place a
+  state is dropped, and keeps every entry for `beforeAll`, which is
+  longer than `beforeFresh` by the hour a removal's entry is promised
+  for. The entries are the keeping device's; the set's name is one an
+  earlier agent leaves as it is
+  (`TestTheSetOfTheEntriesIsNoBucketOfAnEarlierAgent`).
 - **A device answers a question about a bucket only for a bucket of its
   own that it shared with the asking device**, and only to a device of
   its own member (`Service.Kept` in `internal/s3`, behind `Remote.serve`

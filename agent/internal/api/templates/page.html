@@ -490,7 +490,7 @@
   <h2>{{$.T "s3.states"}}</h2>
   <div class="scroll"><table>
     <thead><tr><th>{{$.T "s3.state.when"}}</th><th>{{$.T "s3.objects"}}</th><th>{{$.T "fact.size"}}</th><th></th></tr></thead>
-    <tbody>{{range .States}}<tr><td>{{.At.Local.Format "2006-01-02 15:04:05"}}</td><td>{{.Keys}}</td><td>{{$.Bytes .Bytes}}</td><td class="muted">{{if eq .Kind "replaced"}}{{$.T "s3.state.replaced"}}{{else if eq .Kind "deleted"}}{{$.T "s3.state.deleted"}}{{end}}</td></tr>{{end}}</tbody>
+    <tbody>{{range .States}}<tr><td>{{.At.Local.Format "2006-01-02 15:04:05"}}</td><td>{{.Keys}}</td><td>{{$.Bytes .Bytes}}</td><td class="muted">{{if eq .Kind "replaced"}}{{$.T "s3.state.replaced"}}{{else if eq .Kind "before"}}{{$.T "s3.state.before"}}{{else if eq .Kind "deleted"}}{{$.T "s3.state.deleted"}}{{end}}</td></tr>{{end}}</tbody>
   </table></div>
   {{if not .Listening}}<p class="muted">{{$.T "s3.needs.on"}}</p>
   {{else}}

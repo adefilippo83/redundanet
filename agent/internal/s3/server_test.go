@@ -429,12 +429,13 @@ func TestTheCommandsOfABucket(t *testing.T) {
 	if _, err := s.History(ctx, "live", MaxHistoryDays+1); err == nil {
 		t.Fatal("more history days than there are")
 	}
+	// And what it held before a key was given other content.
 	h, err := s.History(ctx, "live", 0)
-	if err != nil || h.Days != DefaultHistoryDays || len(h.States) != 3 {
+	if err != nil || h.Days != DefaultHistoryDays || len(h.States) != 4 {
 		t.Fatalf("history: %+v %v", h, err)
 	}
-	first := h.States[1]
-	if first.Keys != 1 || first.Bytes != 5 || first.Kind != "" || h.States[2].Keys != 2 {
+	first, before := h.States[1], h.States[2]
+	if first.Keys != 1 || first.Bytes != 5 || first.Kind != "" || before.Keys != 1 || before.Bytes != 5 || before.Kind != "before" || !before.At.Equal(at) || h.States[3].Keys != 2 {
 		t.Fatalf("the states: %+v", h.States)
 	}
 	// The days are the bucket's, kept with the settings.

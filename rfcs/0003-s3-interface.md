@@ -288,7 +288,9 @@ Every fold makes a snapshot, and the bucket keeps: the newest; the last of
 each hour for a day; the last of each day for its history days, 7 unless
 set; and the last state of a deleted bucket for the same days. They are
 ordinary snapshots: `redundanet restore` lists them, browses them and
-writes one out as a folder.
+writes one out as a folder. From 3.0.88 a bucket keeps as well what it
+held before a key was deleted or given other content, in a hidden set of
+its own: RFC 0005, "A state before a removal, with a build".
 
 Because a bucket is a pointer to a tree, three more things cost one change
 each, and no bytes:
@@ -502,7 +504,8 @@ step 3's build either: they are its exit, with released binaries, and
 - **Deleted space comes back after 30 to 44 days**, or after the lock's
   days.
 - **History is by the hour and the day**, and for the days set. It is not a
-  version of every write.
+  version of every write. From 3.0.88 there is, for an hour, the state of
+  the moment before a key was taken away (RFC 0005).
 - **No interface without the network.** A laptop that is offline lists its
   buckets and writes nothing.
 - **Loopback only, one key pair.** A NAS that should take backups from

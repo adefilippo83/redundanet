@@ -186,10 +186,13 @@ func TestS3FromThePage(t *testing.T) {
 
 	// One bucket: what it holds, its history, and the forms that return
 	// to it.
-	fake.more = []s3.State{{ID: "2026-12-18T13:00:00.000Z", At: time.Date(2026, 12, 18, 13, 0, 0, 0, time.UTC), Keys: 5, Kind: "replaced"}, {ID: "2026-12-18T14:00:00.000Z", At: time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC), Kind: "deleted"}}
+	fake.more = []s3.State{{ID: "2026-12-18T12:30:00.000Z", At: time.Date(2026, 12, 18, 12, 30, 0, 0, time.UTC), Keys: 6, Kind: "before"},
+		{ID: "2026-12-18T13:00:00.000Z", At: time.Date(2026, 12, 18, 13, 0, 0, 0, time.UTC), Keys: 5, Kind: "replaced"}, {ID: "2026-12-18T14:00:00.000Z", At: time.Date(2026, 12, 18, 14, 0, 0, 0, time.UTC), Kind: "deleted"}}
 	fake.asked = nil
 	page = get("/s3?bucket=restic", false)
 	for _, want := range []string{`name="back" value="/s3?bucket=restic"`, `name="days" value="7"`, `<option value="2026-12-18T12:00:00.000Z">`, `<option value="2026-12-18T13:00:00.000Z">`,
+		// What the bucket held before a removal is listed and can be gone back to.
+		`<option value="2026-12-18T12:30:00.000Z">`, "before a key was deleted or replaced",
 		"what the bucket was when it was set back", "the bucket was deleted then", `action="action/s3-copy"`, `action="action/s3-set-back"`, `<a href="s3">`, "4.1 kB"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the bucket's view lacks %q: %s", want, page)

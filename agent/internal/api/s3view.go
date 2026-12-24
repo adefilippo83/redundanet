@@ -49,7 +49,7 @@ type s3State struct {
 	At    time.Time
 	Keys  int64
 	Bytes int64
-	Kind  string // "", "replaced" or "deleted", as s3.State has it
+	Kind  string // "", "replaced", "before" or "deleted", as s3.State has it
 }
 
 // s3Device is a device of the member as the view names it.
