@@ -296,7 +296,9 @@ func (s *Service) attachedList() []AttachedBucket {
 // no other: a bucket shared with every device of the member is not shared
 // with a seat, nor is one shared with the seat's device by its key. Any
 // other bucket is answered as one that is not there, and so is every
-// bucket once the seat was ended.
+// bucket once the seat was ended. A seat that was lent to read only is
+// answered what reads, and no change: nothing of the change is looked
+// at, and nothing is made.
 func (s *Service) Kept(ctx context.Context, peer identity.Peer, raw []byte) ([]byte, error) {
 	start := time.Now()
 	device := peer.Device
@@ -319,13 +321,17 @@ func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *
 	// The two ways a bucket is another device's to ask about, and they do
 	// not meet: a seat's is the book of seats, any other device's the
 	// list of the shared buckets.
-	shared := s.shr.Shared[q.Bucket].with(device)
+	shared, readOnly := s.shr.Shared[q.Bucket].with(device), false
 	if peer.Seat() {
-		shared = s.lent(device, q.Bucket)
+		shared, readOnly = s.lent(device, q.Bucket)
 	}
 	if !shared {
 		s.smu.Unlock()
 		return refusal(errNotShared)
+	}
+	if readOnly && !reads(q.Op) {
+		s.smu.Unlock()
+		return refusal(errReadsOnly)
 	}
 	g := s.live.Load()
 	if g == nil {

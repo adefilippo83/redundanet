@@ -323,6 +323,52 @@ func TestRecheckClosesTheNoLongerAdmitted(t *testing.T) {
 	}
 }
 
+// A hub that looks at its policy again closes the channel of a device it
+// no longer admits, and refuses it another: the device's channel goes
+// down and stays down, and a device the hub admits keeps its own.
+func TestAHubClosesTheChannelOfADeviceItNoLongerAdmits(t *testing.T) {
+	for _, tcp := range []bool{false, true} {
+		name := "udp"
+		if tcp {
+			name = "tcp"
+		}
+		t.Run(name, func(t *testing.T) {
+			n := newTestNet(t, tcp)
+			edit := func(c *Config) {
+				c.TCPOnly = tcp
+			}
+			a, aID := n.endpoint(seed(1), true, edit)
+			b, bID := n.endpoint(seed(2), true, edit)
+			up := func(e *Endpoint) bool { st := e.Status(); return len(st.Hubs) == 1 && st.Hubs[0].Up }
+			on := func(k identity.Key) bool {
+				for _, c := range n.hub.Status().Clients {
+					if c.Device == k.String() {
+						return true
+					}
+				}
+				return false
+			}
+			eventually(t, 10*time.Second, "both devices on the hub", func() bool { return up(a) && up(b) && on(aID) && on(bID) })
+
+			n.mu.Lock()
+			delete(n.allowed, aID)
+			n.mu.Unlock()
+			n.hub.Recheck()
+			eventually(t, 10*time.Second, "the channel of the device that is no longer admitted to go down", func() bool { return !up(a) && !on(aID) })
+			// It asks again, with a backoff, and is refused each time.
+			for i := 0; i < 30; i++ {
+				time.Sleep(100 * time.Millisecond)
+				if up(a) || on(aID) {
+					t.Fatal("a device the hub no longer admits has a channel again")
+				}
+			}
+			if !up(b) || !on(bID) {
+				t.Fatal("a device the hub admits lost its channel")
+			}
+		})
+	}
+}
+
 func TestCensusReachesTheHub(t *testing.T) {
 	old := censusEvery.Load()
 	censusEvery.Store(int64(200 * time.Millisecond))

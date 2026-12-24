@@ -6,6 +6,8 @@ It is built from three things: the agent's container image ([agent/deploy/image]
 
 A cluster that runs Velero can keep Velero's backups on the network instead, with the agent beside Velero's server and in the pods Velero makes: [With Velero](#with-velero). That is for the whole cluster, its objects and the files of its volumes; the chart is for one namespace, and the two can run on one cluster.
 
+Any other pod that stores to S3, such as a database's own backup or a program that keeps its files in a bucket, is given the agent by a label ([Any pod with a label](#any-pod-with-a-label), from 3.0.86).
+
 A cluster does not have to hold the twelve words. A pod can run on a **seat** that a device of yours outside the cluster lends it. The seat opens one bucket, which that device keeps, and nothing else of yours, and it is ended from that device at any time ([A seat in the phrase's place](#a-seat-in-the-phrases-place), [Velero with seats](#velero-with-seats)). A cluster that held seats comes back without the phrase being typed.
 
 | | The chart | Velero with the agent |
@@ -400,7 +402,7 @@ redundanet seats end velero-server
 redundanet seats end velero-pods
 ```
 
-From that moment the old seats are answered nothing, whoever holds them: an agent started with one never says that it is ready. A pod of Velero's that still ran on one would fail there, which is why the change is made between two backups. The chart's pod is the same with its one Secret and `kubectl rollout restart` of its Deployment.
+From that moment the old seats are answered nothing, whoever holds them: an agent started with one never says that it is ready. A pod of Velero's that still runs on one is refused there (`403`), which is why the change is made between two backups, and Velero's upkeep jobs count: `kubectl -n velero get jobs` shows one that runs. Once the old seats are revoked as well, such a pod's agent reaches nobody and its program is told `503`, which Velero's programs try again for a long time: an upkeep job on a revoked seat ran on for 45 minutes in a trial, and while Velero's server waited for it, it set up no repository for a namespace that was new, whose backup then failed in part. Deleting the job is not enough, since the server waits for it still: delete the job and restart Velero's server. The chart's pod is the same with its one Secret and `kubectl rollout restart` of its Deployment.
 
 Ending takes nothing back that was read, and an ended seat's certificate is still good ([s3.md](s3.md#seats-for-devices-that-hold-no-key-of-yours)). `redundanet seats revoke` on the keeping device asks for the phrase and has the storage servers and the hubs refuse the ended seats for good; `redundanet seats revoke --seat-file FILE` does it for the seats of a file, such as a copy of a Secret that got out. A revocation is for good and a device keeps at most 256 of one member: a server's seat and a pool of eight are nine. So change a cluster's seats when there is a reason to, end the old ones each time, and revoke the ones that someone else may have read.
 
@@ -449,6 +451,200 @@ A namespace that the chart backs up is better left out of Velero's restore (`--e
 
 With the keeping device in Velero's pod, `velero uninstall` deletes Velero's namespace and the device's volume with it: Velero installed again is a new device, which takes the bucket over as in step 2.
 
+## Any pod with a label
+
+From 3.0.86. The chart and Velero are two programs that store to S3. Any other pod that does gets the agent the way the pods Velero makes do: the cluster adds it to the pod as the pod is made, and the pod is handed a seat. The pod asks for it with a label. This needs Kubernetes 1.36 or later, a device of yours outside the cluster that keeps the bucket, and the files of [agent/deploy/pods](../agent/deploy/pods/README.md) and [agent/deploy/velero](../agent/deploy/velero/README.md). Velero itself is not needed.
+
+On the device that keeps the bucket:
+
+```bash
+redundanet s3 make app1
+redundanet seats lend app1-pods --bucket app1 --count 4 --out pool.seats
+```
+
+On the cluster, once:
+
+```bash
+kubectl apply -f redundanet/agent/deploy/pods/policy.yaml
+```
+
+In each namespace whose pods may ask, the pool of seats and the one that hands them over, which are Velero's files with the namespace changed:
+
+```bash
+kubectl label namespace app1 redundanet.com/seats=on
+kubectl -n app1 create secret generic redundanet-seat-pool --from-file=seats=pool.seats
+kubectl -n app1 label secret redundanet-seat-pool velero.io/exclude-from-backup=true
+kubectl -n app1 create configmap redundanet-seats --from-file=redundanet/agent/deploy/velero/seats.sh
+sed 's/namespace: velero/namespace: app1/' redundanet/agent/deploy/velero/seats.yaml | kubectl apply -f -
+rm pool.seats
+```
+
+And in the pod's own definition, three things in the template and two in the program's container:
+
+```yaml
+metadata:
+  labels:
+    redundanet.com/bucket: app1           # the bucket the pool was lent with
+spec:
+  securityContext:
+    runAsUser: 1000                       # any user but root
+  volumes:
+  - name: redundanet-s3                   # the place of the S3 key file
+    emptyDir: {medium: Memory}
+  containers:
+  - name: program
+    env:
+    - {name: AWS_SHARED_CREDENTIALS_FILE, value: /rn/credentials}
+    volumeMounts:
+    - {name: redundanet-s3, mountPath: /rn, readOnly: true}
+```
+
+The program is told the S3 address `http://127.0.0.1:4471` and the bucket, in whatever way it takes them. What the cluster then does:
+
+- **The agent is the pod's first container.** It starts before every container the pod has, the ones that run before the program included, and is stopped after the last. Each starts when the agent has its seat and the bucket, so a container that runs before the program can read from S3: that is how a pod restores before it starts.
+- **The agent runs as the pod's user.** It writes the S3 key file for its owner alone, so the pod says which user it runs as, and not root. A container that sets another user for itself does not read the file.
+- **The pod is handed a seat of its namespace's pool**, by the same small pod that hands them to Velero's pods, with the same care: a seat goes to one living pod, and a pod that finds none free waits with its program not started.
+- **A pod that asks and cannot be given the agent is refused.** Without the volume, without a user, in a namespace that was not named, or with a label that names no bucket, the pod is not made, and the reason says what is missing: `kubectl describe` of its ReplicaSet, Job or StatefulSet shows it. It would otherwise start with no S3 address to store to.
+- **Every pod of the namespace that carries the label gets a seat of that pool**, and so reads and writes the buckets the pool was lent with, whatever bucket its label names. Programs that should not read each other's bucket go in namespaces of their own, each with its pool.
+
+With Velero on the same cluster, the pod's own volumes are in Velero's backups and the device's are not: the policy names the folder of the device and the place of the key file to Velero on the pod (`backup.velero.io/backup-volumes-excludes`), and keeps a note of that kind the pod already had. The pool's Secret is left out by its label, so after a namespace is restored the Secret is made again, from seats lent that day, and the pods that came back are handed their seats.
+
+For a network that is not the one built into the agent, `policy.yaml` says at its head where the descriptor goes.
+
+### A pod that only restores
+
+From 3.0.86. A pool can be of seats that read the bucket and change nothing in it:
+
+```bash
+redundanet seats lend app1-restore --bucket app1 --count 2 --read-only --out pool.seats
+```
+
+A pod on such a seat lists and reads as on any seat, and every write, delete and upload in parts is refused with `403 AccessDenied` by the device that keeps the bucket ([s3.md](s3.md#seats-for-devices-that-hold-no-key-of-yours)). It is for a namespace, or a whole cluster, that only brings things back: whoever takes it reads the backups and can neither delete one nor write over one.
+
+Many tools write when they only read. restic takes a lock in the repository first, and is refused there; told `--no-lock` it reads without one:
+
+```bash
+restic --no-lock snapshots
+restic --no-lock restore latest --target /restored
+restic --no-lock check
+```
+
+`restic backup`, `forget` and `prune` are refused, as they should be.
+
+Velero on seats that only read, its server's and its pool's, brings a namespace back and does not call the restore complete. In the trial the objects and the files of the volumes were restored, by pods on such seats. Then Velero's server wanted to store four files of its own in the bucket, the lists of what it had restored and its results, and was refused each. The restore stayed `FinalizingPartiallyFailed` while Velero tried again, and ended `PartiallyFailed` once the server was given a seat that writes. What it restored was whole. Tell Velero that the location is read-only as well (`accessMode: ReadOnly` on its BackupStorageLocation), and it refuses to start a backup there by itself.
+
+### A database
+
+From 3.0.86. A database's files cannot be copied while it writes them, so a database is backed up by its own dump, and the dump goes to a bucket. This was tried with PostgreSQL 18 and restic, in a namespace set up as above with a pool of three seats, lent with the bucket `db1`. Two kinds of pod carry the label: a job that dumps, and the database's own pod, which fills an empty volume from the newest dump before the database starts.
+
+Both use the database's image, with restic's program copied in by a container that runs first, and a ConfigMap with the two scripts below:
+
+```yaml
+metadata:
+  labels:
+    redundanet.com/bucket: db1
+  annotations:
+    backup.velero.io/backup-volumes-excludes: pgdata,tools,work   # of the job's pods: tools,work
+spec:
+  securityContext: {runAsUser: 70, runAsGroup: 70, fsGroup: 70}    # the image's own user
+  initContainers:
+  - name: tools
+    image: restic/restic:0.20.0
+    command: ["cp", "/usr/bin/restic", "/tools/restic"]
+    volumeMounts: [{name: tools, mountPath: /tools}]
+```
+
+Each container that runs a script is `postgres:18-alpine` with `/tools`, `/scripts`, a `work` folder for restic's cache and the key file's place mounted, and is told `RESTIC_REPOSITORY=s3:http://127.0.0.1:4471/db1`, `AWS_SHARED_CREDENTIALS_FILE=/rn/credentials` and the database's password from a Secret.
+
+**The job that dumps** is a CronJob whose container runs this, with `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE` set:
+
+```bash
+#!/bin/bash
+# One dump of the database into the bucket. restic keeps it only if pg_dump ended well.
+set -euo pipefail
+r() { /tools/restic --insecure-no-password "$@"; }
+rc=0; r cat config >/dev/null 2>&1 || rc=$?
+if [ "$rc" = 10 ]; then r init >/dev/null; rc=0; echo "dump: the repository was made"; fi
+if [ "$rc" != 0 ]; then echo "dump: the bucket was not read (restic exit $rc)"; exit 1; fi
+r backup --host "$PGHOST" --stdin-filename app.dump --stdin-from-command -- pg_dump -Fc -Z0 "$PGDATABASE" | tail -4
+r forget --host "$PGHOST" --keep-last 24 --keep-daily 7 --prune | tail -1
+```
+
+`pg_dump` reads the database as it was at one moment, however much is written meanwhile, and restic stores only what changed since the dump before.
+
+**The database's pod** is its StatefulSet with one more container before the database, which mounts the database's volume and runs this:
+
+```bash
+#!/bin/bash
+# Before the database starts. A data directory that holds a database is left as it is. An empty one is
+# filled from the newest dump in the bucket, in a directory beside it that takes its name only when whole.
+set -euo pipefail
+if [ -s "$PGDATA/PG_VERSION" ]; then echo "first start: the data directory holds a database, left as it is"; exit 0; fi
+r() { /tools/restic --insecure-no-password "$@"; }
+rc=0; r cat config >/dev/null 2>&1 || rc=$?
+if [ "$rc" = 10 ]; then echo "first start: no repository in the bucket, the database starts empty"; exit 0; fi
+if [ "$rc" != 0 ]; then echo "first start: the bucket was not read (restic exit $rc), nothing is started"; exit 1; fi
+when=$(r snapshots --latest 1 --json | sed -n 's/.*"time":"\([^"]*\)".*/\1/p')
+if [ -z "$when" ]; then echo "first start: the repository holds no dump, the database starts empty"; exit 0; fi
+new=$PGDATA.new; rm -rf "$new"; mkdir -p "$(dirname "$PGDATA")"
+initdb -D "$new" --username=postgres --pwfile=<(printf '%s\n' "$POSTGRES_PASSWORD") --auth-local=trust --auth-host=scram-sha-256 >/dev/null
+echo "host all all all scram-sha-256" >> "$new/pg_hba.conf"
+pg_ctl -D "$new" -w -o "-c listen_addresses=''" start >/dev/null
+r dump latest /app.dump | pg_restore -U postgres -d postgres --create --exit-on-error
+pg_ctl -D "$new" -w -m fast stop >/dev/null
+mv "$new" "$PGDATA"
+echo "first start: the database was filled from the dump of $when"
+```
+
+The database's own container then finds a database and starts it. Nothing in the pod runs until the agent has its seat and the bucket, so a database whose bucket cannot be read waits, and does not start empty.
+
+What the trial showed, with a database of 200,000 accounts and 38 MB:
+
+- **A dump under load was one moment.** Four clients wrote 324,311 transactions in 75 seconds. A dump that began at the 60,813th and ended after the 144,167th was restored into a database of another name: it held 91,191 of them, and its four tables added up to the same sum, as they do only at one moment.
+- **A job comes and goes on one seat.** Five jobs ran one after another on the same seat of the pool, each done 18 to 25 seconds after it was made, and the agent beside a job stopped with it. The bucket held 8 MB after five dumps of 19 to 35 MB.
+- **The namespace was deleted with the database's volume, and came back.** Velero's backup took the objects and none of the volumes. Its restore brought back the StatefulSet, the jobs, the scripts and the Secret with the database's password, with a new, empty volume. The pod waited for a seat. 26 seconds after the pool's Secret was made again the database was up, filled from the newest dump, and every row of its four tables was the same as recorded before, by count, sum and checksum. The password of before opened it.
+- **With the keeping device away, the database waited.** Its pod and volume were deleted and the pod made again while the device that keeps the bucket was off: the pod stayed before its first container for as long as it was looked at, the volume empty. 21 seconds after the device was on again the database was up, the same.
+- **Velero warns of a finished job's volumes** unless the job's pods carry the note too: with it, the backup had no warning.
+
+Know this of it. A dump is a moment: what the database wrote after the newest dump is lost with its volume. The dump is of one database and holds no role. The database's pod holds a seat for as long as it lives, and that seat can delete the dumps, as every seat of the namespace's pool can.
+
+## A cluster that was taken
+
+Somebody who takes a cluster holds what the cluster holds: with seats, the seats in its Secrets. This was tried as a drill on the test cluster, with Velero on seats, a keeping device outside the cluster, and a bucket of 1,027 keys and 1.3 GB that held the backups of the trials before, more than forty ([What was tried](#what-was-tried)).
+
+**What the attacker did.** One seat of the pool was copied out of the Secret to another machine, which ran the released agent on it and was ready ten seconds later. From there:
+
+- It listed the whole bucket, and a seat reads what it lists: everything Velero backed up, the cluster's own Secrets as Velero stored them included.
+- It wrote other bytes over five keys, deleted all 1,027 keys with two requests in one second, and stored three keys of its own.
+- It was refused everything else. Another bucket of the same keeping device was answered as one that is not there, to list, to read and to write. Making a bucket and deleting the bucket were refused, and there is no setting of a bucket that a tool can change through S3, its history days included.
+
+Velero in the cluster called its location `Unavailable` a minute later.
+
+**What the owner did**, on the keeping device:
+
+```bash
+redundanet s3 status                      # which lending made how many changes
+redundanet seats end velero-pods          # every seat the cluster held: which one was copied is not known
+redundanet seats end velero-server
+redundanet seats revoke                   # asks for the phrase
+redundanet s3 history velero              # the states the bucket kept
+redundanet s3 set-back velero --at 2026-12-24T11:57:30.943Z
+```
+
+- `s3 status` named the lending whose seats had made 1,035 changes.
+- Two seconds after `seats end` the copied seat was refused its listing and a write (`403`). After `seats revoke` both hubs closed its channel in the same second, the storage servers refused its certificate, and its agent reached nobody.
+- `set-back` took one second: the bucket had its 1,012 keys and 1.3 GB again, as at its last kept state before the attack.
+- New seats were lent and put in the cluster's Secrets ([Changing what a cluster holds](#changing-what-a-cluster-holds)), Velero's location was `Available` again and listed its backups, and a namespace of three volumes that was then deleted came back from a backup made before the attack: the restore was `Completed`, and all 150 entries of the three volumes, 132 files of 28 MB together, were the same as recorded before the attack in content, owners and modes.
+
+**What was lost, and what this does not cover.**
+
+- **What was stored after the last kept state.** A bucket keeps its newest state, the last state of each hour for a day and the last of each day for its history days ([s3.md](s3.md#history)). The attack came 16 minutes into an hour, and a backup stored earlier in that same hour was not in the state the bucket went back to: it is gone. Noticed within a day, an attack costs at most the hour it began in; noticed later, at most the day it began in.
+- **After the history days there is nothing to go back to.** They are 7 unless you set more (`redundanet s3 history BUCKET --days N`, up to 3650), and only the keeping device sets them. An attack that nobody notices for longer than that has deleted the backups.
+- **What was read, was read.** Ending a seat takes nothing back, and Velero's backups hold the cluster's Secrets.
+- **A seat can fill the member's allocation**, and nothing stores then until a cleanup has run. That was not done in the drill.
+- **Seats that write can delete.** A cluster that only restores can hold seats that only read ([A pod that only restores](#a-pod-that-only-restores)), which were refused every one of these changes.
+- **With the keeping device in the cluster**, or with the twelve words in it, the attacker holds the member's keys, and none of the above stops them: that cluster is a member of its own ([below](#the-member-and-what-the-cluster-can-read)).
+
 ## The member, and what the cluster can read
 
 The pod is a device of the member whose phrase or pairing it got, and a device reads everything its member stored ([security.md](security.md#what-a-lost-device-can-do)). Whoever controls the cluster controls the pod. So a cluster that should not be able to read your laptop's backups gets a member of its own, whose twelve words are then the cluster's own way back and are kept where the cluster's other recovery secrets are.
@@ -457,7 +653,7 @@ A pod on a seat is not such a device ([A seat in the phrase's place](#a-seat-in-
 
 In the pod, each container has only what it needs: the device's key is on a volume only the agent's container mounts, a seat's Secret is mounted in that container alone, the service account's token is in the `kubectl` container alone and can change nothing, and the restic container reads files as root with one capability and writes to none of your volumes unless the release is in restore mode ([the chart's README](../agent/deploy/chart/redundanet-backup/README.md#the-pod)). The S3 interface is on the pod's loopback and nothing outside the pod reaches it by the network. `kubectl exec` and `kubectl port-forward` do reach a pod's containers and its loopback, in the backup pod as in Velero's: the right to use them in that namespace is the right to read the cluster's backups, and through the device everything its member stored.
 
-What the pod deletes, through restic's forget and prune or otherwise, is deleted as everything on the network is: the bucket keeps its earlier states for its history days ([s3.md](s3.md#history)), and after that the 7 days and the 30-day window apply ([backups.md](backups.md)). What someone who has taken the cluster can do to its backups has not been tried as a drill.
+What the pod deletes, through restic's forget and prune or otherwise, is deleted as everything on the network is: the bucket keeps its earlier states for its history days ([s3.md](s3.md#history)), and after that the 7 days and the 30-day window apply ([backups.md](backups.md)). What someone who has taken a cluster on seats can do to its backups, and how they came back, was tried as a drill: [A cluster that was taken](#a-cluster-that-was-taken).
 
 ## Updates
 
@@ -516,14 +712,25 @@ With seats again, with released binaries: the image 3.0.85 in every pod, the rel
 - The whole state of the cluster removed with every volume, and a new, empty cluster started on the same machine, twice. Velero listed its backups 75 seconds after it was installed with new seats. With the command of [The cluster is gone](#the-cluster-is-gone) the restore was `Completed` in 28 minutes, twelve volumes through a pool of three seats: every entry of every volume the same as recorded before the loss in content, owner, group, mode and link, every namespace and its objects, the cluster's own objects and two custom resources. Velero counted 149 warnings, each for an object the new cluster had already. The first time, without `--include-cluster-resources=true`, the restore was `PartiallyFailed`: the volumes and the namespaces were whole, and two custom resources with their definition, a cluster role and its binding were missing.
 - The chart's pod on a seat, as the chart ships, which is from the image 3.0.84, and then with the image 3.0.85: the first backup by itself; the pod deleted, and the next one on the same seat and the same snapshots; the namespace deleted with its volume and brought back with a seat and no phrase, the 203 files the same in content, owners and modes, 27 seconds after the namespace was made again; restic killed in the middle of a backup, and the pod deleted by force in the middle of one with `backup.keep` set.
 
+With a build of 3.0.86, on the same cluster and network, for [Any pod with a label](#any-pod-with-a-label), [A pod that only restores](#a-pod-that-only-restores) and [A cluster that was taken](#a-cluster-that-was-taken). The volumes were small, a few files to 28 MB.
+
+- A pod with the label, a user, the key file's place, a container of its own before its program and a volume of its own: the cluster put the agent first, the pod was handed a seat seven seconds after it was made, the container before the program saw the key file, and the program, restic, made its repository and a snapshot. The key file belonged to the pod's user and to nobody else.
+- Asked of the cluster without making anything: a labelled pod without the volume, without a user, as root, with a label that names no bucket, and in a namespace that was not named, each refused with its reason; a pod without the label left as it was; a pod with a note of its own for Velero, which kept it.
+- Velero's backup of that namespace with the files of volumes: the program's two volumes and none of the device's three, with no warning. Then the namespace deleted with its volume and restored: everything came back but the pool's Secret, the pod waited for a seat, and three seconds after the Secret was made again it ran, with one agent in it and its volume as recorded.
+- A pod on a seat that only reads: restic restored before the program started, and listed and checked the repository with `--no-lock`; with its lock, and to back up and to forget, it was refused, and the bucket had as many snapshots after as before.
+- Velero on seats that only read, as [above](#a-pod-that-only-restores).
+- An agent of 3.0.85 put back on the keeping device while seats were lent to read only: it said that it does not read the book of seats, answered no pod, the one on a seat that writes included, and left the file as it was. With the build back, both pods were answered again.
+- The drill of [A cluster that was taken](#a-cluster-that-was-taken), with the released 3.0.85 as the attacker's agent.
+- PostgreSQL 18.7 in a labelled pod with a job that dumps it, as [A database](#a-database) says.
+
 No log of an agent in a pod, nor the keeping device's, has a bucket's name, a key or the text of a seat.
 
-Not tried with seats: a cluster of several nodes; a volume of many gigabytes; with released binaries, the keeping device in Velero's pod and the chart's pod while the keeping device is away for a quarter of an hour, which were tried with a build; Velero's other way of moving a volume's data, from snapshots; its Helm chart; and another version of Velero.
+Not tried with seats: a cluster of several nodes; a volume of many gigabytes; of a database, a dump of more than tens of megabytes, its roles, a point in time between two dumps, a database other than PostgreSQL and one that an operator runs; an attacker who fills the allocation, or who waits longer than the history days; with released binaries, the keeping device in Velero's pod and the chart's pod while the keeping device is away for a quarter of an hour, which were tried with a build; Velero's other way of moving a volume's data, from snapshots; its Helm chart; and another version of Velero.
 
 ## Limits
 
 - One namespace for each release, and nothing that belongs to the cluster as a whole. A custom resource is read and listed like any object, but its definition is the cluster's: put the definitions back first.
-- Files are read while the program writes them. A database needs its own dump.
+- Files are read while the program writes them. A database needs its own dump ([A database](#a-database)): one moment of one database, and what was written after the newest dump is lost with the volume.
 - A claim that only one pod may mount (`ReadWriteOncePod`) cannot be mounted by the backup pod as well. A claim that one node may mount (`ReadWriteOnce`) is mounted on that node: on a cluster of several nodes the backup pod has to run where the program runs, which `affinity` in the values is for.
 - The chart is in the repository and not in a chart registry.
 - One pod keeps the bucket. Several pods that write to one bucket attach to it by a command a person runs ([s3.md](s3.md#a-bucket-shared-by-your-devices)); the chart does not do that.
@@ -537,4 +744,7 @@ Not tried with seats: a cluster of several nodes; a volume of many gigabytes; wi
 - With Velero: a pod of Velero's that is deleted by force leaves its backup waiting until Velero's server and node agent are started again. That is Velero's own.
 - With Velero: its client's commands that read a file out of the bucket do not work ([Using it](#using-it)).
 - With Velero: the patches run the agent as the user of Velero's image, by numbers that are those of Velero 1.19.
+- With a label: the pod says which user it runs as, and not root; a container that sets another user does not read the key file. Every labelled pod of a namespace is handed a seat of that namespace's pool.
+- A seat that only reads still reads everything in its bucket. Tools that write when they read are refused there: restic wants `--no-lock`, and Velero does not call a restore complete ([A pod that only restores](#a-pod-that-only-restores)).
+- A bucket that was emptied goes back to a state it kept: the last of an hour, or of a day. What was stored after that state is lost, and after the history days so is the rest ([A cluster that was taken](#a-cluster-that-was-taken)).
 - Windows nodes are not built for.

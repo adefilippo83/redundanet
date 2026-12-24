@@ -64,6 +64,12 @@ type seatsRig struct {
 	most int
 }
 
+// isLent is Lent's first answer: whether the seat is lent with the bucket.
+func isLent(b *seat.Book, k identity.Key, bucket string) bool {
+	lent, _ := b.Lent(k, bucket)
+	return lent
+}
+
 func testPhrase(b byte) identity.Seed {
 	var seed identity.Seed
 	for i := range seed {
@@ -222,7 +228,7 @@ func TestTheSeatsCommands(t *testing.T) {
 		if s.Keeper != r.device || s.Member() != r.seed.MemberKey() || s.Network() != "testnet" || !s.Certificate.Seat() {
 			t.Fatalf("line %d of lend is not a seat of this device", i+1)
 		}
-		if !r.book.Lent(s.Device(), "velero") || !r.book.Lent(s.Device(), "restic") {
+		if !isLent(r.book, s.Device(), "velero") || !isLent(r.book, s.Device(), "restic") {
 			t.Fatalf("the seat of line %d is not lent with its buckets", i+1)
 		}
 		lent = append(lent, s.Device())
@@ -299,7 +305,7 @@ func TestTheSeatsCommands(t *testing.T) {
 	}
 	r.counts(1, 0, 2)
 	for _, k := range lent {
-		if r.book.Lent(k, "velero") {
+		if isLent(r.book, k, "velero") {
 			t.Fatal("an ended seat is lent with a bucket")
 		}
 	}
@@ -578,6 +584,79 @@ func TestTheSeatsGuard(t *testing.T) {
 	err := seatsGuard(exe, says("", errors.New("exec format error")))
 	if err == nil || !strings.Contains(err.Error(), "did not say its version") || !strings.Contains(err.Error(), "remove that file") {
 		t.Fatalf("beside an earlier agent that does not answer: %v", err)
+	}
+}
+
+// No seat is lent to read only beside an earlier agent that does not read
+// a book of seats with such a lending in it: put back, that agent would
+// answer no seat at all. A seat is lent to change beside the same agent,
+// as before.
+func TestTheGuardOfALendingThatOnlyReads(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "redundanet")
+	asked := 0
+	says := func(v string, err error) func(context.Context, string) (string, error) {
+		return func(_ context.Context, old string) (string, error) {
+			asked++
+			if old != exe+".old" {
+				t.Fatalf("asked %s for its version", old)
+			}
+			return v, err
+		}
+	}
+	if err := readOnlyGuard(exe, says("3.0.1", nil)); err != nil || asked != 0 {
+		t.Fatalf("no earlier agent: %v, asked %d times", err, asked)
+	}
+	if err := os.WriteFile(exe+".old", []byte("an earlier agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"3.0.86", "3.0.87", "3.1.0", "4.0.0-alpha.1", "dev"} {
+		if err := readOnlyGuard(exe, says(v, nil)); err != nil {
+			t.Fatalf("beside an earlier agent at %s: %v", v, err)
+		}
+	}
+	for _, v := range []string{"3.0.85", "3.0.84", "3.0.86-rc.1", "3.0.9"} {
+		err := readOnlyGuard(exe, says(v, nil))
+		if err == nil || !strings.Contains(err.Error(), v) || !strings.Contains(err.Error(), exe+".old") || !strings.Contains(err.Error(), "remove that file") || !strings.Contains(err.Error(), "to read only") {
+			t.Fatalf("beside an earlier agent at %s: %v", v, err)
+		}
+	}
+	// The agents that read what a seat stored, and not such a book: a
+	// seat is lent beside them, and not to read only.
+	for _, v := range []string{"3.0.83", "3.0.84", "3.0.85"} {
+		if err := seatsGuard(exe, says(v, nil)); err != nil {
+			t.Fatalf("a seat lent to change beside an earlier agent at %s: %v", v, err)
+		}
+	}
+	err := readOnlyGuard(exe, says("", errors.New("exec format error")))
+	if err == nil || !strings.Contains(err.Error(), "did not say its version") || !strings.Contains(err.Error(), "remove that file") {
+		t.Fatalf("beside an earlier agent that does not answer: %v", err)
+	}
+
+	// The book asks the guard for a lending that only reads, and for no
+	// other; what the guard refuses is not lent.
+	r := newSeatsRig(t)
+	why := errors.New("the earlier agent kept beside this one is before 3.0.86")
+	guarded := 0
+	lg := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+	book := seat.Open(seat.Config{Dir: t.TempDir(), Self: seat.Self{Network: "testnet", Member: r.seed.MemberKey(), Device: r.device}, Log: lg,
+		GuardReadOnly: func() error { guarded++; return why }})
+	book.SetBuckets(&seatBuckets{keeps: map[string]bool{"velero": true}})
+	one, err := seat.Make(r.seed, "testnet", r.device, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := book.Add([]*seat.Seat{one}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.LendReadOnly(context.Background(), "restore", []string{"velero"}, 1); !errors.Is(err, why) || guarded != 1 {
+		t.Fatalf("a lending that only reads, beside an earlier agent: %v, asked %d times", err, guarded)
+	}
+	if f, l, e := book.Count(); f != 1 || l != 0 || e != 0 {
+		t.Fatalf("what the guard refused was lent: %d free, %d lent, %d ended", f, l, e)
+	}
+	if _, err := book.Lend(context.Background(), "backup", []string{"velero"}, 1); err != nil || guarded != 1 {
+		t.Fatalf("a lending to change, beside the same agent: %v, the guard of the other was asked %d times", err, guarded)
 	}
 }
 
@@ -869,5 +948,111 @@ func TestSeatsShow(t *testing.T) {
 	// The flag of show and revoke is no other subcommand's.
 	if _, _, err := newSeatsRig(t).run(nil, "end", "january", "--seat-file", file); err == nil || !strings.Contains(err.Error(), "--seat-file is for") {
 		t.Fatalf("--seat-file with seats end: %v", err)
+	}
+}
+
+// `seats lend NAME --bucket B --read-only` lends seats that read the
+// bucket and change nothing in it (RFC 0005, step 6). The command says
+// so, the list says so, and a name is lent one way or the other.
+func TestSeatsLendReadOnly(t *testing.T) {
+	r := newSeatsRig(t)
+	if _, _, err := r.run(&r.seed, "make", "3"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"--read-only"}, {"make", "3", "--read-only"}, {"end", "restore", "--read-only"}, {"revoke", "--read-only"}, {"show", "--read-only"}, {"lend", "restore", "--read-only"}} {
+		if _, _, err := r.run(&r.seed, bad...); err == nil {
+			t.Errorf("seats %s: no error", strings.Join(bad, " "))
+		}
+	}
+	r.counts(3, 0, 0)
+
+	out, said, err := r.run(nil, "lend", "restore", "--bucket", "velero", "--read-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSuffix(out, "\n")
+	s, err := seat.Parse(line)
+	if err != nil || strings.Contains(line, "\n") {
+		t.Fatalf("lend --read-only wrote no one seat: %v", err)
+	}
+	if lent, ro := r.book.Lent(s.Device(), "velero"); !lent || !ro {
+		t.Fatalf("the seat of lend --read-only: lent %v, read only %v", lent, ro)
+	}
+	if lent, _ := r.book.Lent(s.Device(), "restic"); lent {
+		t.Fatal("the seat is lent with a bucket that was not named")
+	}
+	if !strings.Contains(said, "with velero, to read only") || !strings.Contains(said, "changes nothing in them") || strings.Contains(said, "writes and deletes") || !strings.Contains(said, s.Device().Short()) {
+		t.Fatalf("what lend --read-only says: %q", said)
+	}
+	noSeatIn(t, "what lend --read-only says", said, line)
+	r.counts(2, 1, 0)
+
+	// A seat lent to change says what it said before.
+	out2, said, err := r.run(nil, "lend", "backup", "--bucket", "velero")
+	if err != nil || !strings.Contains(said, "reads, writes and deletes") || strings.Contains(said, "read only") {
+		t.Fatalf("what lend says without --read-only: %q, %v", said, err)
+	}
+	other, err := seat.Parse(strings.TrimSuffix(out2, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lent, ro := r.book.Lent(other.Device(), "velero"); !lent || ro {
+		t.Fatalf("the seat of lend: lent %v, read only %v", lent, ro)
+	}
+
+	// The list says which.
+	list, _, err := r.run(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(list, "\n") {
+		switch {
+		case strings.Contains(l, " to restore "):
+			if !strings.HasSuffix(l, "with velero, to read only") {
+				t.Errorf("the list of a seat lent to read only: %q", l)
+			}
+		case strings.Contains(l, "read only"):
+			t.Errorf("the list says of another seat that it only reads: %q", l)
+		}
+	}
+	if !strings.Contains(list, " to restore ") || !strings.Contains(list, " to backup ") {
+		t.Fatalf("the list: %q", list)
+	}
+
+	// The name again: the same seat, the same way, and not the other.
+	again, said, err := r.run(nil, "lend", "restore", "--bucket", "velero", "--read-only")
+	if err != nil || again != out || !strings.Contains(said, "is lent already") || !strings.Contains(said, "to read only") {
+		t.Fatalf("the name again: %q, %v", said, err)
+	}
+	if _, _, err := r.run(nil, "lend", "restore", "--bucket", "velero"); err == nil || !strings.Contains(err.Error(), "to read only") {
+		t.Fatalf("a name lent to read only, lent again to change: %v", err)
+	}
+	if _, _, err := r.run(nil, "lend", "backup", "--bucket", "velero", "--read-only"); err == nil || !strings.Contains(err.Error(), "A lending is not changed") {
+		t.Fatalf("a name lent to change, lent again to read only: %v", err)
+	}
+	r.counts(1, 2, 0)
+	if lent, ro := r.book.Lent(other.Device(), "velero"); !lent || ro {
+		t.Fatal("what was refused changed what a seat may do")
+	}
+
+	// To a file, for its owner alone, as any lending.
+	file := filepath.Join(t.TempDir(), "restore.seat")
+	out, _, err = r.run(nil, "lend", "restore", "--bucket", "velero", "--read-only", "--out", file)
+	if err != nil || out != "" {
+		t.Fatalf("lend --read-only --out: %q, %v", out, err)
+	}
+	if b, err := os.ReadFile(file); err != nil || strings.TrimSuffix(string(b), "\n") != line {
+		t.Fatalf("the file of lend --read-only --out: %v", err)
+	}
+
+	// Ended as any lending, without the phrase.
+	if _, _, err := r.run(nil, "end", "restore"); err != nil {
+		t.Fatal(err)
+	}
+	if lent, ro := r.book.Lent(s.Device(), "velero"); lent || ro {
+		t.Fatal("an ended seat is lent")
+	}
+	if strings.Contains(r.log.String(), "rn3:seat:") || strings.Contains(r.log.String(), "restore") || strings.Contains(r.log.String(), "velero") {
+		t.Fatal("the log holds a seat's text, a lending's name or a bucket's")
 	}
 }

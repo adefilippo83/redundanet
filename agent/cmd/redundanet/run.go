@@ -254,7 +254,15 @@ func runHub(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	rc, err := loadRuntime(ctx, *dir, *network, *mPath, *sigPath, *verbose, nil)
+	// The hub that runs now. A revision that is applied is held against
+	// the channels that are open: a device the new list does not admit
+	// loses its channel then, and not when it next connects.
+	var live atomic.Pointer[hub.Server]
+	rc, err := loadRuntime(ctx, *dir, *network, *mPath, *sigPath, *verbose, func(*manifest.Manifest) {
+		if h := live.Load(); h != nil {
+			h.Recheck()
+		}
+	})
 	if err != nil {
 		return err
 	}
@@ -331,6 +339,7 @@ func runHub(args []string) error {
 			cancel()
 			return nil, err
 		}
+		live.Store(h)
 		col.SetLive(h.Status)
 		col.SetSend(h.Send)
 		go col.Run(bctx)
@@ -338,6 +347,7 @@ func runHub(args []string) error {
 		if *status != "" {
 			_, stopHTTP, err := col.Serve(bctx, *status)
 			if err != nil {
+				live.CompareAndSwap(h, nil)
 				_ = h.Close()
 				cancel()
 				return nil, err
@@ -348,6 +358,7 @@ func runHub(args []string) error {
 	}
 	stopBundle := func(b *bundle) {
 		b.stopHTTP()
+		live.CompareAndSwap(b.h, nil)
 		_ = b.h.Close()
 		b.cancel()
 		if err := b.col.Save(); err != nil {
@@ -919,6 +930,16 @@ func runAgent(args []string) error {
 					return err
 				}
 				return seatsGuard(exe, versionOf)
+			},
+			GuardReadOnly: func() error {
+				exe, err := os.Executable()
+				if err == nil {
+					exe, err = filepath.EvalSymlinks(exe)
+				}
+				if err != nil {
+					return err
+				}
+				return readOnlyGuard(exe, versionOf)
 			}})
 		if err := seats.Err(); err != nil {
 			rc.log.Error("the book of seats did not read: no seat is lent and none is answered, and the agent goes on", "err", err)

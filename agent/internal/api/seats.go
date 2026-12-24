@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -19,6 +20,7 @@ type Seats interface {
 	List() []seat.Status
 	Add(seats []*seat.Seat) error
 	Lend(ctx context.Context, name string, buckets []string, count int) (*seat.Lending, error)
+	LendReadOnly(ctx context.Context, name string, buckets []string, count int) (*seat.Lending, error)
 	End(name string) ([]identity.Key, error)
 	Revoked(seats []identity.Key) (int, error)
 }
@@ -26,13 +28,16 @@ type Seats interface {
 // SeatStatus is a seat as `redundanet seats` lists it: nothing in it
 // makes a device be the seat.
 type SeatStatus struct {
-	Device  string    `json:"device"`
-	State   string    `json:"state"`
-	Name    string    `json:"name,omitempty"`
-	Buckets []string  `json:"buckets,omitempty"`
-	Made    time.Time `json:"made"`
-	Lent    time.Time `json:"lent,omitzero"`
-	Ended   time.Time `json:"ended,omitzero"`
+	Device  string   `json:"device"`
+	State   string   `json:"state"`
+	Name    string   `json:"name,omitempty"`
+	Buckets []string `json:"buckets,omitempty"`
+	// ReadOnly says the seat was lent to read its buckets, and changes
+	// nothing in them.
+	ReadOnly bool      `json:"read_only,omitempty"`
+	Made     time.Time `json:"made"`
+	Lent     time.Time `json:"lent,omitzero"`
+	Ended    time.Time `json:"ended,omitzero"`
 }
 
 // SeatsList is the book.
@@ -50,6 +55,8 @@ type SeatsLent struct {
 	Buckets []string `json:"buckets"`
 	Seats   []string `json:"seats"`
 	Texts   []string `json:"texts"`
+	// ReadOnly says the seats read the buckets and change nothing in them.
+	ReadOnly bool `json:"read_only,omitempty"`
 	// Again says the name was lent before, and these are the same seats.
 	Again bool `json:"again"`
 }
@@ -106,7 +113,7 @@ func (s *Server) apiSeats(w http.ResponseWriter, r *http.Request) {
 		out.Error = err.Error()
 	}
 	for _, st := range b.List() {
-		out.Seats = append(out.Seats, SeatStatus{Device: st.Device.String(), State: st.State, Name: st.Name, Buckets: st.Buckets, Made: st.Made, Lent: st.Lent, Ended: st.Ended})
+		out.Seats = append(out.Seats, SeatStatus{Device: st.Device.String(), State: st.State, Name: st.Name, Buckets: st.Buckets, ReadOnly: st.ReadOnly, Made: st.Made, Lent: st.Lent, Ended: st.Ended})
 	}
 	writeJSON(w, out)
 }
@@ -142,7 +149,18 @@ func (s *Server) apiSeatsAdd(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, SeatsEnded{Seats: []string{}})
 }
 
-func (s *Server) apiSeatsLend(w http.ResponseWriter, r *http.Request) {
+func (s *Server) apiSeatsLend(w http.ResponseWriter, r *http.Request) { s.seatsLend(w, r, false) }
+
+// apiSeatsLendReadOnly lends seats that read their buckets and change
+// nothing in them. It is a request of its own, and not a word in the
+// body of the other: an agent from before it reads no such word, and
+// would have lent the seats to read, write and delete. Such an agent has
+// no such request, and lends nothing.
+func (s *Server) apiSeatsLendReadOnly(w http.ResponseWriter, r *http.Request) {
+	s.seatsLend(w, r, true)
+}
+
+func (s *Server) seatsLend(w http.ResponseWriter, r *http.Request, readOnly bool) {
 	b := s.needSeats(w, r)
 	if b == nil {
 		return
@@ -155,14 +173,18 @@ func (s *Server) apiSeatsLend(w http.ResponseWriter, r *http.Request) {
 	if !seatsInput(w, r, &in) {
 		return
 	}
-	l, err := b.Lend(r.Context(), in.Name, in.Buckets, in.Count)
+	lend := b.Lend
+	if readOnly {
+		lend = b.LendReadOnly
+	}
+	l, err := lend(r.Context(), in.Name, in.Buckets, in.Count)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	// The answer is not to be kept by anything between the two ends.
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, SeatsLent{Name: l.Name, Buckets: l.Buckets, Seats: keyStrings(l.Seats), Texts: l.Texts, Again: l.Again})
+	writeJSON(w, SeatsLent{Name: l.Name, Buckets: l.Buckets, Seats: keyStrings(l.Seats), Texts: l.Texts, ReadOnly: l.ReadOnly, Again: l.Again})
 }
 
 func (s *Server) apiSeatsEnd(w http.ResponseWriter, r *http.Request) {
@@ -228,8 +250,33 @@ func (c *Client) SeatsAdd(ctx context.Context, texts []string) error {
 // SeatsLend lends free seats under a name, with buckets this device
 // keeps, or answers the seats the name has.
 func (c *Client) SeatsLend(ctx context.Context, name string, buckets []string, count int) (*SeatsLent, error) {
+	return c.seatsLend(ctx, name, buckets, count, false)
+}
+
+// SeatsLendReadOnly is SeatsLend for seats that read the buckets and
+// change nothing in them. An agent from before that could be asked has
+// no such request, and the error says so: none is lent.
+func (c *Client) SeatsLendReadOnly(ctx context.Context, name string, buckets []string, count int) (*SeatsLent, error) {
+	return c.seatsLend(ctx, name, buckets, count, true)
+}
+
+func (c *Client) seatsLend(ctx context.Context, name string, buckets []string, count int, readOnly bool) (*SeatsLent, error) {
 	var out SeatsLent
-	return &out, c.doJSON(ctx, http.MethodPost, "/api/seats/lend", map[string]any{"name": name, "buckets": buckets, "count": count}, &out)
+	path := "/api/seats/lend"
+	if readOnly {
+		path = "/api/seats/lend-read-only"
+	}
+	err := c.doJSON(ctx, http.MethodPost, path, map[string]any{"name": name, "buckets": buckets, "count": count}, &out)
+	switch {
+	case err != nil && readOnly && unknown(err):
+		return nil, errors.New("the running agent is older than this command, and lends no seat that only reads: none was lent. Restarting the service brings the agent this command is")
+	case err != nil:
+		return nil, err
+	case out.ReadOnly != readOnly:
+		// Not an answer this agent's book gives.
+		return nil, errors.New("the agent answered seats lent in another way than was asked: redundanet seats lists them, and redundanet seats end ends them")
+	}
+	return &out, nil
 }
 
 // SeatsEnd ends the seats lent under a name.

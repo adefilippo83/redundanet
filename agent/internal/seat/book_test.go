@@ -127,6 +127,12 @@ func (bt *bookTest) counts(free, lent, ended int) {
 
 // tail is the end of a seat's text, where its device key is: the start
 // of a text is the same for every seat a device keeps.
+// isLent is Lent's first answer: whether the seat is lent with the bucket.
+func isLent(b *Book, k identity.Key, bucket string) bool {
+	lent, _ := b.Lent(k, bucket)
+	return lent
+}
+
 func tail(text string) string { return text[len(text)-40:] }
 
 func keysOf(seats []*Seat) []identity.Key {
@@ -158,7 +164,7 @@ func TestSeatsAreLentAndEnded(t *testing.T) {
 	seats := bt.make(4)
 	bt.counts(4, 0, 0)
 	for _, s := range seats {
-		if bt.b.Lent(s.Device(), "velero") {
+		if isLent(bt.b, s.Device(), "velero") {
 			t.Fatal("a free seat is lent with a bucket")
 		}
 	}
@@ -179,14 +185,14 @@ func TestSeatsAreLentAndEnded(t *testing.T) {
 	bt.counts(2, 2, 0)
 	for i, s := range seats {
 		lent := i < 2
-		if bt.b.Lent(s.Device(), "velero") != lent || bt.b.Lent(s.Device(), "restic") != lent {
+		if isLent(bt.b, s.Device(), "velero") != lent || isLent(bt.b, s.Device(), "restic") != lent {
 			t.Fatalf("seat %d: lent with its buckets is not %v", i+1, lent)
 		}
-		if bt.b.Lent(s.Device(), "other") || bt.b.Lent(s.Device(), "") {
+		if isLent(bt.b, s.Device(), "other") || isLent(bt.b, s.Device(), "") {
 			t.Fatalf("seat %d is lent with a bucket it was not lent with", i+1)
 		}
 	}
-	if bt.b.Lent(bt.self.Device, "velero") || bt.b.Lent(deviceOf(t, 5).ID(), "velero") {
+	if isLent(bt.b, bt.self.Device, "velero") || isLent(bt.b, deviceOf(t, 5).ID(), "velero") {
 		t.Fatal("a device that is no seat of the book is lent with a bucket")
 	}
 
@@ -225,7 +231,7 @@ func TestSeatsAreLentAndEnded(t *testing.T) {
 	if err != nil || len(jan.Seats) != 1 || jan.Seats[0] != seats[2].Device() {
 		t.Fatalf("one seat under a name, when no count is given: %v", err)
 	}
-	if !bt.b.Lent(seats[2].Device(), "velero") || bt.b.Lent(seats[2].Device(), "restic") {
+	if !isLent(bt.b, seats[2].Device(), "velero") || isLent(bt.b, seats[2].Device(), "restic") {
 		t.Fatal("a seat is lent with the buckets of another lending")
 	}
 	lend := bt.b.Lendings()
@@ -245,11 +251,11 @@ func TestSeatsAreLentAndEnded(t *testing.T) {
 		t.Fatalf("the questions of %d seats were ended, and two seats were", len(got))
 	}
 	for _, s := range seats[:2] {
-		if bt.b.Lent(s.Device(), "velero") || bt.b.Lent(s.Device(), "restic") {
+		if isLent(bt.b, s.Device(), "velero") || isLent(bt.b, s.Device(), "restic") {
 			t.Fatal("a seat that was ended is lent with a bucket")
 		}
 	}
-	if !bt.b.Lent(seats[2].Device(), "velero") {
+	if !isLent(bt.b, seats[2].Device(), "velero") {
 		t.Fatal("ending one name ended another")
 	}
 	bt.counts(1, 1, 2)
@@ -304,7 +310,7 @@ func TestSeatsAreLentAndEnded(t *testing.T) {
 			t.Fatalf("seat %d is %s", i+1, s.State)
 		}
 	}
-	if bt.b.Lent(seats[0].Device(), "velero") || !bt.b.Lent(seats[2].Device(), "velero") || !bt.b.Lent(seats[3].Device(), "restic") {
+	if isLent(bt.b, seats[0].Device(), "velero") || !isLent(bt.b, seats[2].Device(), "velero") || !isLent(bt.b, seats[3].Device(), "restic") {
 		t.Fatal("after a start a seat is lent otherwise")
 	}
 
@@ -318,7 +324,7 @@ func TestSeatsAreLentAndEnded(t *testing.T) {
 		t.Fatalf("the questions of the lent seat that was revoked: %d", len(got))
 	}
 	bt.counts(0, 1, 0)
-	if bt.b.Lent(seats[3].Device(), "restic") {
+	if isLent(bt.b, seats[3].Device(), "restic") {
 		t.Fatal("a revoked seat is lent with a bucket")
 	}
 	if n, err := bt.b.Revoked(keysOf(seats[:2])); err != nil || n != 0 {
@@ -344,14 +350,14 @@ func TestADeletedBucketIsLentWithNoLonger(t *testing.T) {
 	if with, err := bt.b.Forget("velero"); err != nil || len(with) != 0 {
 		t.Fatalf("forgotten twice: %v", err)
 	}
-	if bt.b.Lent(seats[0].Device(), "velero") || bt.b.Lent(seats[1].Device(), "velero") || !bt.b.Lent(seats[0].Device(), "restic") {
+	if isLent(bt.b, seats[0].Device(), "velero") || isLent(bt.b, seats[1].Device(), "velero") || !isLent(bt.b, seats[0].Device(), "restic") {
 		t.Fatal("the deleted bucket is still lent with, or the other is not")
 	}
 	bt.open()
 	if err := bt.b.Err(); err != nil {
 		t.Fatalf("a book with a seat lent with no bucket does not read: %v", err)
 	}
-	if bt.b.Lent(seats[1].Device(), "velero") {
+	if isLent(bt.b, seats[1].Device(), "velero") {
 		t.Fatal("after a start the deleted bucket is lent with again")
 	}
 	// The lending is still one: its seats are ended as any.
@@ -586,7 +592,7 @@ func TestTheBookIsReadStrictly(t *testing.T) {
 			continue
 		}
 		for _, s := range seats {
-			if b.Lent(s.Device(), "velero") {
+			if isLent(b, s.Device(), "velero") {
 				t.Errorf("%s: a seat of a book that does not read is lent with a bucket", what)
 			}
 		}
@@ -634,7 +640,7 @@ func TestTheBookIsReadStrictly(t *testing.T) {
 		if err := b.Err(); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		if !b.Lent(seats[0].Device(), "velero") || b.Lent(seats[1].Device(), "velero") || b.Lent(seats[2].Device(), "velero") {
+		if !isLent(b, seats[0].Device(), "velero") || isLent(b, seats[1].Device(), "velero") || isLent(b, seats[2].Device(), "velero") {
 			t.Fatalf("%s: the seats are lent otherwise", what)
 		}
 	}
@@ -735,7 +741,7 @@ func TestTheBookIsAskedWhileItChanges(t *testing.T) {
 				default:
 				}
 				for _, s := range seats {
-					bt.b.Lent(s.Device(), "velero")
+					isLent(bt.b, s.Device(), "velero")
 				}
 				bt.b.Lendings()
 				bt.b.List()
@@ -790,7 +796,7 @@ func TestABucketDeletedWhileItIsLent(t *testing.T) {
 	bt.s3.asked = nil
 	bt.counts(2, 0, 0)
 	for _, s := range seats {
-		if bt.b.Lent(s.Device(), "velero") || bt.b.Lent(s.Device(), "restic") {
+		if isLent(bt.b, s.Device(), "velero") || isLent(bt.b, s.Device(), "restic") {
 			t.Fatal("a seat of a lending that was taken back is lent with a bucket")
 		}
 	}
@@ -821,7 +827,7 @@ func TestABucketDeletedWhileItIsLent(t *testing.T) {
 		t.Fatalf("a lending whose bucket went before it was written: %v", err)
 	}
 	bt.counts(1, 0, 0)
-	if bt.b.Lent(seats[0].Device(), "velero") {
+	if isLent(bt.b, seats[0].Device(), "velero") {
 		t.Fatal("a seat is lent with a bucket that went before the lending was written")
 	}
 	bt.open()
@@ -847,7 +853,7 @@ func TestABucketIsForgottenInTheFileOrNotAtAll(t *testing.T) {
 	if with, err := bt.b.Forget("velero"); err == nil || len(with) != 0 {
 		t.Fatalf("a bucket was forgotten in a book that was not written: %v", err)
 	}
-	if !bt.b.Lent(seats[0].Device(), "velero") {
+	if !isLent(bt.b, seats[0].Device(), "velero") {
 		t.Fatal("the lending was forgotten in memory and not in the file")
 	}
 	if !bytes.Equal(before, bt.file()) {
@@ -863,7 +869,7 @@ func TestABucketIsForgottenInTheFileOrNotAtAll(t *testing.T) {
 	if with, err := bt.b.Forget("velero"); err != nil || len(with) != 1 {
 		t.Fatalf("forgetting once the book writes: %v", err)
 	}
-	if bt.b.Lent(seats[0].Device(), "velero") {
+	if isLent(bt.b, seats[0].Device(), "velero") {
 		t.Fatal("still lent")
 	}
 }
@@ -901,4 +907,232 @@ func TestTheSameNameLentBesideItself(t *testing.T) {
 		}
 	}
 	bt.counts(0, 3, 0)
+}
+
+// A lending that only reads (RFC 0005, step 6): the seats are lent with
+// the bucket, and Lent says in the same answer that they change nothing
+// in it. Such a lending makes the book version 2, which an agent from
+// before does not read; a book without one is version 1, as it was.
+func TestALendingThatOnlyReads(t *testing.T) {
+	ctx := context.Background()
+	bt := newBookTest(t)
+	seats := bt.make(4)
+
+	// A book in which no lending only reads is version 1.
+	both, err := bt.b.Lend(ctx, "december", []string{"velero"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if both.ReadOnly {
+		t.Fatal("a lending that was not asked to read only says it does")
+	}
+	before := bt.file()
+	if !bytes.Contains(before, []byte(`"version": 1`)) || bytes.Contains(before, []byte("read_only")) {
+		t.Fatalf("a book in which no lending only reads is not version 1 as it was")
+	}
+
+	only, err := bt.b.LendReadOnly(ctx, "restore", []string{"velero", "restic"}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !only.ReadOnly || only.Again || len(only.Seats) != 2 || len(only.Texts) != 2 {
+		t.Fatalf("lent to read only: read only %v, again %v, %d seats and %d texts", only.ReadOnly, only.Again, len(only.Seats), len(only.Texts))
+	}
+	bt.counts(1, 3, 0)
+	if raw := bt.file(); !bytes.Contains(raw, []byte(`"version": 2`)) || bytes.Count(raw, []byte(`"read_only": true`)) != 2 {
+		t.Fatal("a book in which a lending only reads is not version 2, with the word on its two seats")
+	}
+	// The one answer says both.
+	if lent, ro := bt.b.Lent(seats[0].Device(), "velero"); !lent || ro {
+		t.Fatalf("the seat lent to read, write and delete: lent %v, read only %v", lent, ro)
+	}
+	for _, k := range only.Seats {
+		for _, bk := range []string{"velero", "restic"} {
+			if lent, ro := bt.b.Lent(k, bk); !lent || !ro {
+				t.Fatalf("a seat lent to read only, with %s: lent %v, read only %v", bk, lent, ro)
+			}
+		}
+		// A bucket it was not lent with: neither.
+		if lent, ro := bt.b.Lent(k, "other"); lent || ro {
+			t.Fatalf("a seat lent to read only, with a bucket it was not lent with: lent %v, read only %v", lent, ro)
+		}
+	}
+	if lent, ro := bt.b.Lent(seats[3].Device(), "velero"); lent || ro {
+		t.Fatal("a free seat is lent")
+	}
+	if ro := bt.b.ReadOnly(); len(ro) != 1 || !ro["restore"] {
+		t.Fatalf("the names lent to read only: %v", ro)
+	}
+	for _, st := range bt.b.List() {
+		if want := st.Name == "restore"; st.ReadOnly != want {
+			t.Fatalf("the list says of a seat lent to %q: read only %v", st.Name, st.ReadOnly)
+		}
+	}
+
+	// The same name again: the same seats, and nothing changes. Asked the
+	// other way, it is refused, and so is the first name to read only.
+	again, err := bt.b.LendReadOnly(ctx, "restore", []string{"restic", "velero"}, 0)
+	if err != nil || !again.Again || !again.ReadOnly || !sameKeys(again.Seats, only.Seats) {
+		t.Fatalf("the name again: %v", err)
+	}
+	if _, err := bt.b.Lend(ctx, "restore", []string{"restic", "velero"}, 0); err == nil || !strings.Contains(err.Error(), "to read only") {
+		t.Fatalf("a name lent to read only was lent again to change: %v", err)
+	}
+	if _, err := bt.b.LendReadOnly(ctx, "december", []string{"velero"}, 0); err == nil || !strings.Contains(err.Error(), "A lending is not changed") {
+		t.Fatalf("a name lent to change was lent again to read only: %v", err)
+	}
+	if lent, ro := bt.b.Lent(seats[0].Device(), "velero"); !lent || ro {
+		t.Fatal("a refused lending changed what the first seat may do")
+	}
+	// The log says how many and to read only, and names neither.
+	if said := bt.log.String(); !strings.Contains(said, "read_only=true") || strings.Contains(said, "restore") || strings.Contains(said, "velero") {
+		t.Fatal("the log of a lending that only reads")
+	}
+
+	// The book read again says the same.
+	v2 := bt.file()
+	bt.open()
+	if err := bt.b.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range only.Seats {
+		if lent, ro := bt.b.Lent(k, "restic"); !lent || !ro {
+			t.Fatal("the book read again lends the seat otherwise")
+		}
+	}
+	if lent, ro := bt.b.Lent(seats[0].Device(), "velero"); !lent || ro {
+		t.Fatal("the book read again lends the first seat otherwise")
+	}
+
+	// What version 2 is read as, strictly.
+	change := func(edit func(f map[string]any, seats []map[string]any)) []byte {
+		t.Helper()
+		var f map[string]any
+		if err := json.Unmarshal(v2, &f); err != nil {
+			t.Fatal(err)
+		}
+		var list []map[string]any
+		for _, s := range f["seats"].([]any) {
+			list = append(list, s.(map[string]any))
+		}
+		edit(f, list)
+		out, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// Seat 1 is lent to change, seats 2 and 3 to read only, seat 4 is free.
+	bad := map[string][]byte{
+		"version 1 with the word":       change(func(f map[string]any, _ []map[string]any) { f["version"] = 1 }),
+		"version 3":                     change(func(f map[string]any, _ []map[string]any) { f["version"] = 3 }),
+		"version 2 without the word":    change(func(_ map[string]any, s []map[string]any) { delete(s[1], "read_only"); delete(s[2], "read_only") }),
+		"version 2 with the word false": change(func(_ map[string]any, s []map[string]any) { s[1]["read_only"] = false; s[2]["read_only"] = false }),
+		"a free seat that only reads":   change(func(_ map[string]any, s []map[string]any) { s[3]["read_only"] = true }),
+		"the word that is no yes or no": change(func(_ map[string]any, s []map[string]any) { s[1]["read_only"] = "yes" }),
+		"another word in a seat":        change(func(_ map[string]any, s []map[string]any) { s[1]["write_only"] = true }),
+		"an ended seat that only reads": change(func(_ map[string]any, s []map[string]any) { delete(s[1], "seat"); s[1]["ended"] = s[1]["lent"] }),
+		"a free seat with the word only": change(func(_ map[string]any, s []map[string]any) {
+			delete(s[1], "read_only")
+			delete(s[2], "read_only")
+			s[3]["read_only"] = true
+		}),
+	}
+	for what, raw := range bad {
+		dir := t.TempDir()
+		if err := os.WriteFile(BookFile(dir), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b := Open(Config{Dir: dir, Self: bt.self, Log: quiet()})
+		b.SetBuckets(bt.s3)
+		if b.Err() == nil {
+			t.Errorf("%s: the book read", what)
+			continue
+		}
+		for _, s := range seats {
+			if lent, ro := b.Lent(s.Device(), "velero"); lent || ro {
+				t.Errorf("%s: a seat of a book that does not read is lent", what)
+			}
+		}
+		if len(b.ReadOnly()) != 0 {
+			t.Errorf("%s: a book that does not read names a lending", what)
+		}
+		if _, err := b.LendReadOnly(ctx, "january", []string{"velero"}, 1); err == nil {
+			t.Errorf("%s: a seat was lent", what)
+		}
+		if after, err := os.ReadFile(BookFile(dir)); err != nil || !bytes.Equal(after, raw) {
+			t.Errorf("%s: the file that does not read was written over", what)
+		}
+	}
+	// As it was written, and written again with its words in another
+	// order, it reads.
+	for what, raw := range map[string][]byte{"as it was written": v2, "written again": change(func(map[string]any, []map[string]any) {})} {
+		dir := t.TempDir()
+		if err := os.WriteFile(BookFile(dir), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Open(Config{Dir: dir, Self: bt.self, Log: quiet()}).Err(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+
+	// A bucket that is deleted is lent with no longer, to read as to
+	// change; the seats stay lent to read only, with the other.
+	if _, err := bt.b.Forget("velero"); err != nil {
+		t.Fatal(err)
+	}
+	if lent, ro := bt.b.Lent(only.Seats[0], "velero"); lent || ro {
+		t.Fatal("a deleted bucket is still lent to read")
+	}
+	if lent, ro := bt.b.Lent(only.Seats[0], "restic"); !lent || !ro {
+		t.Fatal("the other bucket of the lending is lent otherwise")
+	}
+
+	// Ended, the seats are lent with nothing, and nothing says any more
+	// what they were lent for: the book is version 1 again, which an
+	// agent from before reads, and in which those seats are ended.
+	ended, err := bt.b.End("restore")
+	if err != nil || !sameKeys(ended, only.Seats) {
+		t.Fatalf("ending the lending that only reads: %v", err)
+	}
+	for _, k := range only.Seats {
+		if lent, ro := bt.b.Lent(k, "restic"); lent || ro {
+			t.Fatal("an ended seat is lent")
+		}
+	}
+	if raw := bt.file(); !bytes.Contains(raw, []byte(`"version": 1`)) || bytes.Contains(raw, []byte("read_only")) {
+		t.Fatal("the book is not version 1 again once no lending only reads")
+	}
+	if len(bt.b.ReadOnly()) != 0 {
+		t.Fatal("an ended lending is named as one that only reads")
+	}
+	// The name is free for other seats, to read only too: what is never
+	// lent again is the seats that were ended.
+	if _, err := bt.b.LendReadOnly(ctx, "restore", []string{"restic"}, 1); err != nil {
+		t.Fatalf("the name again, for another seat: %v", err)
+	}
+	for _, k := range only.Seats {
+		if lent, _ := bt.b.Lent(k, "restic"); lent {
+			t.Fatal("an ended seat was lent again")
+		}
+	}
+
+	// A lending that was taken back, its bucket having gone in between,
+	// leaves nothing of the word.
+	bt2 := newBookTest(t)
+	bt2.make(1)
+	bt2.s3.answered = func(n int) {
+		if n == 0 {
+			bt2.s3.mu.Lock()
+			delete(bt2.s3.keeps, "velero")
+			bt2.s3.mu.Unlock()
+		}
+	}
+	if _, err := bt2.b.LendReadOnly(ctx, "january", []string{"velero"}, 1); err == nil {
+		t.Fatal("a seat was lent with a bucket that went while it was lent")
+	}
+	bt2.counts(1, 0, 0)
+	if raw := bt2.file(); bytes.Contains(raw, []byte("read_only")) || !bytes.Contains(raw, []byte(`"version": 1`)) {
+		t.Fatal("a lending taken back left its word in the book")
+	}
 }

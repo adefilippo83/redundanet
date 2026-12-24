@@ -281,7 +281,8 @@ func TestAServiceOnASeatIsHeldToItsKeeper(t *testing.T) {
 // lendsAll is a book that says every seat is lent with every bucket.
 type lendsAll struct{}
 
-func (lendsAll) Lent(identity.Key, string) bool                 { return true }
+func (lendsAll) Lent(identity.Key, string) (bool, bool)         { return true, false }
+func (lendsAll) ReadOnly() map[string]bool                      { return nil }
 func (lendsAll) Lendings() map[string]map[string][]identity.Key { return nil }
 func (lendsAll) Forget(string) ([]identity.Key, error)          { return nil, nil }
 
@@ -330,4 +331,98 @@ func between(s, a, b string) string {
 		return ""
 	}
 	return s[:j]
+}
+
+// A device on a seat that was lent to read only (RFC 0005, step 6): its
+// program reads and lists what the keeping device holds, and every
+// request that would change the bucket is answered AccessDenied, by the
+// keeping device, and changes nothing. A device on a seat lent to change
+// the same bucket stores beside it.
+func TestADeviceOnASeatThatOnlyReads(t *testing.T) {
+	ctx := context.Background()
+	n := newShareNet(t, nil)
+	k := newLender(t, n, nil)
+	k.must(k.do("PUT", "/lent", nil, nil, nil), 200)
+	k.put("lent", "kept", []byte("kept in lent"))
+	k.put("lent", "dir/small", []byte("small"))
+	up := k.must(k.do("POST", "/lent/parts", url.Values{"uploads": {""}}, nil, nil), 200)
+	id := between(string(up.Body), "<UploadId>", "</UploadId>")
+	if id == "" {
+		t.Fatalf("no upload id: %s", up.Body)
+	}
+	seats := k.seats(2)
+	if _, err := k.book.LendReadOnly(ctx, "restore", []string{"lent"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.book.Lend(ctx, "backup", []string{"lent"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	d, eng := n.onSeat(seats[0], k.key, "lent")
+	d.ready(ctx)
+	w, _ := n.onSeat(seats[1], k.key, "lent")
+	w.ready(ctx)
+
+	// It reads.
+	if got := d.get("lent", "kept"); string(got) != "kept in lent" {
+		t.Fatalf("read through a seat that only reads: %q", got)
+	}
+	d.must(d.do("HEAD", "/lent/dir/small", nil, nil, nil), 200)
+	d.must(d.do("HEAD", "/lent", nil, nil, nil), 200)
+	before := k.walk("lent", url.Values{})
+	if got := d.walk("lent", url.Values{}); got != before || !strings.Contains(got, "kept 12 ") {
+		t.Fatalf("the listing through a seat that only reads: %q, and the keeping device's: %q", got, before)
+	}
+	d.must(d.do("GET", "/lent", url.Values{"uploads": {""}}, nil, nil), 200)
+	d.must(d.do("GET", "/lent/parts", url.Values{"uploadId": {id}}, nil, nil), 200)
+
+	// It changes nothing: each request is answered AccessDenied.
+	denied := func(what string, rp reply) {
+		t.Helper()
+		if rp.Status != 403 || !strings.Contains(string(rp.Body), "AccessDenied") || !strings.Contains(string(rp.Body), "lent to read") {
+			t.Errorf("%s through a seat that only reads: %d %s", what, rp.Status, rp.Body)
+		}
+	}
+	big := bytes.Repeat([]byte("an object a seat that only reads sends. "), 200)
+	denied("an object", d.do("PUT", "/lent/new", nil, nil, big))
+	denied("an object over one that is there", d.do("PUT", "/lent/kept", nil, nil, []byte("other")))
+	denied("a folder", d.do("PUT", "/lent/folder/", nil, nil, nil))
+	denied("a deletion", d.do("DELETE", "/lent/kept", nil, nil, nil))
+	denied("a copy", d.do("PUT", "/lent/copy", nil, map[string]string{"X-Amz-Copy-Source": "/lent/kept"}, nil))
+	denied("an upload begun", d.do("POST", "/lent/more", url.Values{"uploads": {""}}, nil, nil))
+	denied("a part of the keeping device's upload", d.do("PUT", "/lent/parts", url.Values{"uploadId": {id}, "partNumber": {"1"}}, nil, []byte("a part")))
+	denied("the keeping device's upload given up", d.do("DELETE", "/lent/parts", url.Values{"uploadId": {id}}, nil, nil))
+	// Several deletions in one request: each is answered for itself.
+	rp := d.do("POST", "/lent", url.Values{"delete": {""}}, nil, []byte("<Delete><Object><Key>kept</Key></Object><Object><Key>dir/small</Key></Object></Delete>"))
+	if rp.Status == 200 && (!strings.Contains(string(rp.Body), "AccessDenied") || strings.Contains(string(rp.Body), "<Deleted>")) {
+		t.Errorf("several deletions through a seat that only reads: %d %s", rp.Status, rp.Body)
+	} else if rp.Status != 200 && rp.Status != 403 {
+		t.Errorf("several deletions through a seat that only reads: %d %s", rp.Status, rp.Body)
+	}
+	// It makes no bucket, as no seat does.
+	if rp := d.do("PUT", "/other", nil, nil, nil); rp.Status != 403 {
+		t.Errorf("a bucket made through a seat that only reads: %d", rp.Status)
+	}
+	if got := k.walk("lent", url.Values{}); got != before {
+		t.Fatalf("the bucket after what a seat that only reads asked: %q, and before: %q", got, before)
+	}
+	// The keeping device's upload is as it was.
+	k.must(k.do("GET", "/lent/parts", url.Values{"uploadId": {id}}, nil, nil), 200)
+	if eng.asked.Load() != 0 {
+		t.Fatalf("a device on a seat asked %d times for a root or for what a seat keeps none of", eng.asked.Load())
+	}
+
+	// The seat lent to change stores beside it, and the other reads it.
+	w.put("lent", "from-seat", big)
+	if got := d.get("lent", "from-seat"); !bytes.Equal(got, big) {
+		t.Fatal("a seat that only reads does not read what another seat stored")
+	}
+
+	// Ended: its program is refused what it read.
+	if _, err := k.book.End("restore"); err != nil {
+		t.Fatal(err)
+	}
+	if rp := d.do("GET", "/lent/kept", nil, nil, nil); rp.Status == 200 {
+		t.Fatal("a seat that only read still reads after it was ended")
+	}
+	w.must(w.do("HEAD", "/lent/kept", nil, nil, nil), 200)
 }

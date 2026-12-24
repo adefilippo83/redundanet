@@ -33,7 +33,15 @@ import (
 // member, so seats that are ended in turn are far fewer than this.
 const MaxSeats = 1024
 
-const bookVersion = 1
+// The versions of the book. A book in which no lending only reads is
+// version 1, byte for byte what it was before a lending could: an agent
+// from before reads it. One in which a lending only reads is version 2,
+// which such an agent does not read, and so lends nothing: it would have
+// answered that seat's changes.
+const (
+	bookVersion = 1
+	bookReads   = 2
+)
 
 // BookFile is where the book is kept.
 func BookFile(dir string) string { return filepath.Join(dir, "seats.json") }
@@ -61,8 +69,12 @@ type Config struct {
 	// Guard, when set, says why this device lends no seat: see `seats
 	// lend` in RFC 0005, "Older agents".
 	Guard func() error
-	Log   *slog.Logger
-	Now   func() time.Time
+	// GuardReadOnly, when set, says why this device lends no seat to
+	// read only: a lending that only reads makes the book version 2,
+	// which an agent from before does not read.
+	GuardReadOnly func() error
+	Log           *slog.Logger
+	Now           func() time.Time
 }
 
 // States of a seat, as Status gives them.
@@ -79,9 +91,12 @@ type Status struct {
 	State   string
 	Name    string
 	Buckets []string
-	Made    time.Time
-	Lent    time.Time
-	Ended   time.Time
+	// ReadOnly says the seat was lent to read its buckets, and changes
+	// nothing in them.
+	ReadOnly bool
+	Made     time.Time
+	Lent     time.Time
+	Ended    time.Time
 }
 
 // Lending is what Lend answers: the seats of a name, each with its text.
@@ -90,6 +105,8 @@ type Lending struct {
 	Buckets []string
 	Seats   []identity.Key
 	Texts   []string
+	// ReadOnly says the seats read the buckets and change nothing in them.
+	ReadOnly bool
 	// Again says the name was lent before, and these are the same seats.
 	Again bool
 }
@@ -107,8 +124,11 @@ type entry struct {
 	Seat    string    `json:"seat,omitempty"`
 	Name    string    `json:"name,omitempty"`
 	Buckets []string  `json:"buckets,omitempty"`
-	Lent    time.Time `json:"lent,omitzero"`
-	Ended   time.Time `json:"ended,omitzero"`
+	// ReadOnly is version 2's: the seat was lent to read its buckets, and
+	// the device answers it no change. Only a seat that is lent has it.
+	ReadOnly bool      `json:"read_only,omitempty"`
+	Lent     time.Time `json:"lent,omitzero"`
+	Ended    time.Time `json:"ended,omitzero"`
 
 	key identity.Key
 }
@@ -208,17 +228,25 @@ func load(dir string, self Self) ([]*entry, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, unread("there is more after it")
 	}
-	if f.Version != bookVersion {
-		return nil, unread(fmt.Sprintf("version %d, and this agent reads version %d", f.Version, bookVersion))
+	if f.Version != bookVersion && f.Version != bookReads {
+		return nil, unread(fmt.Sprintf("version %d, and this agent reads versions %d and %d", f.Version, bookVersion, bookReads))
 	}
 	if len(f.Seats) > MaxSeats {
 		return nil, unread("too many seats")
 	}
 	seen := map[identity.Key]bool{}
+	reads := false
 	for i, e := range f.Seats {
 		n := fmt.Sprintf("seat %d", i+1)
 		if e == nil {
 			return nil, unread(n)
+		}
+		if e.ReadOnly {
+			// Version 2's, and of a seat that is lent.
+			if f.Version != bookReads || e.state() != Lent {
+				return nil, unread(n)
+			}
+			reads = true
 		}
 		k, err := identity.ParseKey(e.Device)
 		if err != nil || k.IsZero() || k.String() != e.Device || seen[k] || e.Made.IsZero() {
@@ -263,6 +291,11 @@ func load(dir string, self Self) ([]*entry, error) {
 			return nil, unread(n)
 		}
 	}
+	if f.Version == bookReads && !reads {
+		// The agent writes version 2 for a lending that only reads, and
+		// for nothing else.
+		return nil, unread("version 2 without a lending that only reads")
+	}
 	return f.Seats, nil
 }
 
@@ -288,7 +321,13 @@ func (b *Book) save(seats []*entry) error {
 	if b.unread != "" {
 		return errors.New(b.unread)
 	}
-	raw, err := json.MarshalIndent(bookFile{Version: bookVersion, Seats: seats}, "", "  ")
+	version := bookVersion
+	for _, e := range seats {
+		if e.ReadOnly {
+			version = bookReads
+		}
+	}
+	raw, err := json.MarshalIndent(bookFile{Version: version, Seats: seats}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -349,7 +388,7 @@ func (b *Book) List() []Status {
 	defer b.mu.RUnlock()
 	out := make([]Status, 0, len(b.seats))
 	for _, e := range b.seats {
-		out = append(out, Status{Device: e.key, State: e.state(), Name: e.Name, Buckets: append([]string(nil), e.Buckets...), Made: e.Made, Lent: e.Lent, Ended: e.Ended})
+		out = append(out, Status{Device: e.key, State: e.state(), Name: e.Name, Buckets: append([]string(nil), e.Buckets...), ReadOnly: e.ReadOnly, Made: e.Made, Lent: e.Lent, Ended: e.Ended})
 	}
 	return out
 }
@@ -433,7 +472,8 @@ func sameBuckets(a, b []string) bool {
 // Lend lends free seats under a name, with buckets this device keeps:
 // count of them, or one when count is 0. The same name again answers the
 // same seats, and changes nothing: asked then with other buckets or
-// another count, it is refused. When too few are free none is lent.
+// another count, or to read only, it is refused. When too few are free
+// none is lent.
 //
 // The device is asked whether it keeps each bucket before the lending is
 // written, for the sake of what is said, and again once it is written,
@@ -441,7 +481,19 @@ func sameBuckets(a, b []string) bool {
 // lending, there being none yet, and the lending is then taken back.
 // One deleted afterwards forgets it (Forget).
 func (b *Book) Lend(ctx context.Context, name string, buckets []string, count int) (*Lending, error) {
-	out, err := b.lend(ctx, name, buckets, count)
+	return b.lending(ctx, name, buckets, count, false)
+}
+
+// LendReadOnly is Lend for seats that read the buckets and are answered
+// no change in them: for what only restores. A name that is lent to
+// read, write and delete is not lent again to read only, nor the other
+// way.
+func (b *Book) LendReadOnly(ctx context.Context, name string, buckets []string, count int) (*Lending, error) {
+	return b.lending(ctx, name, buckets, count, true)
+}
+
+func (b *Book) lending(ctx context.Context, name string, buckets []string, count int, readOnly bool) (*Lending, error) {
+	out, err := b.lend(ctx, name, buckets, count, readOnly)
 	if err != nil || out.Again {
 		return out, err
 	}
@@ -458,7 +510,7 @@ func (b *Book) Lend(ctx context.Context, name string, buckets []string, count in
 		}
 		return nil, fmt.Errorf("%s: %w. None was lent", bk, kerr)
 	}
-	b.log.Info("seats were lent", "count", len(out.Seats), "buckets", len(out.Buckets), "seats", shorts(out.Seats))
+	b.log.Info("seats were lent", "count", len(out.Seats), "buckets", len(out.Buckets), "read_only", out.ReadOnly, "seats", shorts(out.Seats))
 	return out, nil
 }
 
@@ -474,14 +526,14 @@ func (b *Book) takeBack(name string, seats []identity.Key) error {
 	next := b.copyAll()
 	for _, e := range next {
 		if e.Name == name && e.state() == Lent && mine[e.key] {
-			e.Name, e.Buckets, e.Lent = "", nil, time.Time{}
+			e.Name, e.Buckets, e.ReadOnly, e.Lent = "", nil, false, time.Time{}
 		}
 	}
 	return b.save(next)
 }
 
 // lend is Lend up to the lending being written.
-func (b *Book) lend(ctx context.Context, name string, buckets []string, count int) (*Lending, error) {
+func (b *Book) lend(ctx context.Context, name string, buckets []string, count int, readOnly bool) (*Lending, error) {
 	if !lendName.MatchString(name) {
 		return nil, errors.New(badName)
 	}
@@ -507,10 +559,16 @@ func (b *Book) lend(ctx context.Context, name string, buckets []string, count in
 	// The name as it is lent now, if it is: the same seats, and nothing
 	// changes.
 	again := func() (*Lending, error) {
-		out := &Lending{Name: name, Buckets: buckets, Again: true}
+		out := &Lending{Name: name, Buckets: buckets, ReadOnly: readOnly, Again: true}
 		for _, e := range b.seats {
 			if e.Name != name || e.state() != Lent {
 				continue
+			}
+			if e.ReadOnly != readOnly {
+				if e.ReadOnly {
+					return nil, fmt.Errorf("%s is lent already, to read only. A lending is not changed: lend under another name, and end this one when its seats are no longer used", name)
+				}
+				return nil, fmt.Errorf("%s is lent already, to read, write and delete. A lending is not changed: lend under another name with --read-only, and end this one when its seats are no longer used", name)
 			}
 			if len(e.Buckets) == 0 {
 				return nil, fmt.Errorf("%s is lent already, and the bucket it was lent with was deleted. A lending is not changed: lend under another name, and end this one", name)
@@ -556,6 +614,11 @@ func (b *Book) lend(ctx context.Context, name string, buckets []string, count in
 			return nil, err
 		}
 	}
+	if readOnly && b.cfg.GuardReadOnly != nil {
+		if err := b.cfg.GuardReadOnly(); err != nil {
+			return nil, err
+		}
+	}
 	if s3 == nil {
 		return nil, errors.New("this device has no S3 interface, and so keeps no bucket to lend a seat with")
 	}
@@ -574,7 +637,7 @@ func (b *Book) lend(ctx context.Context, name string, buckets []string, count in
 	if out, err := again(); out != nil || err != nil {
 		return out, err
 	}
-	out = &Lending{Name: name, Buckets: buckets}
+	out = &Lending{Name: name, Buckets: buckets, ReadOnly: readOnly}
 	next := b.copyAll()
 	now := b.cfg.Now().UTC().Truncate(time.Second)
 	free := 0
@@ -586,7 +649,7 @@ func (b *Book) lend(ctx context.Context, name string, buckets []string, count in
 		if len(out.Seats) == want {
 			continue
 		}
-		e.Name, e.Buckets, e.Lent = name, append([]string(nil), buckets...), now
+		e.Name, e.Buckets, e.ReadOnly, e.Lent = name, append([]string(nil), buckets...), readOnly, now
 		out.Seats = append(out.Seats, e.key)
 		out.Texts = append(out.Texts, e.Seat)
 	}
@@ -623,7 +686,9 @@ func (b *Book) End(name string) ([]identity.Key, error) {
 			was = true
 			continue
 		}
-		e.Ended, e.Seat = now, ""
+		// An ended seat is answered nothing, to read or to change: what
+		// it was lent for is no longer said.
+		e.Ended, e.Seat, e.ReadOnly = now, "", false
 		ended = append(ended, e.key)
 	}
 	if len(ended) == 0 {
@@ -705,29 +770,48 @@ func (b *Book) Revoked(seats []identity.Key) (int, error) {
 
 // Lent reports whether a seat is lent with a bucket: a seat of this book
 // that is lent now, and with that bucket. It is the one place that says
-// so. A seat that was ended, one of another device's book and one the
-// file of which did not read are lent with nothing.
-func (b *Book) Lent(seat identity.Key, bucket string) bool {
+// so, and it says in the same breath whether the seat was lent to read
+// only: the two are one answer, so that no seat is found lent by one
+// question and free to change by another. A seat that was ended, one of
+// another device's book and one the file of which did not read are lent
+// with nothing.
+func (b *Book) Lent(seat identity.Key, bucket string) (lent, readOnly bool) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.unread != "" {
-		return false
+		return false, false
 	}
 	for _, e := range b.seats {
 		if e.key != seat {
 			continue
 		}
 		if e.state() != Lent {
-			return false
+			return false, false
 		}
 		for _, bk := range e.Buckets {
 			if bk == bucket {
-				return true
+				return true, e.ReadOnly
 			}
 		}
-		return false
+		return false, false
 	}
-	return false
+	return false, false
+}
+
+// ReadOnly is the names seats are lent under now to read only.
+func (b *Book) ReadOnly() map[string]bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := map[string]bool{}
+	if b.unread != "" {
+		return out
+	}
+	for _, e := range b.seats {
+		if e.state() == Lent && e.ReadOnly {
+			out[e.Name] = true
+		}
+	}
+	return out
 }
 
 // Lendings is the seats that are lent now: by bucket, then by the name

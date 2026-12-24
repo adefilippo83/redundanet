@@ -136,6 +136,7 @@ func TestTheSeatsAreTheCommandLines(t *testing.T) {
 		{"POST", "/api/seats/add", `{"texts":["` + texts[2] + `"]}`},
 		{"POST", "/api/seats/lend", `{"name":"january","buckets":["velero"]}`},
 		{"POST", "/api/seats/lend", `{"name":"february","buckets":["velero"],"count":1}`},
+		{"POST", "/api/seats/lend-read-only", `{"name":"february","buckets":["velero"],"count":1}`},
 		{"POST", "/api/seats/end", `{"name":"january"}`},
 		{"POST", "/api/seats/revoked", `{"seats":["` + list.Seats[0].Device + `"]}`},
 	} {
@@ -148,7 +149,7 @@ func TestTheSeatsAreTheCommandLines(t *testing.T) {
 		}
 	}
 	// Nobody at all is refused the same way, and learns as little.
-	for _, path := range []string{"/api/seats", "/api/seats/lend"} {
+	for _, path := range []string{"/api/seats", "/api/seats/lend", "/api/seats/lend-read-only"} {
 		method := "POST"
 		if path == "/api/seats" {
 			method = "GET"
@@ -221,5 +222,101 @@ func TestTheServerStartsWithAllOfItsRuntime(t *testing.T) {
 	}
 	if list, err := NewClient(srv.Addr(), token).Seats(ctx); err != nil || len(list.Seats) != 0 {
 		t.Fatalf("the seats of a server started with its runtime: %v", err)
+	}
+}
+
+// Seats lent to read only (RFC 0005, step 6) are asked for with a request
+// of their own, which an agent from before does not have: such an agent
+// lends nothing, where a word in the body of the other request would
+// have had it lend the seats to read, write and delete.
+func TestSeatsAreLentToReadOnlyByARequestOfItsOwn(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	var seed identity.Seed
+	seed[0] = 78
+	dev, err := identity.NewDeviceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logged := &bytes.Buffer{}
+	book := seat.Open(seat.Config{Dir: t.TempDir(), Self: seat.Self{Network: "testnet", Member: seed.MemberKey(), Device: dev.ID()}, Log: slog.New(slog.NewTextHandler(logged, nil))})
+	book.SetBuckets(lends{})
+	h.srv.Attach(Runtime{Snapshot: h.srv.rt().Snapshot, Seats: book, Logs: h.srv.rt().Logs})
+	c := NewClient(h.srv.Addr(), h.token)
+	var texts []string
+	for i := 0; i < 3; i++ {
+		s, err := seat.Make(seed, "testnet", dev.ID(), uint64(i+1), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		txt, err := s.Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts = append(texts, txt)
+	}
+	if err := c.SeatsAdd(ctx, texts); err != nil {
+		t.Fatal(err)
+	}
+
+	only, err := c.SeatsLendReadOnly(ctx, "restore", []string{"velero"}, 1)
+	if err != nil || !only.ReadOnly || only.Again || len(only.Texts) != 1 || only.Texts[0] != texts[0] {
+		t.Fatalf("lent to read only through the API: %v", err)
+	}
+	first, _ := identity.ParseKey(only.Seats[0])
+	if lent, ro := book.Lent(first, "velero"); !lent || !ro {
+		t.Fatalf("the book after a lending to read only: lent %v, read only %v", lent, ro)
+	}
+	both, err := c.SeatsLend(ctx, "backup", []string{"velero"}, 1)
+	if err != nil || both.ReadOnly {
+		t.Fatalf("lent to change through the API: %v", err)
+	}
+	list, err := c.Seats(ctx)
+	if err != nil || len(list.Seats) != 3 || !list.Seats[0].ReadOnly || list.Seats[1].ReadOnly || list.Seats[2].ReadOnly {
+		t.Fatalf("the list through the API: %+v, %v", list, err)
+	}
+	// The same name again, each its own way, and neither the other way.
+	if again, err := c.SeatsLendReadOnly(ctx, "restore", []string{"velero"}, 0); err != nil || !again.Again || !again.ReadOnly {
+		t.Fatalf("the name again: %v", err)
+	}
+	if _, err := c.SeatsLend(ctx, "restore", []string{"velero"}, 0); err == nil || !strings.Contains(err.Error(), "to read only") {
+		t.Fatalf("a name lent to read only, asked for to change: %v", err)
+	}
+	if _, err := c.SeatsLendReadOnly(ctx, "backup", []string{"velero"}, 0); err == nil || !strings.Contains(err.Error(), "A lending is not changed") {
+		t.Fatalf("a name lent to change, asked for to read only: %v", err)
+	}
+	if f, l, e := book.Count(); f != 1 || l != 2 || e != 0 {
+		t.Fatalf("the book: %d free, %d lent, %d ended", f, l, e)
+	}
+
+	// An agent from before has no such request. What this one answers
+	// to a request it does not have is what that one answers to this:
+	// not OK, and known for what it is.
+	err = c.doJSON(ctx, http.MethodPost, "/api/seats/lend-as-no-agent-does", map[string]any{"name": "march", "buckets": []string{"velero"}}, nil)
+	if err == nil || !unknown(err) {
+		t.Fatalf("a request the agent does not have: %v", err)
+	}
+	// What is refused for another reason is not taken for that.
+	if _, err := c.SeatsLendReadOnly(ctx, "march", []string{"elsewhere"}, 1); err == nil || unknown(err) || strings.Contains(err.Error(), "older") {
+		t.Fatalf("a lending refused for its bucket: %v", err)
+	}
+	if _, err := c.SeatsLendReadOnly(ctx, "march", []string{"velero"}, 2); err == nil || unknown(err) || strings.Contains(err.Error(), "older") {
+		t.Fatalf("a lending refused for its count: %v", err)
+	}
+	for _, e := range []error{&refused{status: http.StatusBadRequest}, &refused{status: http.StatusForbidden}, &refused{status: http.StatusNotImplemented}, errors.New("404")} {
+		if unknown(e) {
+			t.Errorf("%v is taken for a request the agent does not have", e)
+		}
+	}
+	for _, e := range []error{&refused{status: http.StatusNotFound}, &refused{status: http.StatusMethodNotAllowed}} {
+		if !unknown(e) {
+			t.Errorf("status %d is not taken for a request the agent does not have", e.(*refused).status)
+		}
+	}
+	if f, l, e := book.Count(); f != 1 || l != 2 || e != 0 {
+		t.Fatalf("after what was refused: %d free, %d lent, %d ended", f, l, e)
+	}
+	if strings.Contains(logged.String(), "rn3:seat:") || strings.Contains(logged.String(), "restore") || strings.Contains(logged.String(), "velero") {
+		t.Fatal("the log holds a seat's text, a lending's name or a bucket's")
 	}
 }
