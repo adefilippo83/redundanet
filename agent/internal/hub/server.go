@@ -47,7 +47,9 @@ type Config struct {
 	// delivered, verified; the hub's membership keeps it and answers
 	// whether it was new, and only a new one is passed on to the other
 	// devices. Revocations is what a device that connects is sent, so one
-	// that was offline learns what it missed.
+	// that was offline learns what it missed. A revocation that changed
+	// the allow policy is followed by Recheck, which is the caller's to
+	// call.
 	OnRevocation func(peer identity.Peer, r *identity.SignedRevocation) bool
 	Revocations  func() []*identity.SignedRevocation
 	// Statements says which kinds of signed statements this hub takes
@@ -206,6 +208,29 @@ func (s *Server) Close() error {
 	// self-update's candidate binds the same port right after.
 	_ = s.udp.Close()
 	return err
+}
+
+// Recheck runs the allow policy over every connected device again and
+// closes the channel of each it no longer admits. Whoever runs the hub
+// calls it when the policy changed: when a newly signed manifest is
+// applied, and when a revocation it had not seen arrives. A device is held
+// to the policy when it makes a channel, and without this a channel that
+// was up would stay up, connected and relayed for, for as long as the
+// device kept it. An endpoint does the same for its sessions
+// (transport.Endpoint.Recheck).
+func (s *Server) Recheck() {
+	s.mu.Lock()
+	clients := make([]*client, 0, len(s.clients))
+	for _, c := range s.clients {
+		clients = append(clients, c)
+	}
+	s.mu.Unlock()
+	for _, c := range clients {
+		if err := s.cfg.Allow(c.peer); err != nil {
+			s.log.Info("device no longer admitted", "device", c.peer.Device.Short(), "err", err)
+			c.close()
+		}
+	}
 }
 
 // UDPAddr is the QUIC listener's address.

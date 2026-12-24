@@ -677,7 +677,11 @@ device": the agent applies the member's signed record, delivers it to every
 storage server over the storage protocol (`revoke`) and to every hub over
 the channel; a hub keeps it, sends it to every connected device at once and
 to each device that connects later, so a server that was offline learns it
-on its next connection. `membership.AddRevocation` keeps one record per
+on its next connection. A hub then holds every channel it has to its policy
+again and closes the channel of a device it no longer admits
+(`Server.Recheck` in `internal/hub`), and does the same when it applies a
+new manifest, as a device does for its sessions (`Endpoint.Recheck`): a
+revoked device, a seat among them, does not keep a channel it made before. `membership.AddRevocation` keeps one record per
 certificate (member, device, serial; the earliest date wins), only for a
 member the manifest lists as active or leaving, at most 256 per member; a
 record of a member not listed waits in memory (at most 64) for a manifest

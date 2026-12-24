@@ -502,7 +502,9 @@ What the exit found:
   half minutes later. A hub holds a certificate to the revocations when a
   channel is made, and closes none that is open; a device and a storage
   server close theirs. Nothing is given to a seat through a hub but a
-  relay to devices that refuse it. Not changed here.
+  relay to devices that refuse it. Not changed in the release the exit
+  ran with. From 3.0.86 a hub closes the channel of a device it no longer
+  admits, when a revocation arrives and when it applies a new revision.
 - **A kill that came late.** With volumes this small the trial's first
   kill of Velero's program came when the program was done, and killed
   nothing: it waited for Velero to say that bytes had moved. The kills

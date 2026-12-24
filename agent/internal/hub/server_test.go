@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -178,5 +179,78 @@ func TestOnlyANewRevocationIsPassedOn(t *testing.T) {
 	}
 	if rv.Revocation.Serial != newSerial {
 		t.Fatalf("the record the membership did not take was passed on (serial %d)", rv.Revocation.Serial)
+	}
+}
+
+// A hub closes the channel of a device its policy no longer admits when it
+// is asked to look again, as after a revocation or a new manifest, and
+// leaves every other channel as it was.
+func TestRecheckClosesTheChannelOfADeviceNoLongerAdmitted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	hubKey, hubID := testDevice(t, 100, identity.RoleHub)
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	var (
+		mu      sync.Mutex
+		refused = map[identity.Key]bool{}
+	)
+	allow := func(p identity.Peer) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if refused[p.Device] {
+			return errors.New("revoked")
+		}
+		return nil
+	}
+	s, err := Start(ctx, Config{Identity: hubID, Device: hubKey, Allow: allow, UDP: "127.0.0.1:0", TCP: "127.0.0.1:0", Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); _ = s.Close() })
+
+	goneKey, goneID := testDevice(t, 1, identity.RoleSeat)
+	gone := channel(t, s, hubKey, goneID)
+	staysKey, staysID := testDevice(t, 2, identity.RoleClient)
+	stays := channel(t, s, hubKey, staysID)
+	waitFor(t, 5*time.Second, "both devices on the hub", func() bool { return connected(s, goneKey) && connected(s, staysKey) })
+
+	// Nothing changed: looking again closes nothing.
+	s.Recheck()
+	if err := wire.NewWriter(gone).Frame(wire.FramePing, nil); err != nil {
+		t.Fatal(err)
+	}
+	until(t, gone, wire.FramePong)
+
+	mu.Lock()
+	refused[goneKey] = true
+	mu.Unlock()
+	s.Recheck()
+
+	// Its channel is closed by the hub: the next read ends, with no frame.
+	_ = gone.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if typ, _, err := wire.ReadFrame(gone); err == nil {
+		t.Fatalf("the hub sent frame %d on the channel of a device it no longer admits", typ)
+	} else if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
+		t.Fatal("the channel of a device the hub no longer admits stayed open")
+	}
+	waitFor(t, 5*time.Second, "the device to be gone from the hub", func() bool { return !connected(s, goneKey) })
+
+	// The other device is still there and still answered.
+	if !connected(s, staysKey) {
+		t.Fatal("a device the hub admits lost its channel")
+	}
+	if err := wire.NewWriter(stays).Frame(wire.FramePing, nil); err != nil {
+		t.Fatal(err)
+	}
+	until(t, stays, wire.FramePong)
+
+	// And the hub refuses it a new one.
+	if conn, err := tls.Dial("tcp", s.TCPAddr().String(), goneID.ClientConfig(hubKey, func(identity.Peer) error { return nil })); err == nil {
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_ = wire.NewWriter(conn).Message(wire.FrameHello, wire.Hello{})
+		typ, _, err := wire.ReadFrame(conn)
+		_ = conn.Close()
+		if err == nil {
+			t.Fatalf("a device the hub no longer admits was welcomed again (frame %d)", typ)
+		}
 	}
 }
