@@ -1,0 +1,93 @@
+# The cluster adds the agent to the pods Velero makes as it goes: the ones
+# that move a volume's files, and the ones of its upkeep.
+#
+#   kubectl apply -f policy.yaml
+#
+# It needs Kubernetes 1.36, and a Velero whose node agent and server were
+# given the place of the S3 key file (node-agent.yaml, and seat.yaml or
+# sidecar.yaml). docs/kubernetes.md has the whole install.
+#
+# To each such pod it adds the agent as a container that starts before
+# the program and stays, a volume for the device that ends with the pod,
+# the label by which the pod is handed a seat (seats.yaml), and the label
+# by which Velero leaves a pod out of its backups: the folder of a device
+# is no backup's. The agent
+# has no identity when it starts: the program starts when the agent has
+# taken its seat and attached to the bucket, which is when `redundanet s3
+# ready` says so.
+#
+# What is yours to change, in the agent's container below:
+# - "velero" after "--s3-attach": the bucket, as Velero was installed;
+# - the image, which is the agent's of the release these files are from;
+# - 1002 and 1001: the user and group of Velero's image (Velero 1.19);
+# - for a network that is not the one built into the agent, "--join" and
+#   its descriptor at the head of the arguments;
+# - the namespace at the end of this file, when Velero's is another.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: redundanet-velero-seat
+spec:
+  # A pod that cannot be given its agent is not made: Velero then says
+  # that the pod failed, and not that its S3 address does not answer.
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods"]}
+  matchConditions:
+  - name: a-pod-velero-makes
+    expression: >-
+      has(object.metadata.labels) && object.metadata.labels.exists(k,
+        k == 'velero.io/pod-volume-backup' || k == 'velero.io/pod-volume-restore' ||
+        k == 'velero.io/data-upload' || k == 'velero.io/data-download' || k == 'velero.io/repo-name')
+  - name: it-has-no-container-before-its-program
+    expression: "!has(object.spec.initContainers)"
+  # Velero copies the volumes of its node agent or of its server into the
+  # pod: this one is there when they were patched.
+  - name: its-program-is-given-the-key-files-place
+    expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'redundanet-s3')"
+  mutations:
+  - patchType: JSONPatch
+    jsonPatch:
+      expression: >-
+        [
+          JSONPatch{op: "add", path: "/spec/initContainers", value: [
+            Object.spec.initContainers{
+              name: "redundanet",
+              image: "ghcr.io/adefilippo83/redundanet:3.0.85",
+              restartPolicy: "Always",
+              args: ["--no-update", "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", "velero"],
+              startupProbe: Object.spec.initContainers.startupProbe{
+                exec: Object.spec.initContainers.startupProbe.exec{command: ["/usr/local/bin/redundanet", "s3", "ready"]},
+                periodSeconds: 1, timeoutSeconds: 5, failureThreshold: 900
+              },
+              securityContext: Object.spec.initContainers.securityContext{
+                runAsUser: 1002, runAsGroup: 1001, runAsNonRoot: true,
+                allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                capabilities: Object.spec.initContainers.securityContext.capabilities{drop: ["ALL"]},
+                seccompProfile: Object.spec.initContainers.securityContext.seccompProfile{type: "RuntimeDefault"}
+              },
+              volumeMounts: [
+                Object.spec.initContainers.volumeMounts{name: "redundanet-pod-device", mountPath: "/data"},
+                Object.spec.initContainers.volumeMounts{name: "redundanet-s3", mountPath: "/rn"},
+                Object.spec.initContainers.volumeMounts{name: "redundanet-pod-none", mountPath: "/var/run/secrets/kubernetes.io/serviceaccount", readOnly: true}
+              ]
+            }
+          ]},
+          JSONPatch{op: "add", path: "/spec/volumes/-", value: Object.spec.volumes{name: "redundanet-pod-device", emptyDir: Object.spec.volumes.emptyDir{}}},
+          JSONPatch{op: "add", path: "/spec/volumes/-", value: Object.spec.volumes{name: "redundanet-pod-none", emptyDir: Object.spec.volumes.emptyDir{}}},
+          JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("redundanet.com/seat"), value: "wanted"},
+          JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("velero.io/exclude-from-backup"), value: "true"}
+        ]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: redundanet-velero-seat
+spec:
+  policyName: redundanet-velero-seat
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: velero

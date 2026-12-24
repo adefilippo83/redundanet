@@ -5,7 +5,7 @@ metadata:
   labels:
     {{- include "rb.labels" . | nindent 4 }}
 data:
-  {{- range $name := list "run.sh" "backup.sh" "objects.sh" "objects.jq" "restic" "backup" }}
+  {{- range $name := list "run.sh" "backup.sh" "objects.sh" "objects.jq" "own.jq" "restic" "backup" }}
   {{ $name }}: |
     {{- $.Files.Get (printf "files/%s" $name) | nindent 4 }}
   {{- end }}

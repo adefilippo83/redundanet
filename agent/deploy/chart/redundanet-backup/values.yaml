@@ -23,9 +23,17 @@ identity:
   # when the pod runs. Empty: the agent waits, and you give it its identity
   # through `kubectl exec` (the notes after the install say how).
   phraseSecret: ""
+  # In the phrase's place: a Secret of this namespace that holds one seat
+  # under the key "seat", as `redundanet seats lend` gives it on a device
+  # of yours. The pod then holds no key of yours and keeps no bucket: it
+  # stores to the bucket the seat was lent with, which the device that made
+  # the seat keeps, and which has to be backup.bucket. The Secret stays:
+  # the pod takes its seat from it at every start.
+  seatSecret: ""
 
 # The device's volume: its identity, its settings and its own copy of the
 # agent. It has to outlive the pod, and only the agent's container mounts it.
+# A pod on a seat has none: its folder ends with the pod.
 device:
   size: 1Gi
   storageClass: ""
@@ -34,7 +42,8 @@ device:
 
 backup:
   # The S3 bucket restic keeps its repository in. The device makes it at
-  # its first backup and keeps it.
+  # its first backup and keeps it. A pod on a seat makes none: this is the
+  # bucket its seat was lent with.
   bucket: cluster
   # A backup when the pod starts, and then one this long after the last one
   # ended: 30m, 6h, 1d.

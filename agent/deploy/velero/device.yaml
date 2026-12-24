@@ -6,6 +6,9 @@ kind: PersistentVolumeClaim
 metadata:
   name: redundanet-device
   namespace: velero
+  labels:
+    # In no backup of Velero's: the volume holds the member's keys.
+    velero.io/exclude-from-backup: "true"
 spec:
   accessModes: [ReadWriteOnce]
   resources:

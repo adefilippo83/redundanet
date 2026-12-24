@@ -54,6 +54,7 @@ reaches its bucket and takes its lock off the repository.
 | `selfUpdate` | `true` | `false`: the image decides the version (`--no-update`) |
 | `network.descriptor` | empty | another network than the one built into the agent |
 | `identity.phraseSecret` | empty | a Secret with the twelve words under the key `phrase`, read once |
+| `identity.seatSecret` | empty | in the phrase's place: a Secret with one seat under the key `seat`, read at every start (below) |
 | `device.size`, `device.storageClass` | `1Gi`, the cluster's default | the device's volume |
 | `device.existingClaim` | empty | a claim made by hand, in place of the chart's |
 | `backup.bucket` | `cluster` | the bucket restic keeps its repository in |
@@ -70,11 +71,35 @@ The claim of the device's volume is kept when the release is uninstalled
 (`helm.sh/resource-policy: keep`): a release installed again under the
 same name is the same device.
 
+## On a seat
+
+With `identity.seatSecret` the pod is no device of its own. It runs on a
+seat that a device of yours outside the cluster lent
+([docs/kubernetes.md](../../../../docs/kubernetes.md#a-seat-in-the-phrases-place)):
+it holds no key of the member, keeps no bucket, and stores to the bucket
+the seat was lent with, which is `backup.bucket`. What changes in the pod:
+
+- the agent is started with `--seat-file` and `--s3-attach`, and restic
+  starts when `redundanet s3 ready` says that the bucket answers;
+- the device's folder is an empty volume that ends with the pod, and the
+  chart makes no claim: `device.size` and `device.storageClass` are not
+  used, and `device.existingClaim` is refused;
+- the Secret is mounted in the agent's container alone, stays, and is
+  left out of the backup;
+- restic takes off only the locks it counts as stale itself, since the
+  bucket may be lent to more than this pod.
+
+The pod and the claim of a device's volume carry the label
+`velero.io/exclude-from-backup`: a Velero on the same cluster takes no
+folder of a device into its backups. Your own volumes are not touched by
+it: Velero backs them up from your own pods.
+
 ## The files
 
 `files/run.sh` is the schedule, `files/backup.sh` one backup,
-`files/objects.sh` reads the namespace's objects through the proxy, and
-`files/objects.jq` turns them into what `kubectl apply` takes back.
+`files/objects.sh` reads the namespace's objects through the proxy,
+`files/own.jq` leaves out the Secret the pod's identity came from, and
+`files/objects.jq` turns the rest into what `kubectl apply` takes back.
 `files/restic` and `files/backup` are the two commands the container has
 on its path. They are plain `sh` for the tools restic's image has
 (busybox, jq).

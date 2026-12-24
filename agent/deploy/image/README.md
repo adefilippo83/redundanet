@@ -204,8 +204,14 @@ the seat is logged.
 The program beside the agent names the bucket the seat was lent with
 (`--s3-attach`), and waits with `redundanet s3 ready` as it does beside
 any agent that attaches by itself. It makes no bucket: a seat keeps
-none. The chart in `../chart` does not hand seats out yet: it gives the
-pod the phrase.
+none.
+
+The chart in `../chart` does this for the pod that backs up a namespace
+(`identity.seatSecret`), and `../velero` for Velero's server and for the
+pods Velero makes, each of which is handed a seat of a pool
+([docs/kubernetes.md](../../../docs/kubernetes.md#a-seat-in-the-phrases-place)).
+`redundanet seats show` (from 3.0.85) says which device a seat is
+without taking it, which is how a pool is handed out.
 
 ## Another network
 
@@ -283,7 +289,9 @@ sha256sum redundanet    # and the same of the file in the release's archive
 - A storage device in a container has not been tried.
 - Access to the S3 interface from another pod: it listens on loopback,
   here as everywhere.
-- Several pods on one bucket without a person: a bucket is kept by one
-  device, and the others attach to it with `redundanet s3 attach`
-  ([s3.md](../../../docs/s3.md#a-bucket-shared-by-your-devices)).
+- Several pods on one bucket without a person, in general: a bucket is
+  kept by one device, and the others attach to it with `redundanet s3
+  attach` ([s3.md](../../../docs/s3.md#a-bucket-shared-by-your-devices))
+  or run on seats that something hands them, as `../velero` does for
+  Velero's pods and for no others.
 - Windows containers.

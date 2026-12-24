@@ -19,6 +19,7 @@ printf '%s\n' "$out" | grep -qE '^ +fsGroup:' && fail "a pod with fsGroup would 
 [ "$(printf '%s\n' "$out" | count '^ *restartPolicy: Always$')" = 2 ] || fail "the agent and kubectl are sidecar containers"
 printf '%s\n' "$out" | grep -q 'add: \[DAC_READ_SEARCH\]' || fail "restic reads and does nothing else"
 printf '%s\n' "$out" | grep -q 'image: "ghcr.io/adefilippo83/redundanet:3\.' || fail "the agent's image is the chart's appVersion"
+[ "$(printf '%s\n' "$out" | count 'velero.io/exclude-from-backup: "true"')" = 2 ] || fail "the pod and the device's claim are in no backup of Velero's"
 
 out=$(t --set backup.objects=false --set 'backup.volumes={data}')
 [ "$(printf '%s\n' "$out" | count '^kind:')" = 3 ] || fail "without objects there is no account, role or binding"
@@ -34,6 +35,26 @@ out=$(t --set identity.phraseSecret=p --set network.descriptor=rn3:net:x --set s
 for want in '- --join' '- "rn3:net:x"' '- --phrase-file' '- --no-update' 'claimName: mine' 'optional: true'; do
   printf '%s\n' "$out" | grep -qF -- "$want" || fail "missing from the pod: $want"
 done
+
+# A pod on a seat: no phrase, no claim, the bucket named at start, and
+# restic held back until the bucket answers.
+out=$(t --set identity.seatSecret=s --set backup.bucket=ns-web)
+[ "$(printf '%s\n' "$out" | count '^kind:')" = 5 ] || fail "a pod on a seat has no claim: five objects"
+[ "$(printf '%s\n' "$out" | count '^kind: PersistentVolumeClaim')" = 0 ] || fail "a pod on a seat has no claim"
+for want in '- --seat-file' '- /seat/seat' '- --s3-attach' '- "ns-web"' 'secret: {secretName: "s", optional: true}' \
+  'exec: {command: ["/usr/local/bin/redundanet", "s3", "ready"]}' '{name: SEAT_SECRET, value: "s"}' '{name: seat, mountPath: /seat, readOnly: true}'; do
+  printf '%s\n' "$out" | grep -qF -- "$want" || fail "missing from a pod on a seat: $want"
+done
+[ "$(printf '%s\n' "$out" | count '{name: seat, mountPath: /seat')" = 1 ] || fail "the seat is mounted in the agent's container alone"
+printf '%s\n' "$out" | grep -qF -- '--phrase-file' && fail "a pod on a seat is given no phrase"
+printf '%s\n' "$out" | grep -qE '^ +fsGroup:' && fail "a pod on a seat has no fsGroup either"
+printf '%s\n' "$out" | awk '/- name: device$/{getline; getline; getline; print}' | grep -q 'emptyDir' || fail "the folder of a pod on a seat ends with the pod"
+out=$(t)
+for not in '--seat-file' '--s3-attach' 'startupProbe' '/seat'; do
+  printf '%s\n' "$out" | grep -qF -- "$not" && fail "a pod from the phrase or a pairing has no $not"
+done
+if t --set identity.seatSecret=s --set identity.phraseSecret=p >/dev/null 2>&1; then fail "a seat and the phrase together are refused"; fi
+if t --set identity.seatSecret=s --set device.existingClaim=mine >/dev/null 2>&1; then fail "a seat and a claim together are refused"; fi
 
 if t --set backup.objects=false >/dev/null 2>&1; then fail "nothing to back up is refused"; fi
 t --set backup.objects=false --set restore=true >/dev/null || fail "a restore begins without the volumes"
@@ -108,5 +129,19 @@ got=$(jqf v1 ConfigMap <<'J'
 J
 )
 is "$got" "" "a list with no items"
+
+# own.jq: the Secret the pod's identity came from is in no backup.
+own() { jq -c --arg phrase "$1" --arg seat "$2" -f files/own.jq; }
+secrets='{"kind":"SecretList","items":[{"metadata":{"name":"db"}},{"metadata":{"name":"words"}},{"metadata":{"name":"chair"}}]}'
+is "$(own words "" <<<"$secrets")" '{"kind":"SecretList","items":[{"metadata":{"name":"db"}},{"metadata":{"name":"chair"}}]}' "own.jq, the phrase's Secret"
+is "$(own "" chair <<<"$secrets")" '{"kind":"SecretList","items":[{"metadata":{"name":"db"}},{"metadata":{"name":"words"}}]}' "own.jq, the seat's Secret"
+is "$(own "" "" <<<"$secrets")" "$secrets" "own.jq, neither"
+is "$(own db db <<<'{"kind":"ConfigMapList","items":[{"metadata":{"name":"db"}}]}')" '{"kind":"ConfigMapList","items":[{"metadata":{"name":"db"}}]}' "own.jq, another kind"
+
+# The scripts, for the lines that must stay. The objects are read through
+# own.jq with both names, and on a seat, whose bucket may be lent to more
+# than this pod, restic takes off only the locks it counts as stale.
+grep -qF -- '--arg phrase "$PHRASE_SECRET" --arg seat "$SEAT_SECRET" -f /scripts/own.jq' files/objects.sh || fail "objects.sh: the Secret the identity came from would be in the backup"
+grep -qF 'if [ -n "$SEAT_SECRET" ]; then restic unlock >/dev/null 2>&1; else restic unlock --remove-all >/dev/null 2>&1; fi' files/backup.sh || fail "backup.sh: on a seat, a lock that is not stale would be taken off"
 
 echo "chart: ok"

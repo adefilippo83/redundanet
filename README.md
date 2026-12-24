@@ -30,8 +30,9 @@ More in [docs/architecture.md](docs/architecture.md).
 A cluster can keep its backups on the network too, and come back from a member's twelve words when it is lost:
 
 - **A namespace, with its volumes.** A Helm chart runs the agent and restic in one pod, which stores the namespace's objects and the files of the volumes you name, on a schedule.
-- **The objects of a whole cluster, with Velero.** Velero keeps its backups in a bucket of the agent that runs beside its server.
-- **The way back.** On a new cluster the phrase makes a new device, which takes over the lost one's backups, and the restore runs.
+- **A whole cluster, with Velero.** Velero keeps its backups in a bucket of the network, through the agent that runs beside its server: the objects of the cluster and, from 3.0.85, the files of its volumes.
+- **Without the twelve words in the cluster**, from 3.0.85. A pod can run on a seat that a device of yours outside the cluster lends it. The seat opens one bucket and nothing else of yours, and is ended from that device.
+- **The way back.** On a new cluster the phrase makes a new device, which takes over the lost one's backups, and the restore runs. A cluster that held seats is lent new ones, and the phrase is not typed.
 
 What a pod stores is encrypted in the pod before it leaves it, as on a laptop, and no gateway stands in between. Both ways were tried on a test cluster, up to the loss of the whole cluster's state, and the page gives the way back as it was run: [docs/kubernetes.md](docs/kubernetes.md).
 

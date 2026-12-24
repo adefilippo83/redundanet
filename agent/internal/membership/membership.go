@@ -89,6 +89,11 @@ type Membership struct {
 	expired     bool
 	nudged      uint64 // the revision on disk that last brought a fetch forward; see newerOnDisk
 
+	// saving orders the writes of the revocation file, which all go
+	// through one file name on their way: see storeRevocations. It is
+	// taken before mu, never while mu is held.
+	saving sync.Mutex
+
 	// source is the hub the last fetch that gave the member list came
 	// from, when it was not the address this device was given; "" when
 	// it was, and before any.
@@ -370,6 +375,23 @@ func (m *Membership) hold(r *identity.SignedRevocation) {
 	m.held = append(m.held, r)
 }
 
+// storeRevocations writes the list of revocations as it is when the write
+// begins, one write at a time. Records arrive together: a member that
+// revokes several seats sends them at once, and each comes from every hub
+// and from the member's device. Each used to write its own copy of the
+// list through one file name, with nothing to order them: the write that
+// lost its file said that the record was not kept, and where an older
+// copy was written last the file lacked a record until the next one came.
+// The caller does not hold m.mu.
+func (m *Membership) storeRevocations() error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
+	m.mu.RLock()
+	revs := append([]*identity.SignedRevocation(nil), m.revocations...)
+	m.mu.RUnlock()
+	return saveRevocations(filepath.Join(m.cfg.DataDir, fileRevocations), revs)
+}
+
 // AddRevocation applies and persists a revocation, and reports whether it
 // changed the list: false for one already known, and for one whose member
 // the manifest does not list, which only waits.
@@ -395,10 +417,9 @@ func (m *Membership) AddRevocation(r *identity.SignedRevocation) (bool, error) {
 	if m.policy != nil {
 		m.policy.AddRevocation(r)
 	}
-	revs := append([]*identity.SignedRevocation(nil), m.revocations...)
 	man := m.manifest
 	m.mu.Unlock()
-	if err := saveRevocations(filepath.Join(m.cfg.DataDir, fileRevocations), revs); err != nil {
+	if err := m.storeRevocations(); err != nil {
 		return false, err
 	}
 	m.log.Info("revocation applied", "member", r.Revocation.Member.Short(), "device", r.Revocation.Device.Short())
@@ -757,7 +778,6 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 		}
 	}
 	m.held = stillHeld
-	revs := append([]*identity.SignedRevocation(nil), m.revocations...)
 	m.policy = manifest.NewPolicy(man, m.revocations)
 	if adopt {
 		m.trusted, m.quorum = ops, next.Quorum
@@ -768,7 +788,7 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 	m.seen = map[identity.Key]bool{}
 	m.mu.Unlock()
 	if len(promoted) > 0 {
-		if err := saveRevocations(filepath.Join(m.cfg.DataDir, fileRevocations), revs); err != nil {
+		if err := m.storeRevocations(); err != nil {
 			return err
 		}
 		for _, r := range promoted {

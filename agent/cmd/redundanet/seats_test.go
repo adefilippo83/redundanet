@@ -752,3 +752,122 @@ func TestTheAgentStartsItsAPIWithAllOfItsRuntime(t *testing.T) {
 		}
 	}
 }
+
+// show runs `seats show` with a text on its input.
+func show(t *testing.T, input string, args ...string) (string, error) {
+	t.Helper()
+	oldIn, oldOut := stdin, seatsOut
+	var out bytes.Buffer
+	stdin, seatsOut = bufio.NewReader(strings.NewReader(input)), &out
+	defer func() { stdin, seatsOut = oldIn, oldOut }()
+	err := runSeats(append([]string{"show"}, args...))
+	return out.String(), err
+}
+
+// `seats show` says which seats a file or the input holds: a line each,
+// in the order they were read, that begins with the device's key. It
+// needs no device and no agent, takes nothing, and prints nothing of a
+// text: whoever hands seats out goes by it.
+func TestSeatsShow(t *testing.T) {
+	seed := testPhrase(9)
+	first, a := lentSeat(t, seed, "testnet", 1)
+	second, b := lentSeat(t, seed, "testnet", 2)
+	third, c := lentSeat(t, testPhrase(10), "othernet", 3)
+	quiet := func(what, said string, err error) {
+		t.Helper()
+		all := said
+		if err != nil {
+			all += err.Error()
+		}
+		noSeatIn(t, what, all, a, b, c)
+	}
+	// No device is here: a data directory that is not there, with no
+	// agent behind it.
+	nowhere := filepath.Join(t.TempDir(), "no", "device")
+	lines := func(said string) []string {
+		t.Helper()
+		said = strings.TrimSuffix(said, "\n")
+		if said == "" {
+			return nil
+		}
+		return strings.Split(said, "\n")
+	}
+	want := func(what, said string, seats ...*seat.Seat) {
+		t.Helper()
+		got := lines(said)
+		if len(got) != len(seats) {
+			t.Fatalf("%s: %d lines for %d seats: %q", what, len(got), len(seats), said)
+		}
+		for i, s := range seats {
+			f := strings.Fields(got[i])
+			if len(f) != 6 || f[0] != s.Device().String() || f[1] != "network" || f[2] != s.Network() || f[3] != "made" || f[4] != "by" || f[5] != s.Keeper.String() {
+				t.Fatalf("%s, line %d: %q", what, i+1, got[i])
+			}
+		}
+	}
+
+	// From the input: in the order read, empty lines passed over, and a
+	// seat that is there twice said once.
+	said, err := show(t, "\n"+b+"\n\n"+a+"\n"+c+"\n"+b+"\n", "--data-dir", nowhere)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet("seats show", said, nil)
+	want("from the input", said, second, first, third)
+
+	// One line on the input is one line on the output: this is how a
+	// script learns the device a line is.
+	if said, err = show(t, a); err != nil {
+		t.Fatal(err)
+	}
+	want("one seat", said, first)
+
+	// From a file.
+	file := filepath.Join(t.TempDir(), "pool")
+	if err := os.WriteFile(file, []byte(a+"\n"+b+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if said, err = show(t, "", "--seat-file", file, "--data-dir", nowhere); err != nil {
+		t.Fatal(err)
+	}
+	quiet("seats show --seat-file", said, nil)
+	want("from a file", said, first, second)
+	// The file is as it was, and nothing was taken.
+	if raw, err := os.ReadFile(file); err != nil || string(raw) != a+"\n"+b+"\n" {
+		t.Fatalf("the file after seats show: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(nowhere)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("seats show made a data directory")
+	}
+
+	for what, input := range map[string]string{
+		"nothing":           "",
+		"empty lines":       "\n \n",
+		"a seat cut short":  a[:len(a)-20] + "\n",
+		"a phrase":          strings.Join(seed.Phrase(), " ") + "\n",
+		"a seat and a word": a + "\nmore\n",
+	} {
+		said, err := show(t, input)
+		if err == nil || said != "" {
+			t.Fatalf("seats show with %s on its input: %q, %v", what, said, err)
+		}
+		quiet("seats show with "+what, said, err)
+	}
+	// An error names the line by its number.
+	if _, err := show(t, a+"\n"+b[:len(b)-9]+"\n"); err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatalf("a second line that is cut: %v", err)
+	}
+	// Never from the command line, and a file that is not there says so.
+	if said, err := show(t, "", a); err == nil || !strings.Contains(err.Error(), "never from the command line") {
+		t.Fatalf("a seat on the command line: %v", err)
+	} else {
+		quiet("a seat on the command line", said, err)
+	}
+	if _, err := show(t, "", "--seat-file", filepath.Join(t.TempDir(), "none")); err == nil || !strings.Contains(err.Error(), "does not read") {
+		t.Fatalf("a file that is not there: %v", err)
+	}
+	// The flag of show and revoke is no other subcommand's.
+	if _, _, err := newSeatsRig(t).run(nil, "end", "january", "--seat-file", file); err == nil || !strings.Contains(err.Error(), "--seat-file is for") {
+		t.Fatalf("--seat-file with seats end: %v", err)
+	}
+}

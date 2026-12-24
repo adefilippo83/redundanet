@@ -1,0 +1,131 @@
+# The one that hands seats over, in Velero's namespace:
+#
+#   kubectl -n velero create configmap redundanet-seats --from-file=seats.sh
+#   kubectl apply -f seats.yaml
+#
+# One pod that runs seats.sh. It reads the pool, the Secret
+# redundanet-seat-pool, which no pod mounts, and gives each pod that the
+# policy labelled (policy.yaml) a seat no other pod runs on, by running
+# `redundanet identity take` in the pod's agent container. Its rights are
+# this namespace's: to read that one Secret, to list pods and to run a
+# command in them. docs/kubernetes.md has the whole install.
+#
+# It takes its two programs out of their own images, mounted as volumes
+# (Kubernetes 1.36): kubectl from the image of the Kubernetes project, and
+# the agent, for `redundanet seats show`, from the agent's.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: redundanet-seats
+  namespace: velero
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: redundanet-seats
+  namespace: velero
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames: ["redundanet-seat-pool"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: redundanet-seats
+  namespace: velero
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: redundanet-seats
+subjects:
+- kind: ServiceAccount
+  name: redundanet-seats
+  namespace: velero
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redundanet-seats
+  namespace: velero
+  labels:
+    app.kubernetes.io/name: redundanet-seats
+spec:
+  # One pod hands the seats out, and the old one goes before a new one
+  # comes: two would hand one seat to two pods.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redundanet-seats
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redundanet-seats
+        # Velero backs up no pod with this label: this one is made again
+        # by the two commands above.
+        velero.io/exclude-from-backup: "true"
+    spec:
+      serviceAccountName: redundanet-seats
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: seats
+        # Any image with a shell does: the script needs sh, awk, sed,
+        # grep, cmp, base64 and timeout.
+        image: busybox:1.38.0
+        # The two programs are copied out of their images first: a volume
+        # that is an image may be mounted so that nothing in it runs.
+        command: ["/bin/sh", "-c", "cp /from/kubectl/bin/kubectl /from/agent/usr/local/bin/redundanet /tools/ && exec /bin/sh /scripts/seats.sh"]
+        env:
+        - {name: PATH, value: "/tools:/bin:/usr/bin"}
+        - {name: HOME, value: /tools}
+        - name: NAMESPACE
+          valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+        - {name: POOL, value: redundanet-seat-pool}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+        volumeMounts:
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: work, mountPath: /work}
+        - {name: tools, mountPath: /tools}
+        - {name: kubectl, mountPath: /from/kubectl, readOnly: true}
+        - {name: agent, mountPath: /from/agent, readOnly: true}
+        - {name: account, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      volumes:
+      - name: scripts
+        configMap: {name: redundanet-seats}
+      # Which pod runs on which seat, and the pool as it was read: in
+      # memory, and gone with the pod.
+      - name: work
+        emptyDir: {medium: Memory}
+      - name: tools
+        emptyDir: {}
+      - name: kubectl
+        image: {reference: "registry.k8s.io/kubectl:v1.37.4", pullPolicy: IfNotPresent}
+      - name: agent
+        image: {reference: "ghcr.io/adefilippo83/redundanet:3.0.85", pullPolicy: IfNotPresent}
+      - name: account
+        projected:
+          sources:
+          - serviceAccountToken: {path: token, expirationSeconds: 3600}
+          - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+          - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}

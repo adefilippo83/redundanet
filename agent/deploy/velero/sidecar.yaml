@@ -1,9 +1,16 @@
-# The agent beside Velero's server, in the same pod:
+# The agent beside Velero's server, in the same pod, as the device that
+# keeps Velero's bucket:
 #
 #   kubectl -n velero patch deployment velero --patch-file sidecar.yaml
 #
 # on a Velero that was installed with its AWS plugin, --no-secret and
 # s3Url=http://127.0.0.1:4471. docs/kubernetes.md has the whole install.
+# The pod is a whole device of the member, from the twelve words: it
+# holds the member's keys. seat.yaml is the other way, for a bucket that
+# a device outside the cluster keeps.
+#
+# "--seats", "16": while the phrase is there the device also makes seats,
+# which it lends to the pods Velero makes for the files of volumes.
 #
 # The agent runs as the user of Velero's image, so that Velero reads the
 # file the agent writes its S3 key pair to, which is for its owner alone.
@@ -15,15 +22,22 @@ spec:
     type: Recreate
     rollingUpdate: null
   template:
+    metadata:
+      labels:
+        # Velero backs up no pod with this label, and so no folder of it:
+        # the device's volume, which holds the member's keys, and the S3
+        # key file are in no backup. The Deployment is backed up, and
+        # makes the pod again.
+        velero.io/exclude-from-backup: "true"
     spec:
       securityContext:
         fsGroup: 1001
       initContainers:
       - name: redundanet
-        image: ghcr.io/adefilippo83/redundanet:3.0.81
+        image: ghcr.io/adefilippo83/redundanet:3.0.85
         # A sidecar: it starts before Velero and stops after it.
         restartPolicy: Always
-        args: ["--phrase-file", "/phrase/phrase", "--s3", "--s3-credentials", "/rn/credentials"]
+        args: ["--phrase-file", "/phrase/phrase", "--seats", "16", "--s3", "--s3-credentials", "/rn/credentials"]
         securityContext:
           runAsUser: 1002
           runAsGroup: 1001
