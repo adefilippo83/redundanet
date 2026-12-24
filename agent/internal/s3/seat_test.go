@@ -101,6 +101,12 @@ type lender struct {
 }
 
 // newLender starts the fake's own device with a book of seats.
+// isLent is Lent's first answer: whether the seat is lent with the bucket.
+func isLent(b *seat.Book, k identity.Key, bucket string) bool {
+	lent, _ := b.Lent(k, bucket)
+	return lent
+}
+
 func newLender(t *testing.T, n *shareNet, change func(*ServiceConfig)) *lender {
 	t.Helper()
 	_, own := ids()
@@ -459,7 +465,7 @@ func TestABucketMadeAgainIsNotTheSeats(t *testing.T) {
 	if h := hearAs(t, k.s, seats[0], question{Op: askList, Bucket: "stays", Max: 10}); h.Status != 0 {
 		t.Fatalf("the other bucket of the lending: %+v", h)
 	}
-	if k.book.Lent(seats[0].Device, "lent") {
+	if isLent(k.book, seats[0].Device, "lent") {
 		t.Fatal("the book still lends the deleted bucket")
 	}
 }
@@ -493,7 +499,7 @@ func TestABucketWhoseRemovalWasNotConfirmedIsNotLentWhenMadeAgain(t *testing.T) 
 		t.Fatalf("a removal whose root missed its majority was answered %d", rp.Status)
 	}
 	k.must(k.do("HEAD", "/lent", nil, nil, nil), 404)
-	if k.book.Lent(seats[0].Device, "lent") {
+	if isLent(k.book, seats[0].Device, "lent") {
 		t.Fatal("the book lends a bucket that is gone")
 	}
 	k.must(k.do("PUT", "/lent", nil, nil, nil), 200)
@@ -505,7 +511,7 @@ func TestABucketWhoseRemovalWasNotConfirmedIsNotLentWhenMadeAgain(t *testing.T) 
 	}
 	// After a start too: the file was written before the bucket went.
 	again := seat.Open(seat.Config{Dir: k.dir, Self: seat.Self{Network: "testnet", Member: k.seed.MemberKey(), Device: k.s.cfg.Device}, Log: n.log})
-	if err := again.Err(); err != nil || again.Lent(seats[0].Device, "lent") {
+	if err := again.Err(); err != nil || isLent(again, seats[0].Device, "lent") {
 		t.Fatalf("the book as a start reads it lends the bucket: %v", err)
 	}
 }
@@ -535,7 +541,7 @@ func TestABucketIsNotRemovedWhileItsLendingCannotBeForgotten(t *testing.T) {
 		t.Fatalf("the removal of a bucket whose lending cannot be forgotten: %d %s", rp.Status, rp.Body)
 	}
 	k.must(k.do("HEAD", "/lent", nil, nil, nil), 200)
-	if !k.book.Lent(seats[0].Device, "lent") {
+	if !isLent(k.book, seats[0].Device, "lent") {
 		t.Fatal("the lending was forgotten in memory and not in the file")
 	}
 	if h := hearAs(t, k.s, seats[0], question{Op: askList, Bucket: "lent", Max: 10}); h.Status != 0 {
@@ -547,7 +553,7 @@ func TestABucketIsNotRemovedWhileItsLendingCannotBeForgotten(t *testing.T) {
 		t.Fatal(err)
 	}
 	k.must(k.do("DELETE", "/lent", nil, nil, nil), 204)
-	if k.book.Lent(seats[0].Device, "lent") {
+	if isLent(k.book, seats[0].Device, "lent") {
 		t.Fatal("the book lends a bucket that was removed")
 	}
 }
@@ -696,4 +702,117 @@ func TestTheLogOfAKeepingDeviceSaysNothingOfASeatsBuckets(t *testing.T) {
 			t.Fatalf("the log names what it must not, in the line:\n%s", strings.ReplaceAll(log[from:to], secret, "[IT]"))
 		}
 	}
+}
+
+// A seat that was lent to read only (RFC 0005, step 6) is answered what
+// reads, and no change: each is refused before anything of it is looked
+// at, in one way, and nothing is made. A seat lent with the same bucket
+// to read, write and delete changes it beside the other. Of a bucket it
+// was not lent with, and once it was ended, a seat that only reads is
+// told what any seat is.
+func TestASeatLentToReadOnlyChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	n := newShareNet(t, nil)
+	k := newLender(t, n, nil)
+	for _, b := range []string{"lent", "alone"} {
+		k.must(k.do("PUT", "/"+b, nil, nil, nil), 200)
+		k.put(b, "kept", []byte("kept"))
+		k.put(b, "stays", []byte("stays"))
+	}
+	seats := k.seats(2)
+	ro, rw := seats[0], seats[1]
+	if _, err := k.book.LendReadOnly(ctx, "restore", []string{"lent"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.book.Lend(ctx, "backup", []string{"lent"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	gone := hearAs(t, k.s, ro, question{Op: askList, Bucket: "nothing"})
+	if gone.Status != 403 || gone.Code != "AccessDenied" || gone.Message != errNotShared.Message {
+		t.Fatalf("a bucket that is not there: %+v", gone)
+	}
+
+	// What reads is answered.
+	if h := hearAs(t, k.s, ro, question{Op: askList, Bucket: "lent", Max: 10}); h.Status != 0 || len(h.Items) != 2 {
+		t.Fatalf("a seat that only reads asked for the listing: %+v", h)
+	}
+	if h := hearAs(t, k.s, ro, question{Op: askEntry, Bucket: "lent", Key: "kept"}); h.Status != 0 || h.Entry == nil {
+		t.Fatalf("a seat that only reads asked for an entry: %+v", h)
+	}
+	if h := hearAs(t, k.s, ro, question{Op: askUpload, Bucket: "lent"}); h.Status != 0 {
+		t.Fatalf("a seat that only reads asked for the uploads: %+v", h)
+	}
+
+	// No change is, whatever it is and whatever its form: one that reads
+	// and one that does not are refused alike.
+	id := strings.Repeat("ab", 16)
+	changes := map[string]question{
+		"a deletion":          {Op: askChange, Bucket: "lent", Recs: []record{{Op: opDelete, Bucket: "lent", Key: "kept"}}},
+		"several deletions":   {Op: askChange, Bucket: "lent", Recs: []record{{Op: opDelete, Bucket: "lent", Key: "kept"}, {Op: opDelete, Bucket: "lent", Key: "stays"}}},
+		"an object":           {Op: askChange, Bucket: "lent", Recs: []record{{Op: opPut, Bucket: "lent", Key: "new"}}},
+		"an upload":           {Op: askChange, Bucket: "lent", Recs: []record{{Op: opUpload, Bucket: "lent", Key: "new", Upload: id}}},
+		"a part":              {Op: askChange, Bucket: "lent", Recs: []record{{Op: opPart, Upload: id, Part: 1}}},
+		"an upload given up":  {Op: askChange, Bucket: "lent", Recs: []record{{Op: opAbort, Upload: id}}},
+		"a bucket made":       {Op: askChange, Bucket: "lent", Recs: []record{{Op: opMake, Bucket: "lent"}}},
+		"a bucket deleted":    {Op: askChange, Bucket: "lent", Recs: []record{{Op: opRemove, Bucket: "lent"}}},
+		"a bucket pointed":    {Op: askChange, Bucket: "lent", Recs: []record{{Op: opPoint, Bucket: "lent"}}},
+		"no change at all":    {Op: askChange, Bucket: "lent"},
+		"a change of another": {Op: askChange, Bucket: "lent", Recs: []record{{Op: opDelete, Bucket: "alone", Key: "kept"}}},
+		"a question unknown":  {Op: "new", Bucket: "lent"},
+	}
+	for what, q := range changes {
+		h := hearAs(t, k.s, ro, q)
+		if h.Status != 403 || h.Code != "AccessDenied" || h.Message != errReadsOnly.Message || h.Entry != nil || len(h.Items) != 0 {
+			t.Errorf("a seat that only reads asked for %s: %+v", what, h)
+		}
+	}
+	for _, key := range []string{"kept", "stays"} {
+		k.must(k.do("HEAD", "/lent/"+key, nil, nil, nil), 200)
+		k.must(k.do("HEAD", "/alone/"+key, nil, nil, nil), 200)
+	}
+	k.must(k.do("HEAD", "/lent/new", nil, nil, nil), 404)
+
+	// A bucket it was not lent with: what any seat is told, of a change
+	// too. That it only reads is said of its own buckets and of no other.
+	answeredAlike(t, "a seat that only reads", gone, everything(t, k.s, ro, "alone"))
+	answeredAlike(t, "a seat that only reads", gone, everything(t, k.s, ro, "nothing"))
+
+	// The status says which lending only reads, and counts no change of it.
+	st := k.s.Status(ctx)
+	if len(st.Lent) != 2 || st.Lent[0].Name != "backup" || st.Lent[0].ReadOnly || st.Lent[1].Name != "restore" || !st.Lent[1].ReadOnly || st.Lent[1].Changes != 0 || st.Lent[1].Questions == 0 {
+		t.Fatalf("the status of two lendings, one that only reads: %+v", st.Lent)
+	}
+
+	// The seat lent to change the same bucket changes it.
+	if h := hearAs(t, k.s, rw, question{Op: askChange, Bucket: "lent", Recs: []record{{Op: opDelete, Bucket: "lent", Key: "kept"}}}); h.Status != 0 {
+		t.Fatalf("the change of a seat lent to change: %+v", h)
+	}
+	k.must(k.do("HEAD", "/lent/kept", nil, nil, nil), 404)
+	if h := hearAs(t, k.s, ro, question{Op: askEntry, Bucket: "lent", Key: "kept"}); h.Status != 0 || h.Entry != nil {
+		t.Fatalf("a seat that only reads asked for what the other deleted: %+v", h)
+	}
+
+	// The agent starts again: the book says the same.
+	k.end()
+	k.up()
+	k.book.SetBuckets(k.s)
+	if h := hearAs(t, k.s, ro, question{Op: askChange, Bucket: "lent", Recs: []record{{Op: opDelete, Bucket: "lent", Key: "stays"}}}); h.Status != 403 || h.Message != errReadsOnly.Message {
+		t.Fatalf("a seat that only reads, after a start: %+v", h)
+	}
+	if h := hearAs(t, k.s, ro, question{Op: askEntry, Bucket: "lent", Key: "stays"}); h.Status != 0 || h.Entry == nil {
+		t.Fatalf("a seat that only reads asked for an entry after a start: %+v", h)
+	}
+	k.must(k.do("HEAD", "/lent/stays", nil, nil, nil), 200)
+
+	// Ended: answered nothing, and told nothing of what it was lent for.
+	if _, err := k.book.End("restore"); err != nil {
+		t.Fatal(err)
+	}
+	answeredAlike(t, "a seat that only read and was ended", gone, everything(t, k.s, ro, "lent"))
+	for what, q := range changes {
+		if h := hearAs(t, k.s, ro, q); h.Message != gone.Message {
+			t.Errorf("a seat that was ended asked for %s: %+v", what, h)
+		}
+	}
+	k.must(k.do("HEAD", "/lent/stays", nil, nil, nil), 200)
 }

@@ -205,6 +205,10 @@ func runS3(args []string) error {
 			fmt.Println("buckets seats are lent with (redundanet seats lists the seats; the changes are those made since the agent started):")
 		}
 		for _, l := range st.Lent {
+			if l.ReadOnly {
+				fmt.Printf("  %-24s lent to %s to read only, seats: %d\n", l.Bucket, l.Name, l.Seats)
+				continue
+			}
 			fmt.Printf("  %-24s lent to %s, seats: %d, changes: %d\n", l.Bucket, l.Name, l.Seats, l.Changes)
 		}
 		if len(st.Lent) > 0 && !st.Listening {

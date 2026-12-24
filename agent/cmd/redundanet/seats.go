@@ -60,13 +60,14 @@ func runSeats(args []string) error {
 	fs.Var(&buckets, "bucket", "lend: a `bucket` of this device the seats are lent with, and the flag again for another")
 	count := fs.Int("count", 0, "lend: how many seats under the name (default 1)")
 	out := fs.String("out", "", "lend: write the seats to this `file`, for its owner alone, and not to the output")
+	readOnly := fs.Bool("read-only", false, "lend: the seats read the buckets and change nothing in them: for what only restores")
 	seatFile := fs.String("seat-file", "", "revoke: revoke the seats in this `file`, a seat's text on a line each, and not the ones that were ended here: for the seats of a keeping device that is lost; show: read the seats from this file and not from the input")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
 	}
-	if sub != "lend" && (len(buckets) != 0 || *count != 0 || *out != "") {
-		return errors.New("--bucket, --count and --out are for seats lend")
+	if sub != "lend" && (len(buckets) != 0 || *count != 0 || *out != "" || *readOnly) {
+		return errors.New("--bucket, --count, --out and --read-only are for seats lend")
 	}
 	if sub != "revoke" && sub != "show" && *seatFile != "" {
 		return errors.New("--seat-file is for seats revoke and seats show")
@@ -114,9 +115,9 @@ func runSeats(args []string) error {
 		return seatsList(ctx, c)
 	case "lend":
 		if len(pos) != 1 || len(buckets) == 0 || *count < 0 {
-			return errors.New("usage: seats lend NAME --bucket BUCKET [--bucket BUCKET] [--count N] [--out FILE]")
+			return errors.New("usage: seats lend NAME --bucket BUCKET [--bucket BUCKET] [--count N] [--read-only] [--out FILE]")
 		}
-		return seatsLend(ctx, c, pos[0], buckets, *count, *out)
+		return seatsLend(ctx, c, pos[0], buckets, *count, *readOnly, *out)
 	case "end":
 		if len(pos) != 1 {
 			return errors.New("usage: seats end NAME")
@@ -179,6 +180,9 @@ func seatsList(ctx context.Context, c *api.Client) error {
 			line += fmt.Sprintf(" made %s", when(s.Made))
 		case seat.Lent:
 			line += fmt.Sprintf(" to %s since %s, with %s", s.Name, when(s.Lent), seatsBuckets(s.Buckets))
+			if s.ReadOnly {
+				line += ", to read only"
+			}
 		case seat.Ended:
 			line += fmt.Sprintf(" was lent to %s, ended %s", s.Name, when(s.Ended))
 		}
@@ -306,8 +310,12 @@ func seatsEndedKeys(list *api.SeatsList) []identity.Key {
 	return out
 }
 
-func seatsLend(ctx context.Context, c *api.Client, name string, buckets []string, count int, out string) error {
-	l, err := c.SeatsLend(ctx, name, buckets, count)
+func seatsLend(ctx context.Context, c *api.Client, name string, buckets []string, count int, readOnly bool, out string) error {
+	lend := c.SeatsLend
+	if readOnly {
+		lend = c.SeatsLendReadOnly
+	}
+	l, err := lend(ctx, name, buckets, count)
 	if err != nil {
 		return err
 	}
@@ -330,12 +338,20 @@ func seatsLend(ctx context.Context, c *api.Client, name string, buckets []string
 	for i, k := range l.Seats {
 		shorts[i] = short(k)
 	}
-	if l.Again {
-		fmt.Fprintf(seatsErr, "%s is lent already: these are its seats, %d (%s), with %s. Nothing changed.\n", name, len(l.Seats), strings.Join(shorts, " "), strings.Join(l.Buckets, ", "))
-	} else {
-		fmt.Fprintf(seatsErr, "seats lent to %s: %d (%s), with %s.\n", name, len(l.Seats), strings.Join(shorts, " "), strings.Join(l.Buckets, ", "))
+	with := strings.Join(l.Buckets, ", ")
+	if readOnly {
+		with += ", to read only"
 	}
-	fmt.Fprintln(seatsErr, "Each line is a seat: whoever holds it reads, writes and deletes in those buckets until redundanet seats end "+name+".")
+	if l.Again {
+		fmt.Fprintf(seatsErr, "%s is lent already: these are its seats, %d (%s), with %s. Nothing changed.\n", name, len(l.Seats), strings.Join(shorts, " "), with)
+	} else {
+		fmt.Fprintf(seatsErr, "seats lent to %s: %d (%s), with %s.\n", name, len(l.Seats), strings.Join(shorts, " "), with)
+	}
+	if readOnly {
+		fmt.Fprintln(seatsErr, "Each line is a seat: whoever holds it reads those buckets, and changes nothing in them, until redundanet seats end "+name+".")
+	} else {
+		fmt.Fprintln(seatsErr, "Each line is a seat: whoever holds it reads, writes and deletes in those buckets until redundanet seats end "+name+".")
+	}
 	if out == "" && seatsOnTerminal() {
 		fmt.Fprintln(seatsErr, "note: the seats were shown on this terminal. Written to a file, they are not: redundanet seats lend "+name+" ... --out FILE gives the same seats again.")
 	}
@@ -552,12 +568,38 @@ func seatsShow(file string) error {
 	return nil
 }
 
+// readOnlyRead is the first release whose agent reads a book of seats in
+// which a lending only reads (version 2 of seats.json). An agent before
+// it does not read such a book, and then lends nothing and answers no
+// seat, whatever the seat was lent for.
+const readOnlyRead = "3.0.86"
+
 // seatsGuard refuses to lend a seat on a device that keeps, beside its
 // agent, an earlier agent that does not read what a seat writes: a way
 // back to it would leave this device unable to read what its seats
 // stored. The updater keeps one earlier binary, as NAME.old, and says
 // nothing of which it is, so that binary is asked.
 func seatsGuard(exe string, ask func(ctx context.Context, exe string) (string, error)) error {
+	return earlierGuard(exe, ask, seatsRead,
+		"A device put back to an agent before %s does not read what its seats stored, so no seat is lent beside one it does not know",
+		"A device put back to it would not read what its seats stored, so no seat is lent")
+}
+
+// readOnlyGuard refuses to lend a seat to read only beside an earlier
+// agent that does not read a book with such a lending in it: the updater
+// goes back to that agent by itself when a new one does not start well,
+// and every seat of this device would then be answered nothing until
+// the lending was ended.
+func readOnlyGuard(exe string, ask func(ctx context.Context, exe string) (string, error)) error {
+	return earlierGuard(exe, ask, readOnlyRead,
+		"A device put back to an agent before %s does not read the book of seats while a lending in it only reads, and answers no seat at all then, so no seat is lent to read only beside one it does not know",
+		"A device put back to it would not read the book of seats while a lending in it only reads, and would answer no seat at all, so no seat is lent to read only")
+}
+
+// earlierGuard is the two guards: no is said beside an earlier agent
+// that is before the release first, and beside one that does not say
+// which it is.
+func earlierGuard(exe string, ask func(ctx context.Context, exe string) (string, error), first, unknown, before string) error {
 	old := exe + ".old"
 	if _, err := os.Stat(old); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -569,10 +611,10 @@ func seatsGuard(exe string, ask func(ctx context.Context, exe string) (string, e
 	v, err := ask(ctx, old)
 	const out = "Once this device has run this version for as long as you would want to go back from it, remove that file and lend again"
 	if err != nil {
-		return fmt.Errorf("the earlier agent kept beside this one, %s, did not say its version (%w). A device put back to an agent before %s does not read what its seats stored, so no seat is lent beside one it does not know. %s", old, err, seatsRead, out)
+		return fmt.Errorf("the earlier agent kept beside this one, %s, did not say its version (%w). "+unknown+". %s", old, err, first, out)
 	}
-	if v == "dev" || !release.Less(v, seatsRead) {
+	if v == "dev" || !release.Less(v, first) {
 		return nil
 	}
-	return fmt.Errorf("the earlier agent kept beside this one, %s, is %s, which is before %s. A device put back to it would not read what its seats stored, so no seat is lent. %s", old, v, seatsRead, out)
+	return fmt.Errorf("the earlier agent kept beside this one, %s, is %s, which is before %s. "+before+". %s", old, v, first, out)
 }

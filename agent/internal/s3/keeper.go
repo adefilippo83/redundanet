@@ -175,6 +175,7 @@ var (
 	errAway      = &apiError{http.StatusServiceUnavailable, "ServiceUnavailable", "the device that keeps the bucket did not answer; ask again"}
 	errNewer     = &apiError{http.StatusNotImplemented, "NotImplemented", "the device that keeps the bucket and this one run versions that do not read each other's questions; update the older"}
 	errKeepers   = errAccessDenied("the device that keeps the bucket does this, and no device attached to it")
+	errReadsOnly = errAccessDenied("this device's seat was lent to read the bucket, and changes nothing in it")
 )
 
 func refusal(e *apiError) *heard {

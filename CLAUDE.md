@@ -236,6 +236,23 @@ that chain.
   removed, or it is not removed (`Service.removing` in `internal/s3`,
   the one way a bucket goes): no lending outlives the bucket it names,
   whatever becomes of the root that carries the removal.
+- **A lending that only reads is the keeping device's word, held in one
+  place** (RFC 0005, step 6). `Book.Lent` says in one answer whether a
+  seat was lent with a bucket and whether to read only, and
+  `Service.answer` in `internal/s3` refuses such a seat every question
+  that is not a read (`reads`): a new kind of question is a change until
+  that list says otherwise
+  (`TestASeatLentToReadOnlyChangesNothing`). Nothing in a seat's text,
+  in its certificate or in a question says it, and a device on a seat
+  decides nothing by it. `seats.json` has version 2 while a lending only
+  reads and version 1, byte for byte, when none does: an earlier agent
+  put back does not read a book in which a seat only reads, and answers
+  no seat, never one that only reads as one that writes
+  (`TestALendingThatOnlyReads`). `seats lend --read-only` is refused
+  beside an earlier agent before 3.0.86 (`readOnlyGuard`), and is asked
+  by a request of its own on the local API, which an earlier agent does
+  not know and so lends nothing: never by a word added to the request
+  that lends. A name is lent one way or the other.
 - **A seat is made with the phrase and with nothing else, and it is
   ended for good with the phrase and with nothing else.** `seats make`,
   `seats revoke` and `pod --seats` are the only makers and revokers;
@@ -373,6 +390,15 @@ and Velero is given no Secret with the key pair.
 `agent/deploy/velero/check.sh` runs `seats.sh` against a made-up cluster
 (the workflow `chart`).
 
+`agent/deploy/pods` has the cluster add the agent to any pod that carries
+the label `redundanet.com/bucket`, in the namespaces labelled
+`redundanet.com/seats=on` (`docs/kubernetes.md`, "Any pod with a label",
+tried the same way). The agent runs there as the pod's own user and is
+given none, the pod is handed a seat by Velero's `seats.yaml` and
+`seats.sh` in its own namespace, and a pod that asks and cannot be given
+the agent is refused, not started without it. `agent/deploy/pods/check.sh`
+holds the file to its lines (the workflow `chart`).
+
 - **The one that hands seats over gives a seat to one living pod.** It
   hands out nothing until every pod that was there before it has said
   which device it is, has ended or is gone, and only one of it runs
@@ -384,7 +410,13 @@ and Velero is given no Secret with the key pair.
 - **No folder of a device is in a backup.** Every pod these files and
   the chart make or change, and every claim of a device's volume, carries
   `velero.io/exclude-from-backup` (`check.sh` in both folders holds them
-  to it): without it Velero took the S3 key file of its own pod. A Secret
+  to it): without it Velero took the S3 key file of its own pod. The one
+  exception is a program's own pod that the policy of `agent/deploy/pods`
+  changes, whose own volumes are what a backup is for: that policy names
+  the device's three volumes to Velero on the pod instead
+  (`backup.velero.io/backup-volumes-excludes`), keeps a note of that kind
+  the pod already had, and never gives the pod the label
+  (`agent/deploy/pods/check.sh`). A Secret
   with a seat or the phrase is labelled the same by the person who makes
   it, as the page says.
 

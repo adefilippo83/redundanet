@@ -930,6 +930,16 @@ func runAgent(args []string) error {
 					return err
 				}
 				return seatsGuard(exe, versionOf)
+			},
+			GuardReadOnly: func() error {
+				exe, err := os.Executable()
+				if err == nil {
+					exe, err = filepath.EvalSymlinks(exe)
+				}
+				if err != nil {
+					return err
+				}
+				return readOnlyGuard(exe, versionOf)
 			}})
 		if err := seats.Err(); err != nil {
 			rc.log.Error("the book of seats did not read: no seat is lent and none is answered, and the agent goes on", "err", err)

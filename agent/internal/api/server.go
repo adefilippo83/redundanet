@@ -361,6 +361,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /api/seats", s.apiSeats)
 	mux.HandleFunc("POST /api/seats/add", s.apiSeatsAdd)
 	mux.HandleFunc("POST /api/seats/lend", s.apiSeatsLend)
+	mux.HandleFunc("POST /api/seats/lend-read-only", s.apiSeatsLendReadOnly)
 	mux.HandleFunc("POST /api/seats/end", s.apiSeatsEnd)
 	mux.HandleFunc("POST /api/seats/revoked", s.apiSeatsRevoked)
 	s.srv = &http.Server{Handler: s.guard(keyed(mux)), ReadHeaderTimeout: 5 * time.Second}

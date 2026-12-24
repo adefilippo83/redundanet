@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/adefilippo83/redundanet/agent/internal/backup"
 	"github.com/adefilippo83/redundanet/agent/internal/cleanup"
@@ -58,7 +59,7 @@ func answer(resp *http.Response, method, path string, out any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return fmt.Errorf("%s %s: %s", method, path, strings.TrimSpace(string(b)))
+		return &refused{status: resp.StatusCode, msg: fmt.Sprintf("%s %s: %s", method, path, strings.TrimSpace(string(b)))}
 	}
 	if out == nil {
 		return nil
@@ -67,6 +68,21 @@ func answer(resp *http.Response, method, path string, out any) error {
 		return fmt.Errorf("%s %s: the answer could not be read: %w", method, path, err)
 	}
 	return nil
+}
+
+// refused is an answer of the agent that is not OK, with its status.
+type refused struct {
+	status int
+	msg    string
+}
+
+func (e *refused) Error() string { return e.msg }
+
+// unknown says the agent has no such request: one from before the
+// request was.
+func unknown(err error) bool {
+	var r *refused
+	return errors.As(err, &r) && (r.status == http.StatusNotFound || r.status == http.StatusMethodNotAllowed)
 }
 
 // doJSON sends a JSON body.

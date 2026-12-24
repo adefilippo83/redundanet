@@ -14,8 +14,11 @@ import (
 // so an agent from before seats, were the device put back to it, shares
 // nothing with one.
 type Seats interface {
-	// Lent reports whether a seat is lent now, and with the bucket.
-	Lent(seat identity.Key, bucket string) bool
+	// Lent reports whether a seat is lent now, and with the bucket, and
+	// in the same answer whether it was lent to read only.
+	Lent(seat identity.Key, bucket string) (lent, readOnly bool)
+	// ReadOnly is the names seats are lent under now to read only.
+	ReadOnly() map[string]bool
 	// Lendings is the seats that are lent now: by bucket, then by the
 	// name they were lent under.
 	Lendings() map[string]map[string][]identity.Key
@@ -26,10 +29,24 @@ type Seats interface {
 	Forget(bucket string) ([]identity.Key, error)
 }
 
-// lent says whether a seat is answered for a bucket: the one place the
-// interface asks.
-func (s *Service) lent(seat identity.Key, bucket string) bool {
-	return s.cfg.Seats != nil && s.cfg.Seats.Lent(seat, bucket)
+// lent says whether a seat is answered for a bucket, and whether only
+// what it reads: the one place the interface asks.
+func (s *Service) lent(seat identity.Key, bucket string) (lent, readOnly bool) {
+	if s.cfg.Seats == nil {
+		return false, false
+	}
+	return s.cfg.Seats.Lent(seat, bucket)
+}
+
+// reads says whether a question changes nothing: what a seat that was
+// lent to read only is answered. The list is of what reads, so that a
+// question this version does not know is not such a seat's.
+func reads(op string) bool {
+	switch op {
+	case askEntry, askList, askUpload:
+		return true
+	}
+	return false
 }
 
 // Keeps answers nil when this device keeps the bucket and answers other
@@ -87,11 +104,13 @@ func (s *Service) Unseat(seats []identity.Key) {
 // LentStatus is the seats a bucket is lent with under one name, as Status
 // gives them, with what they asked since the agent started.
 type LentStatus struct {
-	Bucket    string `json:"bucket"`
-	Name      string `json:"name"`
-	Seats     int    `json:"seats"`
-	Questions int64  `json:"questions"`
-	Changes   int64  `json:"changes"`
+	Bucket string `json:"bucket"`
+	Name   string `json:"name"`
+	Seats  int    `json:"seats"`
+	// ReadOnly says the seats read the bucket and change nothing in it.
+	ReadOnly  bool  `json:"read_only,omitempty"`
+	Questions int64 `json:"questions"`
+	Changes   int64 `json:"changes"`
 }
 
 // lentStatus is the lendings for a status.
@@ -101,10 +120,11 @@ func (s *Service) lentStatus() []LentStatus {
 	}
 	var out []LentStatus
 	lend := s.cfg.Seats.Lendings()
+	only := s.cfg.Seats.ReadOnly()
 	s.smu.Lock()
 	for bucket, names := range lend {
 		for name, seats := range names {
-			ls := LentStatus{Bucket: bucket, Name: name, Seats: len(seats)}
+			ls := LentStatus{Bucket: bucket, Name: name, Seats: len(seats), ReadOnly: only[name]}
 			for _, k := range seats {
 				if c := s.counts[bucket][k]; c != nil {
 					ls.Questions += c.Questions

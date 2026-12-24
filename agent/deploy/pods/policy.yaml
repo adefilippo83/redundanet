@@ -1,0 +1,156 @@
+# The cluster adds the agent to any pod that asks for it with a label, in
+# the namespaces you name:
+#
+#   kubectl apply -f policy.yaml
+#   kubectl label namespace NAMESPACE redundanet.com/seats=on
+#
+# It needs Kubernetes 1.36. docs/kubernetes.md has the whole install, with
+# the one that hands the seats over (../velero/seats.yaml, in the pod's
+# namespace) and the pool it hands them from.
+#
+# A pod asks with three things in its template:
+#
+#   metadata:
+#     labels:
+#       redundanet.com/bucket: BUCKET       # the bucket its seat was lent with
+#   spec:
+#     securityContext:
+#       runAsUser: 1000                     # any user but root
+#     volumes:
+#     - name: redundanet-s3                 # the place of the S3 key file
+#       emptyDir: {medium: Memory}
+#
+# and its program mounts that volume and reads the key file there, which
+# is in the form of an AWS credentials file:
+#
+#     env:
+#     - {name: AWS_SHARED_CREDENTIALS_FILE, value: /rn/credentials}
+#     volumeMounts:
+#     - {name: redundanet-s3, mountPath: /rn, readOnly: true}
+#
+# The S3 address is http://127.0.0.1:4471, in the pod and nowhere else.
+#
+# To such a pod the first policy adds the agent as a container that starts
+# before everything else of the pod and stays, a volume for the device
+# that ends with the pod, the label by which the pod is handed a seat, and
+# the note by which Velero leaves the volumes of the device out of a
+# backup of the pod: the folder of a device and its key file are no
+# backup's. The pod's own volumes stay in Velero's backups, and a note of
+# the pod's own for Velero is kept, with these names added to it. The agent has no identity
+# when it starts: whatever comes after it in the pod starts when the agent
+# has taken its seat and attached to the bucket, which is when `redundanet
+# s3 ready` says so. The agent runs as the pod's user, because the S3 key
+# file is for its owner alone.
+#
+# The second policy refuses a pod that carries the label and could not be
+# given the agent, and says what is missing: such a pod would start, and
+# its program would find no S3 address.
+#
+# What is yours to change, in the agent's container below:
+# - the image, which is the agent's of the release these files are from;
+# - for a network that is not the one built into the agent, "--join" and
+#   its descriptor at the head of the arguments.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: redundanet-pod-seat
+spec:
+  # A pod that cannot be given its agent is not made.
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods"]}
+  matchConditions:
+  - name: the-pod-asks-with-the-label
+    expression: "has(object.metadata.labels) && 'redundanet.com/bucket' in object.metadata.labels"
+  - name: it-has-no-agent-yet
+    expression: "!has(object.spec.initContainers) || !object.spec.initContainers.exists(c, c.name == 'redundanet')"
+  - name: its-program-is-given-the-key-files-place
+    expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'redundanet-s3')"
+  - name: it-says-which-user-it-runs-as
+    expression: "has(object.spec.securityContext) && has(object.spec.securityContext.runAsUser) && object.spec.securityContext.runAsUser != 0"
+  mutations:
+  - patchType: JSONPatch
+    jsonPatch:
+      expression: >-
+        (has(object.spec.initContainers) ? [] : [JSONPatch{op: "add", path: "/spec/initContainers", value: []}]) +
+        [
+          JSONPatch{op: "add", path: "/spec/initContainers/0", value:
+            Object.spec.initContainers{
+              name: "redundanet",
+              image: "ghcr.io/adefilippo83/redundanet:3.0.85",
+              restartPolicy: "Always",
+              args: ["--no-update", "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", string(object.metadata.labels["redundanet.com/bucket"])],
+              startupProbe: Object.spec.initContainers.startupProbe{
+                exec: Object.spec.initContainers.startupProbe.exec{command: ["/usr/local/bin/redundanet", "s3", "ready"]},
+                periodSeconds: 1, timeoutSeconds: 5, failureThreshold: 900
+              },
+              securityContext: Object.spec.initContainers.securityContext{
+                runAsNonRoot: true,
+                allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                capabilities: Object.spec.initContainers.securityContext.capabilities{drop: ["ALL"]},
+                seccompProfile: Object.spec.initContainers.securityContext.seccompProfile{type: "RuntimeDefault"}
+              },
+              volumeMounts: [
+                Object.spec.initContainers.volumeMounts{name: "redundanet-pod-device", mountPath: "/data"},
+                Object.spec.initContainers.volumeMounts{name: "redundanet-s3", mountPath: "/rn"},
+                Object.spec.initContainers.volumeMounts{name: "redundanet-pod-none", mountPath: "/var/run/secrets/kubernetes.io/serviceaccount", readOnly: true}
+              ]
+            }
+          },
+          JSONPatch{op: "add", path: "/spec/volumes/-", value: Object.spec.volumes{name: "redundanet-pod-device", emptyDir: Object.spec.volumes.emptyDir{}}},
+          JSONPatch{op: "add", path: "/spec/volumes/-", value: Object.spec.volumes{name: "redundanet-pod-none", emptyDir: Object.spec.volumes.emptyDir{}}},
+          JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("redundanet.com/seat"), value: "wanted"}
+        ] +
+        (has(object.metadata.annotations)
+          ? [JSONPatch{op: "add", path: "/metadata/annotations/" + jsonpatch.escapeKey("backup.velero.io/backup-volumes-excludes"), value:
+              ("backup.velero.io/backup-volumes-excludes" in object.metadata.annotations
+                ? object.metadata.annotations["backup.velero.io/backup-volumes-excludes"] + ","
+                : "") + "redundanet-pod-device,redundanet-pod-none,redundanet-s3"}]
+          : [JSONPatch{op: "add", path: "/metadata/annotations", value: {"backup.velero.io/backup-volumes-excludes": "redundanet-pod-device,redundanet-pod-none,redundanet-s3"}}])
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: redundanet-pod-seat
+spec:
+  policyName: redundanet-pod-seat
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        redundanet.com/seats: "on"
+---
+# A pod that carries the label and was not given the agent is refused, in
+# every namespace, with what is missing.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: redundanet-pod-seat
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods"]}
+  matchConditions:
+  - name: the-pod-asks-with-the-label
+    expression: "has(object.metadata.labels) && 'redundanet.com/bucket' in object.metadata.labels"
+  validations:
+  - expression: "object.metadata.labels['redundanet.com/bucket'].matches('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')"
+    message: "the label redundanet.com/bucket names a bucket: 3 to 63 lower-case letters, digits, dots and hyphens"
+  - expression: "has(namespaceObject.metadata.labels) && 'redundanet.com/seats' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['redundanet.com/seats'] == 'on'"
+    message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and its namespace is not one the agent is added in: kubectl label namespace NAMESPACE redundanet.com/seats=on"
+  - expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'redundanet-s3')"
+    message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and has no volume named redundanet-s3: an emptyDir its program mounts, where the agent writes the S3 key file"
+  - expression: "has(object.spec.securityContext) && has(object.spec.securityContext.runAsUser) && object.spec.securityContext.runAsUser != 0"
+    message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and does not say in spec.securityContext.runAsUser which user it runs as, or says root: the agent runs as the pod's user, because the S3 key file is for its owner alone"
+  - expression: "has(object.spec.initContainers) && object.spec.initContainers.exists(c, c.name == 'redundanet')"
+    message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and was not given it: is the policy redundanet-pod-seat in the cluster, with its binding?"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: redundanet-pod-seat
+spec:
+  policyName: redundanet-pod-seat
+  validationActions: [Deny]
