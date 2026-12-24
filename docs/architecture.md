@@ -51,7 +51,7 @@ The Go module is `agent/`; the table in [../agent/README.md](../agent/README.md)
 | `internal/tail` | The form of what a root's note carries (RFC 0003): what it names is referenced, and the cleanup reads it. The S3 interface writes it |
 | `internal/s3` | The S3 interface ([s3.md](s3.md)): the protocol on a loopback port, buckets as sets named `s3:NAME`, the changes that wait in the root's note and their fold into snapshots, history, a copy, setting back, taking over, the restore test's pass through the buckets, and the service that turns it on and off |
 | `internal/statement` | What a device signs about itself for a hub that asks: the statement of each run of a backup set and of each restore test, a storage server's statements of its scrub and of what it holds, and the file they wait in until a hub has them |
-| `internal/report` | A hub's monthly evidence report: the record a hub signs, the file it travels in, and the check `redundanet report verify` makes with the file and the operator keys the reader trusts. No hub of this program writes one |
+| `internal/report` | A hub's monthly evidence report, of a whole network or of one member: the record a hub signs, the file it travels in, and the check `redundanet report verify` makes with the file and the operator keys the reader trusts. No hub of this program writes one |
 | `internal/cleanup`, `internal/rebalance`, `internal/repair` | Deletion of unreferenced objects, k-of-n conversion, repair without the owner |
 | `internal/localdb`, `internal/diskfree`, `internal/diag`, `internal/semver`, `internal/version` | The local database, free space, the diagnostics bundle, version ordering, the build's version |
 | `cmd/redundanet` | The binary: every command in [cli.md](cli.md) |

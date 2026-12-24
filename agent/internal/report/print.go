@@ -46,6 +46,18 @@ func (n names) member(k identity.Key) string {
 	return k.Short()
 }
 
+// whose names the member a report is of, by the last of the report's
+// manifests that lists it: a member that left in the month is in an
+// earlier one.
+func (n names) whose(k identity.Key) string {
+	for i := len(n.r.Manifests) - 1; i >= 0; i-- {
+		if mem := n.r.Manifests[i].MemberByKey(k); mem != nil {
+			return mem.Name + " (" + k.Short() + ")"
+		}
+	}
+	return k.Short()
+}
+
 func (n names) storage(device identity.Key) string {
 	if m := n.r.Latest(); m != nil {
 		for _, s := range m.Storage {
@@ -96,7 +108,15 @@ func Print(w io.Writer, r *Result) {
 		fmt.Fprintln(w, "THIS REPORT DOES NOT CHECK. What follows is what the file says, not what was verified; the problems are at the end.")
 		fmt.Fprintln(w)
 	}
-	fmt.Fprintf(w, "Evidence report of the network %s for %s (UTC)\n", rec.Network, rec.From.UTC().Format("January 2006"))
+	// A member's report says whose it is before anything else, and what it
+	// is not: nobody is to take a part for the whole.
+	own := rec.OneMembers()
+	if own {
+		fmt.Fprintf(w, "Evidence report of the member %s of the network %s for %s (UTC)\n", n.whose(rec.Member), rec.Network, rec.From.UTC().Format("January 2006"))
+		fmt.Fprintln(w, "one member's report: every row is that member's, and it says nothing of the network's other members")
+	} else {
+		fmt.Fprintf(w, "Evidence report of the network %s for %s (UTC)\n", rec.Network, rec.From.UTC().Format("January 2006"))
+	}
 	fmt.Fprintf(w, "signed by the hub %s on %s\n", n.hub(rec.Hub), moment(rec.Made))
 	if rec.Made.Before(rec.To) {
 		fmt.Fprintln(w, "made before the month ended: it says what the hub had until then")
@@ -197,6 +217,96 @@ func Print(w io.Writer, r *Result) {
 		_ = t.Flush()
 	}
 
+	if own {
+		fmt.Fprintln(w, "\nSCRUBS AND INVENTORIES  not in a member's report: they say what a storage device holds, which is every member's")
+	} else {
+		printStorage(w, r, n)
+	}
+
+	if own {
+		fmt.Fprintln(w, "\nPLACEMENT  the member's objects when the report was made, as the hub's table had them")
+	} else {
+		fmt.Fprintln(w, "\nPLACEMENT  each member's objects when the report was made, as the hub's table had them")
+	}
+	if len(rec.Placement) == 0 {
+		fmt.Fprintln(w, "  none")
+	} else {
+		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(t, "  MEMBER\tOBJECTS\tFULLY PLACED\tUNDER-PLACED\tUNREADABLE\tSIZE BEFORE CODING")
+		for _, p := range rec.Placement {
+			fmt.Fprintf(t, "  %s\t%d\t%d\t%d\t%d\t%s\n", n.member(p.Member), p.Objects, p.Placed, p.UnderPlaced, p.Unreadable, size(p.Bytes))
+		}
+		_ = t.Flush()
+	}
+
+	repairs, deletions, devices := "ordered by the hub in the month", "objects that storage devices first reported deleted in the month", "heard by the hub in the month"
+	if own {
+		repairs, deletions, devices = "of the member's objects, ordered by the hub in the month", "the member's objects that storage devices first reported deleted in the month", "the member's devices that the hub heard in the month"
+	}
+	fmt.Fprintf(w, "\nREPAIRS  %s: %d; done: %d; ended badly: %d\n", repairs, rec.Repairs.Ordered, rec.Repairs.Done, rec.Repairs.Failed)
+
+	fmt.Fprintf(w, "\nDELETIONS  %s\n", deletions)
+	if len(rec.Deletions) == 0 {
+		fmt.Fprintln(w, "  none")
+	}
+	for _, d := range rec.Deletions {
+		fmt.Fprintf(w, "  %s: %d\n", n.member(d.Member), d.Objects)
+	}
+
+	fmt.Fprintf(w, "\nDEVICES  %s\n", devices)
+	if len(rec.Devices) == 0 {
+		fmt.Fprintln(w, "  none")
+	} else {
+		devices := append([]Device{}, rec.Devices...)
+		sort.SliceStable(devices, func(i, j int) bool { return n.member(devices[i].Member) < n.member(devices[j].Member) })
+		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(t, "  MEMBER\tDEVICE\tSTORAGE\tROLES\tDAYS HEARD\tVERSION")
+		for _, d := range devices {
+			fmt.Fprintf(t, "  %s\t%s\t%s\t%s\t%d\t%s\n", n.member(d.Member), d.Device.Short(), n.storage(d.Device), strings.Join(d.Roles, ","), d.Days, d.Version)
+		}
+		_ = t.Flush()
+	}
+
+	fmt.Fprintln(w, "\nMISSING  statements a device numbered that the hub did not have in the month")
+	if len(rec.Missing) == 0 {
+		fmt.Fprintln(w, "  none")
+	}
+	for _, m := range rec.Missing {
+		which := fmt.Sprintf("numbers %d to %d", m.First, m.Last)
+		if m.First == m.Last {
+			which = fmt.Sprintf("number %d", m.First)
+		}
+		fmt.Fprintf(w, "  %s, %s, of device %s\n", m.Kind, which, m.Device.Short())
+	}
+
+	fmt.Fprintln(w, "\nCHECKED")
+	if r.OK() {
+		fmt.Fprintf(w, "  the %d manifest revisions are signed by an operator you trust or by one the revision before names\n", len(rec.Revisions))
+		fmt.Fprintln(w, "  the hub is a hub of those manifests, and the record is signed with its key")
+		fmt.Fprintf(w, "  the %d statements are in the file as the record lists them, each signed by a device its member certified, the member in the manifest in force, the device not revoked\n", len(rec.Statements))
+		fmt.Fprintln(w, "  nothing is in the file that the record does not list")
+		if own {
+			fmt.Fprintf(w, "  the member %s is a member of those manifests, every statement is of a device that member certified, and the record names no other member\n", n.whose(rec.Member))
+		}
+		fmt.Fprintln(w, "ok")
+		return
+	}
+	printProblems(w, r)
+}
+
+func printProblems(w io.Writer, r *Result) {
+	for _, p := range r.Problems {
+		fmt.Fprintf(w, "  problem: %s\n", p)
+	}
+	if r.More > 0 {
+		fmt.Fprintf(w, "  and %d more\n", r.More)
+	}
+}
+
+// printStorage writes what the storage devices signed: their scrubs and
+// their inventories. A whole network's report has them, and one member's
+// has neither.
+func printStorage(w io.Writer, r *Result, n names) {
 	fmt.Fprintln(w, "\nSCRUBS  as each storage device signed them, a day each")
 	if devices, by := perDevice(r, statement.KindScrub); len(devices) == 0 {
 		fmt.Fprintln(w, "  none")
@@ -261,73 +371,5 @@ func Print(w io.Writer, r *Result) {
 			fmt.Fprintf(t, "  %s\t%s\t%d\t%d\t%d\t%d\t%s\t%d shares of %d members, %s\n", n.storage(d), d.Short(), signed, agree, differ, not, last.Day, shares, len(last.Owners), size(bytes))
 		}
 		_ = t.Flush()
-	}
-
-	fmt.Fprintln(w, "\nPLACEMENT  each member's objects when the report was made, as the hub's table had them")
-	if len(rec.Placement) == 0 {
-		fmt.Fprintln(w, "  none")
-	} else {
-		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(t, "  MEMBER\tOBJECTS\tFULLY PLACED\tUNDER-PLACED\tUNREADABLE\tSIZE BEFORE CODING")
-		for _, p := range rec.Placement {
-			fmt.Fprintf(t, "  %s\t%d\t%d\t%d\t%d\t%s\n", n.member(p.Member), p.Objects, p.Placed, p.UnderPlaced, p.Unreadable, size(p.Bytes))
-		}
-		_ = t.Flush()
-	}
-
-	fmt.Fprintf(w, "\nREPAIRS  ordered by the hub in the month: %d; done: %d; ended badly: %d\n", rec.Repairs.Ordered, rec.Repairs.Done, rec.Repairs.Failed)
-
-	fmt.Fprintln(w, "\nDELETIONS  objects that storage devices first reported deleted in the month")
-	if len(rec.Deletions) == 0 {
-		fmt.Fprintln(w, "  none")
-	}
-	for _, d := range rec.Deletions {
-		fmt.Fprintf(w, "  %s: %d\n", n.member(d.Member), d.Objects)
-	}
-
-	fmt.Fprintln(w, "\nDEVICES  heard by the hub in the month")
-	if len(rec.Devices) == 0 {
-		fmt.Fprintln(w, "  none")
-	} else {
-		devices := append([]Device{}, rec.Devices...)
-		sort.SliceStable(devices, func(i, j int) bool { return n.member(devices[i].Member) < n.member(devices[j].Member) })
-		t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(t, "  MEMBER\tDEVICE\tSTORAGE\tROLES\tDAYS HEARD\tVERSION")
-		for _, d := range devices {
-			fmt.Fprintf(t, "  %s\t%s\t%s\t%s\t%d\t%s\n", n.member(d.Member), d.Device.Short(), n.storage(d.Device), strings.Join(d.Roles, ","), d.Days, d.Version)
-		}
-		_ = t.Flush()
-	}
-
-	fmt.Fprintln(w, "\nMISSING  statements a device numbered that the hub did not have in the month")
-	if len(rec.Missing) == 0 {
-		fmt.Fprintln(w, "  none")
-	}
-	for _, m := range rec.Missing {
-		which := fmt.Sprintf("numbers %d to %d", m.First, m.Last)
-		if m.First == m.Last {
-			which = fmt.Sprintf("number %d", m.First)
-		}
-		fmt.Fprintf(w, "  %s, %s, of device %s\n", m.Kind, which, m.Device.Short())
-	}
-
-	fmt.Fprintln(w, "\nCHECKED")
-	if r.OK() {
-		fmt.Fprintf(w, "  the %d manifest revisions are signed by an operator you trust or by one the revision before names\n", len(rec.Revisions))
-		fmt.Fprintln(w, "  the hub is a hub of those manifests, and the record is signed with its key")
-		fmt.Fprintf(w, "  the %d statements are in the file as the record lists them, each signed by a device its member certified, the member in the manifest in force, the device not revoked\n", len(rec.Statements))
-		fmt.Fprintln(w, "  nothing is in the file that the record does not list")
-		fmt.Fprintln(w, "ok")
-		return
-	}
-	printProblems(w, r)
-}
-
-func printProblems(w io.Writer, r *Result) {
-	for _, p := range r.Problems {
-		fmt.Fprintf(w, "  problem: %s\n", p)
-	}
-	if r.More > 0 {
-		fmt.Fprintf(w, "  and %d more\n", r.More)
 	}
 }

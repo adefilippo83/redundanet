@@ -97,6 +97,34 @@ func TestReportVerify(t *testing.T) {
 		}
 	}
 
+	// A report of one member, which says whose it is before anything else.
+	own, ownSignature, err := report.Seal(hub, report.Record{Network: "acme", Member: seed.MemberKey(), From: from, To: to, Made: to.Add(time.Minute),
+		Revisions:  []report.Revision{{Revision: 4, SHA256: msum[:]}},
+		Statements: []report.Statement{{Kind: statement.KindRestoreTest, Device: dev.ID(), Seq: 1, SHA256: sum[:], Received: from.Add(51 * time.Hour)}},
+		Devices:    []report.Device{{Device: dev.ID(), Member: seed.MemberKey(), Roles: []string{"client", "storage"}, Days: 31, Version: "3.0.87"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = (&report.File{Record: own, Signature: ownSignature, Revisions: map[uint64]report.Published{4: {Manifest: []byte(text), Signature: sigFile}},
+		Statements: map[string][]byte{report.StatementName(statement.KindRestoreTest, dev.ID(), 1): sent}}).Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownPath := filepath.Join(t.TempDir(), "acme-accounts-2026-12.rnreport")
+	if err := os.WriteFile(ownPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var one bytes.Buffer
+	if err := reportVerify([]string{ownPath, "--trust", op.Public().String()}, &one); err != nil {
+		t.Fatalf("a member's report: %v\n%s", err, one.String())
+	}
+	for _, want := range []string{"Evidence report of the member accounts (" + seed.MemberKey().Short() + ") of the network acme for December 2026 (UTC)\n",
+		"one member's report", "SCRUBS AND INVENTORIES  not in a member's report", "20 of 20, 2.0 MB", "\nok\n"} {
+		if !strings.Contains(one.String(), want) {
+			t.Errorf("a member's report: the output lacks %q:\n%s", want, one.String())
+		}
+	}
+
 	// What does not check ends with an error, after saying why.
 	var out bytes.Buffer
 	if err := reportVerify([]string{path, "--trust", stranger.Public().String()}, &out); !errors.Is(err, errReportDoesNotCheck) ||

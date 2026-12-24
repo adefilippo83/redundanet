@@ -95,6 +95,10 @@ func (r *Result) Latest() *manifest.Manifest {
 //     that revision, and the signature is the device's.
 //  4. Nothing is in the file that the record does not list.
 //
+// A report of one member has a fifth: the member is one of those
+// manifests', and every statement is signed by a device that member
+// certified. That the record names nobody else is held where it is read.
+//
 // It goes on after a problem where it can, so that a reader sees all of
 // what is wrong and not the first.
 func Verify(f *File, trusted []identity.Key) *Result {
@@ -182,6 +186,21 @@ func Verify(f *File, trusted []identity.Key) *Result {
 		res.fail("the record is not signed by the hub it names: %v", err)
 	}
 
+	// 5, for one member's report: the member is one the manifests list.
+	// Which revision is not asked: a member that joined in the month is
+	// not in the first, and one that left is not in the last.
+	if chain && rec.OneMembers() {
+		known := false
+		for _, m := range res.Manifests {
+			if m.MemberByKey(rec.Member) != nil {
+				known = true
+			}
+		}
+		if !known {
+			res.fail("the report is of the member %s, which no revision of the report lists", rec.Member.Short())
+		}
+	}
+
 	// 3. The statements.
 	policies := make([]*manifest.Policy, len(res.Manifests))
 	for i, m := range res.Manifests {
@@ -237,6 +256,9 @@ func Verify(f *File, trusted []identity.Key) *Result {
 			}
 			if st.Kind != l.Kind || h.Device != l.Device || h.Seq != l.Seq {
 				bad("is listed as another kind, device or number than it is")
+			}
+			if rec.OneMembers() && h.Member != rec.Member {
+				bad("is of a device of another member, in a report of the member %s", rec.Member.Short())
 			}
 			if !chain {
 				// Said once, below: without the manifests no statement's
