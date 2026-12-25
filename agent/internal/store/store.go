@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite" // the index, pure Go
+	"modernc.org/sqlite" // the index, pure Go
 
 	"github.com/adefilippo83/redundanet/agent/internal/diskfree"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
@@ -119,21 +119,46 @@ func Open(cfg Config) (*Store, error) {
 	if err := s.establish(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(cfg.Root, dbName)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	// Two programs that make a new index in the same moment are not kept
+	// apart by SQLite's own wait: one of them is told at once that the
+	// index is locked. Its opening is tried again, for as long as an
+	// opening waits for another's.
+	for began := time.Now(); ; time.Sleep(establishPoll) {
+		err := s.openIndex(cfg.Day)
+		if err == nil {
+			return s, nil
+		}
+		if !busy(err) || time.Since(began) > establishWait {
+			return nil, err
+		}
+	}
+}
+
+// openIndex opens the index, brings it to the form this program reads and
+// takes the day the store counts by. What it does can be done again.
+func (s *Store) openIndex(day time.Duration) error {
+	db, err := sql.Open("sqlite", filepath.Join(s.cfg.Root, dbName)+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	db.SetMaxOpenConns(1)
 	s.db = db
-	if err := s.migrate(); err != nil {
-		_ = db.Close()
-		return nil, err
+	if err = s.migrate(); err == nil {
+		err = s.establishDay(day)
 	}
-	if err := s.establishDay(cfg.Day); err != nil {
+	if err != nil {
 		_ = db.Close()
-		return nil, err
+		s.db = nil
 	}
-	return s, nil
+	return err
+}
+
+// busy says whether an error is SQLite's word that another program holds
+// the index: SQLITE_BUSY, with whatever it adds to that code.
+func busy(err error) bool {
+	const sqliteBusy = 5
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqliteBusy
 }
 
 // Close closes the index.
@@ -142,40 +167,123 @@ func (s *Store) Close() error { return s.db.Close() }
 // Root is the store's directory.
 func (s *Store) Root() string { return s.cfg.Root }
 
+// establishWait is how long an opening waits for another program's first
+// opening of the same store, and establishPoll how often it looks: see
+// establish.
+var (
+	establishWait = 5 * time.Second
+	establishPoll = 20 * time.Millisecond
+)
+
 // establish writes the marker and the record the first time; after that
 // both must exist and agree. The store never creates its root: a missing
 // mount point must not be filled on the boot disk.
+//
+// The first time is one program's. The agent and a command beside it may
+// open a new store in the same moment, and the marker is the one's that
+// creates it: the other writes none of its own over it, and does not take
+// the moment between the two files for a disk this node has no record of.
+// It waits for the record, for as long as the marker is younger than
+// establishWait. An older marker with no record is another node's disk,
+// or what an opening left that was cut between the two, and is said at
+// once, as before.
 func (s *Store) establish() error {
 	if st, err := os.Stat(s.cfg.Root); err != nil || !st.IsDir() {
 		return fmt.Errorf("%w: %s is not a directory", ErrUnavailable, s.cfg.Root)
 	}
 	marker := filepath.Join(s.cfg.Root, markerName)
-	rec, recErr := os.ReadFile(s.cfg.RecordPath)
-	mk, mkErr := os.ReadFile(marker)
-	switch {
-	case recErr == nil && mkErr == nil:
-		if strings.TrimSpace(string(rec)) != strings.TrimSpace(string(mk)) {
-			return fmt.Errorf("%w: the marker on %s belongs to another node", ErrUnavailable, s.cfg.Root)
+	// No opening waits longer than this, whatever the files do meanwhile.
+	until := time.Now().Add(2 * establishWait)
+	for {
+		rec, recErr := os.ReadFile(s.cfg.RecordPath)
+		mk, mkErr := os.ReadFile(marker)
+		switch {
+		case recErr == nil && mkErr == nil:
+			if strings.TrimSpace(string(rec)) != strings.TrimSpace(string(mk)) {
+				return fmt.Errorf("%w: the marker on %s belongs to another node", ErrUnavailable, s.cfg.Root)
+			}
+			return nil
+		case recErr != nil && mkErr != nil && errors.Is(recErr, os.ErrNotExist) && errors.Is(mkErr, os.ErrNotExist):
+			made, err := s.found(marker)
+			if err != nil {
+				return err
+			}
+			if made {
+				return nil
+			}
+			// Another program made the marker in this moment: its record
+			// is waited for.
+		case recErr == nil:
+			return fmt.Errorf("%w: the marker is missing from %s", ErrUnavailable, s.cfg.Root)
+		case mkErr == nil && errors.Is(recErr, os.ErrNotExist) && beingMade(marker) && time.Now().Before(until):
+			// A marker made a moment ago, and no record yet.
+		default:
+			return fmt.Errorf("%w: this node has no record of %s", ErrUnavailable, s.cfg.Root)
 		}
-		return nil
-	case recErr != nil && mkErr != nil && errors.Is(recErr, os.ErrNotExist) && errors.Is(mkErr, os.ErrNotExist):
-		var id [16]byte
-		if _, err := rand.Read(id[:]); err != nil {
-			return err
-		}
-		v := hex.EncodeToString(id[:]) + "\n"
-		if err := os.WriteFile(marker, []byte(v), 0o644); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(s.cfg.RecordPath), 0o700); err != nil {
-			return err
-		}
-		return os.WriteFile(s.cfg.RecordPath, []byte(v), 0o600)
-	case recErr == nil:
-		return fmt.Errorf("%w: the marker is missing from %s", ErrUnavailable, s.cfg.Root)
-	default:
-		return fmt.Errorf("%w: this node has no record of %s", ErrUnavailable, s.cfg.Root)
+		time.Sleep(establishPoll)
 	}
+}
+
+// found makes the marker and then the record of a store that has neither.
+// It reports false, and writes nothing, when another program made the
+// marker first.
+func (s *Store) found(marker string) (bool, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return false, err
+	}
+	v := hex.EncodeToString(id[:]) + "\n"
+	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, err = f.WriteString(v)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = s.record(v)
+	}
+	if err != nil {
+		// The marker is this call's own and nothing holds to it yet: with
+		// it gone the next opening begins again, where a marker left with
+		// no record would be refused for good.
+		_ = os.Remove(marker)
+		return false, err
+	}
+	return true, nil
+}
+
+// record writes the node's record of the marker. It is there whole or not
+// at all: an opening beside this one never reads half of it.
+func (s *Store) record(v string) error {
+	if err := os.MkdirAll(filepath.Dir(s.cfg.RecordPath), 0o700); err != nil {
+		return err
+	}
+	tmp := s.cfg.RecordPath + ".new"
+	if err := os.WriteFile(tmp, []byte(v), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.cfg.RecordPath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// beingMade says whether a marker is young enough to be one that another
+// program is making now. A marker that went away meanwhile is looked at
+// again.
+func beingMade(marker string) bool {
+	fi, err := os.Stat(marker)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	age := time.Since(fi.ModTime())
+	return age < establishWait && age > -establishWait
 }
 
 // Available re-checks the marker, which is the RFC's rule before each batch

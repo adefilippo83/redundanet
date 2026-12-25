@@ -69,5 +69,11 @@ such pod reads and writes the buckets the pool was lent with: programs
 that should not read each other's bucket go in namespaces of their own.
 A pool lent with `--read-only` is for pods that only restore.
 
+The one that hands seats over may delete a pod of that namespace, and
+deletes one kind: a labelled pod that will not start again and is not
+called ended ([../velero](../velero/README.md#the-one-that-hands-seats-over)),
+such as a job's pod whose node was stopped before its program began. The
+job makes another.
+
 `check.sh` holds `policy.yaml` to the lines that must stay, without a
 cluster. The workflow `chart` runs it.

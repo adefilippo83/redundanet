@@ -432,11 +432,22 @@ holds the file to its lines (the workflow `chart`).
 - **The one that hands seats over gives a seat to one living pod.** It
   hands out nothing until every pod that was there before it has said
   which device it is, has ended or is gone, and only one of it runs
-  (`replicas: 1`, `Recreate`). A seat's text goes from the pool's Secret
-  to the input of `identity take` in the pod: it is in no argument, in
-  no line the script prints and in no file but the one in the pod's
-  memory. Its account reads the pool's Secret, reads the pods of its
-  namespace and runs a command in them, and nothing else.
+  (`replicas: 1`, `Recreate`). A pod whose agent ran and is not running
+  cannot be asked, whatever the cluster counts of its restarts: only an
+  agent that never started took no seat. A seat's text goes from the
+  pool's Secret to the input of `identity take` in the pod: it is in no
+  argument, in no line the script prints and in no file but the one in
+  the pod's memory. Its account reads the pool's Secret, reads the pods
+  of its namespace, runs a command in them and deletes one, and nothing
+  else.
+  The pod it deletes is one that will not start again and that the
+  cluster does not call ended (`dead` in `seats.sh`): its restart
+  policy is `Never`, the agent's container has ended and it has no
+  sandbox, for a minute. It deletes that pod by its uid, never another
+  of its name, and no pod that the cluster starts again, that has a
+  sandbox or that is being deleted (`agent/deploy/velero/check.sh`). It
+  never counts a pod as ended that the cluster does not: a pod is asked,
+  has ended, is gone, or is deleted and then gone.
 - **No folder of a device is in a backup.** Every pod these files and
   the chart make or change, and every claim of a device's volume, carries
   `velero.io/exclude-from-backup` (`check.sh` in both folders holds them

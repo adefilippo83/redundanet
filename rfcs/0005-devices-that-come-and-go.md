@@ -1240,7 +1240,10 @@ Step 2 of this document needs none of this, and nothing it does changes.
 - **A network must know seats first**: its storage servers and its hubs,
   and the member's devices that read the bucket.
 - **The one that hands seats over reads the pool and runs commands in the
-  pods of its namespace.** It is given that namespace and no other.
+  pods of its namespace, and may delete a pod of it.** It is given that
+  namespace and no other. It deletes one kind of pod: one that will not
+  start again and that the cluster does not call ended, which would keep
+  its seat for good.
 - **Whoever may make a pod in that namespace is given a seat.** A pod
   that carries the label gets one, whoever made it. The namespace is the
   line, as it is for a Secret.
@@ -1481,7 +1484,14 @@ And of step 5 alone, for the files in `agent/deploy`:
 
 - The one that hands seats over gives a seat to one living pod: it hands
   out nothing until every pod from before its start has said which
-  device it is, has ended or is gone, and only one of it runs.
+  device it is, has ended or is gone, and only one of it runs. A pod
+  that will not start again and is not called ended it deletes, and
+  waits until that pod is gone: it counts no pod as ended by itself. A
+  pod whose agent ran and is not running is one that cannot be asked,
+  also when the cluster counts no restart of it, as it does of a pod
+  that was stopped with its node: the script first went by that count,
+  and could hand such a pod's seat to another (found on the test
+  cluster, corrected in the files of 3.0.89).
 - No folder of a device is in a backup: every pod that carries the agent
   and every claim of a device's volume has the label by which Velero
   leaves it out. A program's own pod, which step 6's policy changes, has

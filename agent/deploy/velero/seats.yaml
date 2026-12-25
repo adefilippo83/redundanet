@@ -7,8 +7,9 @@
 # redundanet-seat-pool, which no pod mounts, and gives each pod that the
 # policy labelled (policy.yaml) a seat no other pod runs on, by running
 # `redundanet identity take` in the pod's agent container. Its rights are
-# this namespace's: to read that one Secret, to list pods and to run a
-# command in them. docs/kubernetes.md has the whole install.
+# this namespace's: to read that one Secret, to list pods, to run a
+# command in them, and to delete a pod, which it does to one that will not
+# start again (seats.sh, dead). docs/kubernetes.md has the whole install.
 #
 # It takes its two programs out of their own images, mounted as volumes
 # (Kubernetes 1.36): kubectl from the image of the Kubernetes project, and
@@ -32,7 +33,7 @@ rules:
   verbs: ["get"]
 - apiGroups: [""]
   resources: ["pods"]
-  verbs: ["get", "list"]
+  verbs: ["get", "list", "delete"]
 - apiGroups: [""]
   resources: ["pods/exec"]
   verbs: ["create"]
