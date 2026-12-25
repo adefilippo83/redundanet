@@ -84,6 +84,13 @@ func (s *Server) serve(peer identity.Peer, st wire.Stream, req *Request) {
 		s.log.Debug("refused to a seat", "type", req.Type, "peer", peer.Device.Short())
 		return
 	}
+	if peer.Keyless() && !keylessMay(req.Type) {
+		if err = refuse(st, StatusRefused, keylessRefused); err != nil {
+			st.CancelRead(1)
+		}
+		s.log.Debug("refused to a storage node that holds no key", "type", req.Type, "peer", peer.Device.Short())
+		return
+	}
 	switch req.Type {
 	case TypePut:
 		err = s.put(peer, st, req)
@@ -285,11 +292,15 @@ func (s *Server) put(peer identity.Peer, st wire.Stream, req *Request) error {
 	// A device that is not the owner's stores a share only as a repair
 	// worker carrying a task signed by a hub of this network that names
 	// it, this object under this descriptor, and this server for this
-	// share number.
-	repair := peer.Member != owner
+	// share number. A storage node that holds no key stores no other way,
+	// an object of its own member included (owns).
+	repair := !owns(peer, owner)
 	if repair {
 		t := req.Task
 		if t == nil {
+			if peer.Keyless() {
+				return refuse(st, StatusRefused, keylessStores)
+			}
 			return refuse(st, StatusRefused, "only a device of the owner may store this object without a repair task")
 		}
 		if err := t.Verify(s.pol.Network(), time.Now()); err != nil {
@@ -393,7 +404,7 @@ func (s *Server) subject(peer identity.Peer, req *Request) (owner identity.Key, 
 		return owner, false, false, err
 	}
 	for _, o := range owners {
-		if o == peer.Member {
+		if owns(peer, o) {
 			return o, true, false, nil
 		}
 	}
@@ -431,7 +442,7 @@ func (s *Server) get(peer identity.Peer, st wire.Stream, req *Request) error {
 	if err != nil {
 		return refuse(st, StatusFailed, err.Error())
 	}
-	if pres != nil && pres.Tombstoned && peer.Member != owner {
+	if pres != nil && pres.Tombstoned && !owns(peer, owner) {
 		return refuse(st, StatusTombstoned, "deleted by its owner")
 	}
 	sh, err := s.st.OpenShare(owner, req.StorageIndex, req.Number)
@@ -494,7 +505,7 @@ func (s *Server) has(peer identity.Peer, st wire.Stream, req *Request) error {
 	if pres == nil {
 		return writeMsg(st, Response{Status: StatusOK})
 	}
-	if peer.Member == owner {
+	if owns(peer, owner) {
 		_ = s.st.Touch(owner, req.StorageIndex)
 	}
 	return writeMsg(st, Response{Status: StatusOK, Presence: presenceOf(pres)})

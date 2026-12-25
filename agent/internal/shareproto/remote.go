@@ -86,6 +86,13 @@ func (r *Remote) serve(peer identity.Peer, st wire.Stream, req *Request, log *sl
 		log.Info("remote view refused: the device is another member's", "peer", peer.Device.Short())
 		return writeMsg(st, Response{Status: StatusRefused, Message: "this device answers only its own member's devices"})
 	}
+	// A storage node that holds no key is answered nothing by a device of
+	// its member (RFC 0006): no status, nothing started and no question
+	// about a bucket, shared with every device of the member or not.
+	if peer.Keyless() {
+		log.Info("refused to a storage node that holds no key", "type", req.Type, "peer", peer.Device.Short())
+		return writeMsg(st, Response{Status: StatusRefused, Message: keylessRefused})
+	}
 	// A seat is given no status and starts nothing: of a device of its
 	// member it asks about a bucket, and nothing else (seatMay).
 	if peer.Seat() && !seatMay(req.Type) {

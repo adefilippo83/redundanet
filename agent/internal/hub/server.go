@@ -345,7 +345,7 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 		c.probeToken = probeToken()
 		welcome.Probe, welcome.ProbeToken = s.probePort, c.probeToken
 	}
-	seat := c.peer.Seat()
+	seat, keyless := c.peer.Seat(), c.peer.Keyless()
 	if s.cfg.Statements != nil && s.cfg.OnStatement != nil && !seat {
 		welcome.Statements = s.cfg.Statements(c.peer)
 	}
@@ -394,6 +394,9 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 			return
 		}
 		if seat && !seatFrame(typ) {
+			continue
+		}
+		if keyless && !keylessFrame(typ) {
 			continue
 		}
 		switch typ {
@@ -492,6 +495,25 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 func seatFrame(typ byte) bool {
 	switch typ {
 	case wire.FrameHello, wire.FrameConnect, wire.FrameSeek, wire.FrameRelay, wire.FramePing, wire.FramePong:
+		return true
+	}
+	return false
+}
+
+// keylessFrame says whether a hub takes a frame from a storage node that
+// holds no key (RFC 0006). It takes what a storage node sends: its
+// census, its share census, its reports of repair tasks and its
+// statements, whose kinds the statement itself is held to. It is
+// connected and relayed for. It takes no revocation from it: a device
+// that holds no key of its member hands over nothing in the member's
+// name. Any other frame from it is dropped unread and its channel stays
+// up. A frame added to the protocol is not such a device's until it is
+// added here, and to the list TestTheFramesOfAKeylessDeviceArePinned
+// keeps.
+func keylessFrame(typ byte) bool {
+	switch typ {
+	case wire.FrameHello, wire.FrameConnect, wire.FrameSeek, wire.FrameRelay, wire.FramePing, wire.FramePong,
+		wire.FrameCensus, wire.FrameShares, wire.FrameTaskReport, wire.FrameStatement:
 		return true
 	}
 	return false

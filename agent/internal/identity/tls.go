@@ -40,6 +40,11 @@ type Peer struct {
 // it came on (TestAStreamCarriesTheCertificateOfItsConnection).
 func (p Peer) Seat() bool { return p.Certificate.Seat() }
 
+// Keyless reports whether the peer connected with the certificate of a
+// device that holds no key of its member and is no seat (RFC 0006). It
+// is asked where Seat is, and read from the same certificate.
+func (p Peer) Keyless() bool { return p.Certificate.Keyless() }
+
 // Allow decides whether a verified device may connect: the membership
 // package answers it from the signed manifest and the revocation list. It is
 // called with the member's status unknown to this package.

@@ -187,6 +187,9 @@ func SignDelete(network string, dev *identity.DeviceKey, cert *identity.SignedCe
 	if cert.Seat() {
 		return nil, errors.New("shareproto: a seat signs no delete token")
 	}
+	if cert.Keyless() {
+		return nil, errors.New(keylessDelete)
+	}
 	t := &DeleteToken{Network: network, Member: cert.Certificate.Member, Device: dev.ID(), StorageIndex: si, DescriptorHash: dhash,
 		IssuedAt: issuedAt.UTC().Truncate(time.Second), Certificate: *cert}
 	body, err := identity.Marshal(deleteBody{t.Network, t.Member, t.Device, t.StorageIndex, t.DescriptorHash, t.IssuedAt})
@@ -210,6 +213,10 @@ func (t *DeleteToken) Verify(network string) error {
 	// brings it, a device that is no seat too.
 	if t.Certificate.Seat() {
 		return errors.New("shareproto: a seat signs no delete token")
+	}
+	// Nor does a storage node that holds no key (RFC 0006).
+	if t.Certificate.Keyless() {
+		return errors.New(keylessDelete)
 	}
 	c := t.Certificate.Certificate
 	if c.Network != network || c.Member != t.Member || c.Device != t.Device {
@@ -256,6 +263,9 @@ func SignRoot(network string, dev *identity.DeviceKey, cert *identity.SignedCert
 	if cert.Seat() {
 		return nil, errors.New("shareproto: a seat signs no root")
 	}
+	if cert.Keyless() {
+		return nil, errors.New(keylessRoot)
+	}
 	e := &RootEnvelope{Network: network, Member: cert.Certificate.Member, Device: dev.ID(), Version: version, Ciphertext: ciphertext, Certificate: *cert}
 	body, err := identity.Marshal(rootBody{e.Network, e.Member, e.Device, e.Version, e.Ciphertext})
 	if err != nil {
@@ -279,6 +289,11 @@ func (e *RootEnvelope) Verify(network string) error {
 	// that reads it.
 	if e.Certificate.Seat() {
 		return errors.New("shareproto: a seat signs no root")
+	}
+	// Nor does a storage node that holds no key (RFC 0006): it has no
+	// key a root is read with.
+	if e.Certificate.Keyless() {
+		return errors.New(keylessRoot)
 	}
 	c := e.Certificate.Certificate
 	if c.Network != network || c.Member != e.Member || c.Device != e.Device {

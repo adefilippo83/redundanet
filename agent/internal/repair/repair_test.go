@@ -234,6 +234,12 @@ func newStore(t *testing.T, lg *slog.Logger, now func() time.Time) *store.Store 
 // member, under a 2-of-3 manifest.
 func newGrid(t *testing.T) (*grid, []*member) {
 	t.Helper()
+	return newGridOf(t, identity.RoleClient, identity.RoleStorage)
+}
+
+// newGridOf is newGrid with storage nodes of the roles given.
+func newGridOf(t *testing.T, roles ...string) (*grid, []*member) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	g := &grid{t: t, ctx: ctx, allowed: map[identity.Key]bool{}, now: time.Now(), nodes: map[identity.Key]*node{}}
@@ -244,7 +250,7 @@ func newGrid(t *testing.T) (*grid, []*member) {
 	h := newMember(t, 100, identity.RoleHub)
 	g.permit(h.dev.ID())
 	g.hubKey, g.signer = h.dev.ID(), h.dev
-	members := []*member{newMember(t, 1, identity.RoleClient, identity.RoleStorage), newMember(t, 2, identity.RoleClient, identity.RoleStorage), newMember(t, 3, identity.RoleClient, identity.RoleStorage)}
+	members := []*member{newMember(t, 1, roles...), newMember(t, 2, roles...), newMember(t, 3, roles...)}
 	g.m = &manifest.Manifest{Schema: 3, Revision: 1, Network: manifest.Network{Name: "testnet", Encoding: manifest.Encoding{K: 2, N: 3}, QuotaHeadroom: 2, RepairAfterHours: 72},
 		Hubs: []manifest.Hub{{Name: "hub", Key: h.dev.ID()}}}
 	for i, m := range members {

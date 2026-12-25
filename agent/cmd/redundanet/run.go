@@ -140,6 +140,21 @@ func noSeat(st *identity.State) error {
 	return nil
 }
 
+// noKeyless refuses to run an agent, a hub or a command that speaks as a
+// device on the identity of a storage node that holds no key (RFC 0006):
+// one whose certificate has no client role and is no seat's. This version
+// knows such a device and holds it to its list wherever it meets one; it
+// does not run one. An agent started on such an identity would be built
+// as a whole device of the member, with a secret of zeros in the place of
+// the member's. A certificate with the hub role is a hub's, as it was:
+// a hub starts on it, and the engine refuses it to an agent.
+func noKeyless(st *identity.State) error {
+	if st.Certificate.Keyless() && !st.Certificate.HasRole(identity.RoleHub) {
+		return errors.New("this device's certificate is that of a storage node that holds no key, and this version of the agent does not run one: update the agent")
+	}
+	return nil
+}
+
 // seatKeeper reads, for a device whose certificate is a seat's, the
 // device that made the seat, and holds the identity file to what a seat
 // is: it has no secret of the member. For any other device it is the
@@ -169,6 +184,9 @@ func loadRuntime(ctx context.Context, dir, network, mPath, sigPath string, verbo
 	}
 	st, err := loadState(identityPath(d), network)
 	if err != nil {
+		return nil, err
+	}
+	if err := noKeyless(st); err != nil {
 		return nil, err
 	}
 	keeper, err := seatKeeper(d, st)
