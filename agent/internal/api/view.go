@@ -343,6 +343,8 @@ func buildOverview(s Snapshot, online string, l tr) overviewData {
 		bad = bad || i.Kind == "bad"
 	}
 	switch {
+	case s.Jobs == nil && s.Keyless:
+		o.State, o.Title, o.Sub = "node", l.T("hero.node.title"), l.T("hero.keyless.sub")
 	case s.Jobs == nil:
 		o.State, o.Title, o.Sub = "node", l.T("hero.node.title"), l.T("hero.node.sub")
 	case running:

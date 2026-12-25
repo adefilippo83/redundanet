@@ -434,14 +434,21 @@ func TestASeatsAgentHasNoHeadAndNoJobs(t *testing.T) {
 // does there, where the secret is all zero.
 func TestTheMemberSecretIsUsedWhereTheListSays(t *testing.T) {
 	want := map[string]int{
-		// The identity of a member's own device is made with it.
-		"cmd/redundanet/device.go":   1,
+		// The identity a member's device hands a device it certifies is
+		// made with it, in one place (certifiedState), and without it
+		// for a storage node that holds no key (RFC 0006).
+		"cmd/redundanet/device.go": 1,
+		// The identity of a new member's first device is made with it,
+		// a phrase is compared with it, and a device refuses the
+		// identity of a storage node without the key that carries one.
 		"cmd/redundanet/identity.go": 3,
-		// The `object` command, which a seat's identity is refused.
+		// The `object` command, which a seat's identity is refused, and
+		// that of a storage node without the key.
 		"cmd/redundanet/object.go": 1,
 		// The agent: a seat's identity is refused if it holds one, and
-		// the engine of a device that is no seat is given it.
-		"cmd/redundanet/run.go": 2,
+		// so is that of a storage node without the key; the engine of a
+		// device that is neither is given it.
+		"cmd/redundanet/run.go": 3,
 		// The engine: its configuration, the refusal on a seat, and the
 		// two keys made from it.
 		"internal/engine/engine.go": 4,
@@ -481,7 +488,7 @@ func TestTheMemberSecretIsUsedWhereTheListSays(t *testing.T) {
 	}
 	for file, n := range got {
 		if want[file] != n {
-			t.Errorf("%s touches the member's secret on %d lines, and the list says %d: say here what an agent on a seat does there", file, n, want[file])
+			t.Errorf("%s touches the member's secret on %d lines, and the list says %d: say here what an agent on a seat does there, and one on a storage node that holds no key", file, n, want[file])
 		}
 	}
 	for file := range want {
@@ -525,12 +532,12 @@ func TestWhatAnAgentOnASeatLeavesOut(t *testing.T) {
 		"it answers none of the member's devices":     "\tif !*noRemote && !isSeat {\n\t\tremote = answers.handler(rc.state.Member)\n",
 		"it keeps no statements of backups":           "\tif !*probation && !isSeat {\n\t\tstatements := statement.Open(",
 		"it is built by seatAgent":                    "\tif !*probation && isSeat {\n",
-		"it has no book, no head, no jobs, no store":  "\tif !*probation && !isSeat {\n\t\tseats = seat.Open(",
+		"it has no book, no head, no jobs, no store":  "\tif !*probation && !isSeat && !isKeyless {\n\t\tseats = seat.Open(",
 		"it sends a hub no census":                    "\tif isSeat {\n\t\ttoHubs = nil\n\t}\n",
 		"the census it does not send is the one sent": "Census: toHubs,",
 		"it runs no jobs":                             "\tif runner != nil {\n\t\tgo runner.Run(ctx)\n\t}\n",
 		"it answers for no bucket":                    "\t\tif !isSeat {\n\t\t\tanswers.keep(buckets.Kept)\n\t\t}\n",
-		"it pairs and revokes nothing":                "\t\tpair = func(context.Context, string, string, bool) (api.Device, error) { return api.Device{}, errSeatAsks }\n",
+		"it pairs and revokes nothing":                "\t\tpair = func(context.Context, string, string, bool, bool) (api.Device, error) {\n\t\t\treturn api.Device{}, errSeatAsks\n\t\t}\n",
 	} {
 		if strings.Count(agent, line) != 1 {
 			t.Errorf("an agent on a seat: %s. The line that does it is no longer in runAgent, or is there twice", what)

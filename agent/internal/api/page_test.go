@@ -399,7 +399,7 @@ func TestPairingFromThePage(t *testing.T) {
 	dir := t.TempDir()
 	logs := logbuf.New(slog.NewTextHandler(io.Discard, nil), 200)
 	var gotCode, gotPhrase string
-	var gotStorage bool
+	var gotStorage, gotWithKey bool
 	fail := true
 	paired := []Device{{Key: "ne6ftzx2aaaaaaaaaaaa", Name: "falcon", Roles: []string{"client", "storage"}, PairedAt: time.Now().Add(-3 * time.Hour)}, {Key: "ikpijbsqaaaaaaaaaaaa", Roles: []string{"client"}, PairedAt: time.Now()}}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -409,8 +409,8 @@ func TestPairingFromThePage(t *testing.T) {
 			return Snapshot{Device: "dev", Member: "mem", Admission: "listed", Devices: paired, JoinURL: "https://redundanet.com/join.html?mode=device&devicename=falcon", JoinDevice: "falcon",
 				Transport: &transport.Status{Sessions: []transport.SessionStatus{{Peer: "ne6ftzx2aaaaaaaaaaaa", Relay: true, Direct: "192.168.1.4:5"}}}}
 		},
-		Actions: Actions{PairDevice: func(_ context.Context, code, words string, storage bool) (Device, error) {
-			gotCode, gotPhrase, gotStorage = code, words, storage
+		Actions: Actions{PairDevice: func(_ context.Context, code, words string, storage, withKey bool) (Device, error) {
+			gotCode, gotPhrase, gotStorage, gotWithKey = code, words, storage, withKey
 			if fail {
 				return Device{}, errors.New("the new device did not answer")
 			}
@@ -446,7 +446,8 @@ func TestPairingFromThePage(t *testing.T) {
 		t.Fatalf("overview: %s", firstLines(page))
 	}
 	page = read(browser.Get(base + "/network"))
-	for _, want := range []string{"falcon", "client, storage", ">direct<", "ikpijbsq", ">not connected<", `action="action/device-pair"`, `name="phrase"`, `autocomplete="off"`} {
+	for _, want := range []string{"falcon", "client, storage", ">direct<", "ikpijbsq", ">not connected<", `action="action/device-pair"`, `name="phrase"`, `autocomplete="off"`,
+		`name="storage"`, `name="withkey"`, "does not hold your encryption key unless you tick the second box"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the devices view lacks %q", want)
 		}
@@ -466,12 +467,24 @@ func TestPairingFromThePage(t *testing.T) {
 	if p := post(url.Values{"csrf": {csrf}, "code": {" rn3:pair:x "}, "phrase": {phrase}, "storage": {"on"}}); !strings.Contains(p, "The device was not paired: the new device did not answer") {
 		t.Fatalf("a failed pairing: %s", firstLines(p))
 	}
-	if gotCode != "rn3:pair:x" || gotPhrase != phrase || !gotStorage {
-		t.Fatalf("what the action got: %q %v", gotCode, gotStorage)
+	if gotCode != "rn3:pair:x" || gotPhrase != phrase || !gotStorage || gotWithKey {
+		t.Fatalf("what the action got: %q %v %v", gotCode, gotStorage, gotWithKey)
 	}
 	fail = false
-	if p := post(url.Values{"csrf": {csrf}, "code": {"rn3:pair:y"}, "phrase": {phrase}}); !strings.Contains(p, "abcdefgh is paired.") || gotStorage {
+	if p := post(url.Values{"csrf": {csrf}, "code": {"rn3:pair:y"}, "phrase": {phrase}}); !strings.Contains(p, "abcdefgh is paired.") || gotStorage || gotWithKey {
 		t.Fatalf("a pairing: %s", firstLines(p))
+	}
+	// A device that contributes disk is paired without the key, and the
+	// page says so; with the second box it holds it. The second box
+	// alone is of no storage device, and asks nothing.
+	if p := post(url.Values{"csrf": {csrf}, "code": {"rn3:pair:y"}, "phrase": {phrase}, "storage": {"on"}}); !strings.Contains(p, "abcdefgh is paired and does not hold your encryption key") || !gotStorage || gotWithKey {
+		t.Fatalf("a storage device paired without the key: %v %v: %s", gotStorage, gotWithKey, firstLines(p))
+	}
+	if p := post(url.Values{"csrf": {csrf}, "code": {"rn3:pair:y"}, "phrase": {phrase}, "storage": {"on"}, "withkey": {"on"}}); !strings.Contains(p, "abcdefgh is paired. It holds its identity") || !gotStorage || !gotWithKey {
+		t.Fatalf("a storage device paired with the key: %v %v: %s", gotStorage, gotWithKey, firstLines(p))
+	}
+	if p := post(url.Values{"csrf": {csrf}, "code": {"rn3:pair:y"}, "phrase": {phrase}, "withkey": {"on"}}); !strings.Contains(p, "abcdefgh is paired. It holds its identity") || gotStorage || gotWithKey {
+		t.Fatalf("the second box alone: %v %v: %s", gotStorage, gotWithKey, firstLines(p))
 	}
 	for _, line := range logs.Last(200) {
 		if strings.Contains(line.Msg+line.Attrs, "foxtrot") {

@@ -12,7 +12,7 @@ The network needs no step of yours: its name, its hub, the operator keys and whe
 
 ## 2. If you contribute disk: prepare your storage node
 
-A member who contributes disk lists at least one storage device, and the form names one only when you made it one: a node you paired with `redundanet device pair --storage`, or the computer you sit at when you set it up as your storage server. A computer is never listed just because it has the storage role. Prepare the node now, before the form: one line on the node and a pairing command on your laptop, in [install.md](install.md), "Linux storage node". Pairing records the node on your laptop, so `redundanet setup` and `redundanet join-request` fill its key and name into the form; the node prints them too, and `sudo redundanet3 status` on it shows them again. The node needs at least 10 GiB free above its floor. Your contribution in GB is what you promise the network from that disk.
+A member who contributes disk lists at least one storage device, and the form names one only when you made it one: a node you paired with `redundanet device pair --storage`, or the computer you sit at when you set it up as your storage server. A computer is never listed just because it has the storage role. Prepare the node now, before the form: one line on the node and a pairing command on your laptop, in [install.md](install.md), "Linux storage node". From 3.0.92 a node paired so holds no key of yours: it stores for the network and backs up nothing of its own, and `--storage --with-key` is for a node that does both. Pairing records the node on your laptop, so `redundanet setup` and `redundanet join-request` fill its key and name into the form; the node prints them too, and `sudo redundanet3 status` on it shows them again. The node needs at least 10 GiB free above its floor. Your contribution in GB is what you promise the network from that disk.
 
 ## 3. The form
 
@@ -68,7 +68,7 @@ The issue the form opens has the title `[Join Request] Storage device: <name> fo
 
 ## More devices
 
-Every device of yours is certified from the phrase. On a second device, `redundanet setup` offers the two ways: pairing, without moving the phrase (on the new device `redundanet identity pair` shows a one-time code; on a device of yours that has its identity, on the same network or anywhere else (the hub relays the exchange when the two cannot reach each other), the page's "Add a device" form under Devices and network takes the code and the phrase, or in a terminal `redundanet device pair` asks for the code and the phrase, certifies the new device and hands it the identity and the network; add `--storage` if the new device contributes disk), or typing the phrase on the new device (`redundanet identity init --from-phrase`). A plain `identity init` on a second device would make a new member. Devices need no manifest change: servers accept any device whose certificate chains to a listed member.
+Every device of yours is certified from the phrase. On a second device, `redundanet setup` offers the two ways: pairing, without moving the phrase (on the new device `redundanet identity pair` shows a one-time code; on a device of yours that has its identity, on the same network or anywhere else (the hub relays the exchange when the two cannot reach each other), the page's "Add a device" form under Devices and network takes the code and the phrase, or in a terminal `redundanet device pair` asks for the code and the phrase, certifies the new device and hands it the identity and the network; add `--storage` if the new device contributes disk, which makes it a storage node that holds no key of yours, or `--storage --with-key` for one that also backs up its own folders), or typing the phrase on the new device (`redundanet identity init --from-phrase`). A plain `identity init` on a second device would make a new member. Devices need no manifest change: servers accept any device whose certificate chains to a listed member.
 
 For a device reached over SSH only, the certificate file does the same in three commands:
 
@@ -78,4 +78,4 @@ redundanet identity certify --device <KEY> > cert           # where you type the
 redundanet identity accept-certificate cert                 # back on the new device
 ```
 
-The certificate file carries your member secret: copy it over SSH, accept it, then delete both copies.
+The certificate file carries your member secret: copy it over SSH, accept it, then delete both copies. With `certify --storage` the device is a storage node that holds no key, and the file has the certificate and no secret; `--storage --with-key` puts the secret in it.

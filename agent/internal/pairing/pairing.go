@@ -118,8 +118,14 @@ type Offer struct {
 // host name, in the hello, so the existing device can record which machine
 // it certified and name it in the join request. Proof, in the hello, is
 // the new device's signature over the exchange's two one-time keys.
+// Keyless, in the open, says that the offer to come is the identity of a
+// storage node that holds no key of its member (RFC 0006). It is set for
+// that and for nothing else, and a message is read strictly: a device
+// from before the field does not read such an open and gives no answer,
+// so it is offered no identity that it would not take.
 type message struct {
 	Type    string       `cbor:"type"`
+	Keyless bool         `cbor:"keyless,omitempty"`
 	Nonce   []byte       `cbor:"nonce,omitempty"`
 	Network string       `cbor:"network,omitempty"`
 	Device  identity.Key `cbor:"device,omitempty"`
@@ -337,6 +343,23 @@ func (l *Listener) serve(conn net.Conn) (*Offer, error) {
 // over. It returns the device key that was paired and the name the new
 // device gave (its host name, possibly empty).
 func Pair(ctx context.Context, code string, network string, certify func(device identity.Key, name string) (*Offer, error)) (identity.Key, string, error) {
+	return pair(ctx, code, network, false, certify)
+}
+
+// PairWithoutKey is Pair for a storage node that is to hold no key of
+// its member (RFC 0006). The exchange opens by saying so, and a device
+// that runs a version from before such a node does not answer that open:
+// the error is then ErrKeylessUnanswered, and nothing was offered.
+func PairWithoutKey(ctx context.Context, code string, network string, certify func(device identity.Key, name string) (*Offer, error)) (identity.Key, string, error) {
+	return pair(ctx, code, network, true, certify)
+}
+
+// ErrKeylessUnanswered is a pairing for a storage node without the key
+// whose open got no answer: the code is wrong or used up, or the new
+// device runs a version that does not know such a node.
+var ErrKeylessUnanswered = errors.New("no answer to a pairing for a storage node that holds no key")
+
+func pair(ctx context.Context, code string, network string, keyless bool, certify func(device identity.Key, name string) (*Offer, error)) (identity.Key, string, error) {
 	c, err := Parse(code)
 	if err != nil {
 		return identity.Key{}, "", err
@@ -350,7 +373,7 @@ func Pair(ctx context.Context, code string, network string, certify func(device 
 			last = err
 			continue
 		}
-		dev, name, err := pairOver(conn, c, network, certify)
+		dev, name, err := pairOver(conn, c, network, keyless, certify)
 		_ = conn.Close()
 		if err == nil {
 			return dev, name, nil
@@ -362,7 +385,7 @@ func Pair(ctx context.Context, code string, network string, certify func(device 
 	}
 	for _, relay := range c.Relays {
 		conn := newRelayConn(ctx, relay, roomID(c.Secret), sideExisting)
-		dev, name, err := pairOver(conn, c, network, certify)
+		dev, name, err := pairOver(conn, c, network, keyless, certify)
 		_ = conn.Close()
 		if err == nil {
 			return dev, name, nil
@@ -384,7 +407,7 @@ func Pair(ctx context.Context, code string, network string, certify func(device 
 
 var errUnreachable = errors.New("unreachable")
 
-func pairOver(conn net.Conn, c *Code, network string, certify func(identity.Key, string) (*Offer, error)) (identity.Key, string, error) {
+func pairOver(conn net.Conn, c *Code, network string, keyless bool, certify func(identity.Key, string) (*Offer, error)) (identity.Key, string, error) {
 	_ = conn.SetDeadline(time.Now().Add(connTimeout))
 	var s *sealer
 	var shares []byte // the two one-time keys, what the new device signs
@@ -414,11 +437,14 @@ func pairOver(conn net.Conn, c *Code, network string, certify func(identity.Key,
 	if _, err := rand.Read(nonce); err != nil {
 		return identity.Key{}, "", err
 	}
-	if err := s.write(conn, dirToNew, &message{Type: "open", Nonce: nonce}); err != nil {
+	if err := s.write(conn, dirToNew, &message{Type: "open", Keyless: keyless, Nonce: nonce}); err != nil {
 		return identity.Key{}, "", fmt.Errorf("%w: %v", errUnreachable, err)
 	}
 	hello, err := s.read(conn, dirToExisting)
 	if err != nil {
+		if keyless {
+			return identity.Key{}, "", fmt.Errorf("%w: the device at %s did not answer the code: %v", ErrKeylessUnanswered, conn.RemoteAddr(), err)
+		}
 		return identity.Key{}, "", fmt.Errorf("the device at %s did not answer the code: %w", conn.RemoteAddr(), err)
 	}
 	if hello.Type != "hello" || string(hello.Nonce) != string(nonce) {

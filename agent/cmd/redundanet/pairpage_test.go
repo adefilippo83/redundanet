@@ -45,16 +45,16 @@ func TestPairFromThePage(t *testing.T) {
 	defer cancel()
 
 	_, code, _ := newcomer()
-	if _, err := pairFromPage(ctx, rc, code, "eleven words are not a phrase", false); err == nil {
+	if _, err := pairFromPage(ctx, rc, code, "eleven words are not a phrase", false, false); err == nil {
 		t.Fatal("words that are no phrase were accepted")
 	}
-	if _, err := pairFromPage(ctx, rc, code, strings.Join(other.Phrase(), " "), false); err == nil || !strings.Contains(err.Error(), "not the recovery phrase of this device's member") {
+	if _, err := pairFromPage(ctx, rc, code, strings.Join(other.Phrase(), " "), false, false); err == nil || !strings.Contains(err.Error(), "not the recovery phrase of this device's member") {
 		t.Fatalf("another member's phrase: %v", err)
 	}
 	if devices, _ := loadDevices(dd); len(devices) != 0 {
 		t.Fatalf("a refused pairing left a record: %+v", devices)
 	}
-	if _, err := pairFromPage(ctx, rc, "rn3:pair:nonsense", phrase, false); err == nil {
+	if _, err := pairFromPage(ctx, rc, "rn3:pair:nonsense", phrase, false, false); err == nil {
 		t.Fatal("a code that is none was accepted")
 	}
 
@@ -65,7 +65,7 @@ func TestPairFromThePage(t *testing.T) {
 		got <- o
 	}()
 	// The phrase as a person types it: stray spaces, a line break, capitals are theirs to avoid.
-	d, err := pairFromPage(ctx, rc, "  "+code+"\n", "  "+strings.Join(seed.Phrase()[:6], " ")+"\n"+strings.Join(seed.Phrase()[6:], "  ")+" ", true)
+	d, err := pairFromPage(ctx, rc, "  "+code+"\n", "  "+strings.Join(seed.Phrase()[:6], " ")+"\n"+strings.Join(seed.Phrase()[6:], "  ")+" ", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}

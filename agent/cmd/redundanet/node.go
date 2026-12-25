@@ -198,6 +198,7 @@ func requestNode(bin, invite string) error {
 func pairNode(network, bin string, invited bool) error {
 	fmt.Println()
 	fmt.Printf("On a device of yours that has its identity, with the phrase at hand (on this network or anywhere: the hub relays the exchange):\n  redundanet device pair%s --storage\n", networkArg(network))
+	fmt.Println("The node then holds no key of yours: it stores for the network and backs up nothing of its own. For a node that also backs up its own files, add --with-key to that command, and encrypt this node's disk.")
 	fmt.Printf("No other device of yours? Stop this with Ctrl-C, then: sudo redundanet3 node init\n\n")
 	if err := runAsServiceUser(bin, "identity", "pair", "--network", network, "--data-dir", node.DataDir); err != nil {
 		return fmt.Errorf("pairing did not complete (%w); run the install again for a new code, or install.sh finish with a certificate file", err)

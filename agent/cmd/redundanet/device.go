@@ -45,16 +45,23 @@ func runDevice(args []string) error {
 func devicePair(args []string) error {
 	fs := flag.NewFlagSet("device pair", flag.ContinueOnError)
 	dir, network := commonFlags(fs)
-	storage := fs.Bool("storage", false, "grant the new device the storage role")
+	storage := fs.Bool("storage", false, "the new device is a storage node: it stores for the network and holds no key of yours, so it backs up nothing of its own")
+	withKey := fs.Bool("with-key", false, "with --storage: the storage node holds your key too, as your computers do, and backs up its own files; encrypt its disk")
 	serial := fs.Uint64("serial", 0, "certificate serial for this member (default: seconds since 2026-01-01)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *network == "" || fs.NArg() > 1 {
-		return errors.New("usage: device pair [--network NAME] [--storage]; it asks for the code the new device shows, then for the phrase")
+		return errors.New("usage: device pair [--network NAME] [--storage [--with-key]]; it asks for the code the new device shows, then for the phrase")
+	}
+	if *withKey && !*storage {
+		return errors.New("--with-key goes with --storage: a device that is no storage node holds your key always")
 	}
 	d, err := dataDir(*dir)
 	if err != nil {
+		return err
+	}
+	if err := noPhraseHere(d, *network); err != nil {
 		return err
 	}
 	code := fs.Arg(0)
@@ -80,11 +87,14 @@ func devicePair(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	pd, err := pairDevice(ctx, d, *network, code, seed, *storage, *serial)
+	pd, err := pairDevice(ctx, d, *network, code, seed, *storage, *withKey, *serial)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("paired device %s for member %s (%s); it holds its identity and the network now, and can install its service\n", short(pd.Device), seed.MemberKey().Short(), strings.Join(pd.Roles, ", "))
+	if *storage && !*withKey {
+		fmt.Println("it holds no key of yours: it stores for the network and repairs, and backs up nothing of its own. A node that should back up its own files is paired with --storage --with-key, on an encrypted disk")
+	}
 	if *storage {
 		fmt.Printf("storage node %s is on record here: redundanet join-request puts it in the join form, or send its storage: lines to the maintainer\n", pd.Name)
 	}
@@ -126,12 +136,17 @@ func short(key string) string {
 
 // pairDevice is the existing device's side of a pairing, for the command
 // and for the page: it reaches the new device through the code, certifies
-// it from the seed with the client role, and the storage role when asked,
-// hands it the identity and the network, and puts it on record in the data
-// directory dd with its certificate, so the join request can name a
-// storage node and prove it is the member's without anything copied by
-// hand. A serial of 0 is the seconds since 2026-01-01.
-func pairDevice(ctx context.Context, dd, network, code string, seed identity.Seed, storage bool, serial uint64) (pairedDevice, error) {
+// it from the seed, hands it the identity and the network, and puts it on
+// record in the data directory dd with its certificate, so the join
+// request can name a storage node and prove it is the member's without
+// anything copied by hand. A serial of 0 is the seconds since 2026-01-01.
+//
+// What the new device is made (pairedRoles): a device of the member's
+// backups, with the client role and the member's secret; a storage node
+// that holds no key (RFC 0006), with the roles storage and keyless and an
+// identity that has no secret of the member in it; or, withKey, a storage
+// node that is both, as every storage node was before.
+func pairDevice(ctx context.Context, dd, network, code string, seed identity.Seed, storage, withKey bool, serial uint64) (pairedDevice, error) {
 	// The descriptor handed over: the one this device joined with, else the
 	// network built into this binary when that is the one.
 	descriptor := ""
@@ -153,24 +168,29 @@ func pairDevice(ctx context.Context, dd, network, code string, seed identity.See
 	if serial == 0 {
 		serial = uint64(time.Since(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)).Seconds())
 	}
-	roles := []string{identity.RoleClient}
-	if storage {
-		roles = append(roles, identity.RoleStorage)
-	}
+	roles, keyless := pairedRoles(storage, withKey)
 	var issued *identity.SignedCertificate
-	dev, name, err := pairing.Pair(ctx, code, network, func(device identity.Key, _ string) (*pairing.Offer, error) {
-		sc, err := identity.Issue(seed, identity.Certificate{Network: network, Device: device, Roles: roles, IssuedAt: time.Now(), Serial: serial})
+	exchange := pairExchange
+	if keyless {
+		// The exchange says what is being made, and a device that runs
+		// a version from before such a node does not answer it.
+		exchange = pairExchangeWithoutKey
+	}
+	dev, name, err := exchange(ctx, code, network, func(device identity.Key, _ string) (*pairing.Offer, error) {
+		st, err := certifiedState(seed, network, device, roles, serial)
 		if err != nil {
 			return nil, err
 		}
-		issued = sc
-		st := identity.State{Network: network, Member: sc.Certificate.Member, MemberSecret: seed.Secret(), Certificate: *sc}
-		b, err := identity.Marshal(&st)
+		issued = &st.Certificate
+		b, err := identity.Marshal(st)
 		if err != nil {
 			return nil, err
 		}
 		return &pairing.Offer{State: b, Descriptor: descriptor}, nil
 	})
+	if errors.Is(err, pairing.ErrKeylessUnanswered) {
+		return pairedDevice{}, fmt.Errorf("%w. If the code is right, the new device runs a version before %s, which does not run a storage node without the key: update it and pair again, or pair it as a storage node that holds your key (--storage --with-key; on the page, the second box)", err, keylessRuns)
+	}
 	if err != nil {
 		return pairedDevice{}, err
 	}
@@ -180,6 +200,69 @@ func pairDevice(ctx context.Context, dd, network, code string, seed identity.See
 		fmt.Fprintln(os.Stderr, "could not record the device:", err)
 	}
 	return pd, nil
+}
+
+// The two exchanges of a pairing. They are variables so that a test can
+// stand in for a new device that runs a version from before a storage
+// node without the key, which no test can start.
+var (
+	pairExchange           = pairing.Pair
+	pairExchangeWithoutKey = pairing.PairWithoutKey
+)
+
+// keylessRuns is the first version that runs a storage node which holds
+// no key of its member, and whose devices make one (RFC 0006, release B).
+// A device from before it does not answer a pairing for such a node.
+const keylessRuns = "3.0.92"
+
+// pairedRoles is what a pairing or `identity certify` makes of a device:
+// its roles, and whether it is a storage node that holds no key. A
+// storage node holds none unless the member asks for one that does; a
+// device that is no storage node is a device of the member's backups and
+// holds it always.
+func pairedRoles(storage, withKey bool) (roles []string, keyless bool) {
+	switch {
+	case storage && !withKey:
+		return []string{identity.RoleStorage, identity.RoleKeyless}, true
+	case storage:
+		return []string{identity.RoleClient, identity.RoleStorage}, false
+	}
+	return []string{identity.RoleClient}, false
+}
+
+// certifiedState is the identity a member's device hands a device it
+// certifies, without the device's own key, which stays where it was
+// made. Every device of the member's backups is handed the member's
+// secret with its certificate. A storage node that holds no key
+// (RFC 0006) is handed none: the secret is left out here, the one place
+// an identity is made for another device, by what the certificate says.
+func certifiedState(seed identity.Seed, network string, device identity.Key, roles []string, serial uint64) (*identity.State, error) {
+	sc, err := identity.Issue(seed, identity.Certificate{Network: network, Device: device, Roles: roles, IssuedAt: time.Now(), Serial: serial})
+	if err != nil {
+		return nil, err
+	}
+	st := &identity.State{Network: network, Member: sc.Certificate.Member, Certificate: *sc}
+	if !sc.Keyless() {
+		st.MemberSecret = seed.Secret()
+	}
+	return st, nil
+}
+
+// noPhraseHere refuses a command that takes the recovery phrase on a
+// storage node that holds no key (RFC 0006), before the phrase is asked
+// for: the phrase is typed on a device that holds the key, never on one
+// that was made not to. A device with no identity for the network, or
+// one whose identity file is sealed, is not such a node.
+func noPhraseHere(dd, network string) error {
+	path := identityPath(dd)
+	if sealed, err := identity.IsSealed(path); err != nil || sealed {
+		return nil
+	}
+	st, err := identity.Load(path, network, nil)
+	if err != nil || !keylessNode(st) {
+		return nil
+	}
+	return errors.New("this device is a storage node that holds no key of its member, and the recovery phrase is not typed on it: run this on a device that holds the key, one of your computers")
 }
 
 func deviceRevoke(args []string) error {
@@ -196,6 +279,11 @@ func deviceRevoke(args []string) error {
 	device, err := identity.ParseKey(*deviceStr)
 	if err != nil {
 		return err
+	}
+	if d, err := dataDir(*dir); err == nil {
+		if err := noPhraseHere(d, *network); err != nil {
+			return err
+		}
 	}
 	seed, err := readPhrase()
 	if err != nil {

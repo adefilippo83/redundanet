@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/membership"
 	"github.com/adefilippo83/redundanet/agent/internal/pairing"
+	"github.com/adefilippo83/redundanet/agent/internal/release"
 	"github.com/adefilippo83/redundanet/agent/internal/version"
 )
 
@@ -393,6 +395,12 @@ func identityCheck(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A storage node that holds no key has nothing of the phrase to
+	// compare it with but the member's key, and the phrase is not typed
+	// on it.
+	if keylessNode(st) {
+		return noPhraseHere(d, *network)
+	}
 	seed, err := readPhrase()
 	if err != nil {
 		return err
@@ -434,14 +442,16 @@ func identityDeviceKey(args []string) error {
 	fmt.Printf("  redundanet identity certify%s --device %s --storage > certificate\n", networkArg(*network), dev.ID())
 	fmt.Println("then copy the certificate file here and run:")
 	fmt.Printf("  redundanet identity accept-certificate%s certificate\n", networkArg(*network))
+	fmt.Println("With --storage alone this device holds no key of yours: it stores for the network and backs up nothing of its own. For one that also backs up its own files, add --with-key there, and encrypt this device's disk.")
 	return nil
 }
 
 func identityCertify(args []string) error {
 	fs := flag.NewFlagSet("identity certify", flag.ContinueOnError)
-	_, network := commonFlags(fs)
+	dir, network := commonFlags(fs)
 	deviceStr := fs.String("device", "", "the device key to certify, as printed by device-key")
-	storage := fs.Bool("storage", false, "grant the storage role")
+	storage := fs.Bool("storage", false, "the device is a storage node: it stores for the network and holds no key of yours, so it backs up nothing of its own")
+	withKey := fs.Bool("with-key", false, "with --storage: the storage node holds your key too, as your computers do, and backs up its own files; encrypt its disk")
 	serial := fs.Uint64("serial", 0, "certificate serial for this member (default: seconds since 2026-01-01)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -449,9 +459,17 @@ func identityCertify(args []string) error {
 	if *network == "" || *deviceStr == "" {
 		return errors.New("--network and --device are required")
 	}
+	if *withKey && !*storage {
+		return errors.New("--with-key goes with --storage: a device that is no storage node holds your key always")
+	}
 	device, err := identity.ParseKey(*deviceStr)
 	if err != nil {
 		return err
+	}
+	if d, err := dataDir(*dir); err == nil {
+		if err := noPhraseHere(d, *network); err != nil {
+			return err
+		}
 	}
 	seed, err := readPhrase()
 	if err != nil {
@@ -461,25 +479,26 @@ func identityCertify(args []string) error {
 	if *serial == 0 {
 		*serial = uint64(time.Since(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)).Seconds())
 	}
-	roles := []string{identity.RoleClient}
-	if *storage {
-		roles = append(roles, identity.RoleStorage)
-	}
-	sc, err := identity.Issue(seed, identity.Certificate{Network: *network, Device: device, Roles: roles, IssuedAt: time.Now(), Serial: *serial})
+	// What the device lacks travels as one file: the certificate, and the
+	// member secret for a device that holds the key, which is every
+	// device but a storage node made without it. The device seed stays
+	// where it was made. With the secret in it the file is a secret until
+	// the device has accepted it, and the message says so.
+	roles, keyless := pairedRoles(*storage, *withKey)
+	st, err := certifiedState(seed, *network, device, roles, *serial)
 	if err != nil {
 		return err
 	}
-	// What the device lacks travels as one file: the certificate and the
-	// member secret, which every device of the member holds. The device seed
-	// stays where it was made. The file is a secret until the device has
-	// accepted it, and the message says so.
-	st := identity.State{Network: *network, Member: sc.Certificate.Member, MemberSecret: seed.Secret(), Certificate: *sc}
-	out, err := identity.Marshal(&st)
+	out, err := identity.Marshal(st)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "certified device %s for member %s (%s)\n", device.Short(), sc.Certificate.Member.Short(), strings.Join(roles, ", "))
-	fmt.Fprintln(os.Stderr, "the output carries your member secret: copy it to the device over SSH, accept it there, then delete both copies")
+	fmt.Fprintf(os.Stderr, "certified device %s for member %s (%s)\n", device.Short(), st.Member.Short(), strings.Join(roles, ", "))
+	if keyless {
+		fmt.Fprintf(os.Stderr, "the output is the certificate of a storage node that holds no key of yours, and carries no secret: copy it to the node and accept it there. The node has to run %s or later\n", keylessRuns)
+	} else {
+		fmt.Fprintln(os.Stderr, "the output carries your member secret: copy it to the device over SSH, accept it there, then delete both copies")
+	}
 	_, err = os.Stdout.Write(out)
 	return err
 }
@@ -519,10 +538,19 @@ func acceptState(d, network string, dev *identity.DeviceKey, st *identity.State)
 	if err := st.Certificate.Verify(); err != nil {
 		return err
 	}
-	// An identity this version does not run is not written: the device
-	// stays without one, and says why.
-	if err := noKeyless(st); err != nil {
-		return err
+	// The identity of a storage node that holds no key (RFC 0006) is
+	// taken as its makers make it and no other way: with the word in its
+	// certificate, which keeps an agent from before such a node from
+	// taking the device for a whole one, and with no secret of the member
+	// in it. A device does not become such a node by being handed the
+	// secret all the same.
+	if keylessNode(st) {
+		if !st.Certificate.HasRole(identity.RoleKeyless) {
+			return errors.New("the certificate has no client role and does not say keyless: no version of the agent makes one, and this device does not take it")
+		}
+		if st.MemberSecret != (identity.MemberSecret{}) {
+			return errors.New("the identity is that of a storage node that holds no key, and it carries a secret of the member: this device does not take it")
+		}
 	}
 	if st.Certificate.Certificate.Device != dev.ID() {
 		return fmt.Errorf("the certificate is for device %s, this device is %s", st.Certificate.Certificate.Device.Short(), dev.ID().Short())
@@ -535,7 +563,47 @@ func acceptState(d, network string, dev *identity.DeviceKey, st *identity.State)
 		return err
 	}
 	_ = os.Remove(filepath.Join(d, "device-key.pending"))
+	if keylessNode(st) {
+		if note := earlierAgentNote(d, versionOf); note != "" {
+			fmt.Fprintln(os.Stderr, "note:", note)
+		}
+	}
 	return nil
+}
+
+// earlierAgentNote says, for a device that has just become a storage node
+// without the key, that the earlier agent kept beside the running one is
+// from before such a node, when it is: that agent does not start on this
+// identity, so the device cannot be put back to it. It is a note and no
+// refusal. An earlier agent that is put back reads nothing wrongly: one
+// from before the role refuses the certificate, and the one that knows
+// the role and does not run it says so. The file is looked for beside the
+// running program and where the service's own copy lives.
+func earlierAgentNote(d string, ask func(ctx context.Context, exe string) (string, error)) string {
+	var olds []string
+	if exe, err := os.Executable(); err == nil {
+		if exe, err = filepath.EvalSymlinks(exe); err == nil {
+			olds = append(olds, exe+".old")
+		}
+	}
+	if kept := filepath.Join(d, "bin", "redundanet.old"); !slices.Contains(olds, kept) {
+		olds = append(olds, kept)
+	}
+	for _, old := range olds {
+		if _, err := os.Stat(old); err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		v, err := ask(ctx, old)
+		cancel()
+		if err != nil {
+			return fmt.Sprintf("the earlier agent kept beside this one, %s, did not say its version: if it is from before %s it does not run a storage node without the key, and this device cannot be put back to it", old, keylessRuns)
+		}
+		if v != "dev" && release.Less(v, keylessRuns) {
+			return fmt.Sprintf("the earlier agent kept beside this one, %s, is %s, which is before %s: it does not run a storage node without the key, and this device cannot be put back to it", old, v, keylessRuns)
+		}
+	}
+	return ""
 }
 
 // identityPair is the new device's side of pairing: a one-time code shown
@@ -573,7 +641,7 @@ func identityPair(args []string) error {
 	fmt.Printf("device key: %s\n\n", dev.ID())
 	fmt.Println("On a device of yours that already has its identity, within", wait.String()+", run (on this network or anywhere: the hub relays the exchange when the two cannot reach each other):")
 	fmt.Printf("  redundanet device pair%s\n", networkArg(*network))
-	fmt.Println("add --storage there if this device contributes disk. It asks for this code, then for your phrase:")
+	fmt.Println("add --storage there if this device contributes disk: it then holds no key of yours and backs up nothing of its own, unless you add --with-key too. It asks for this code, then for your phrase:")
 	fmt.Printf("\n  %s\n\n", l.Code())
 	fmt.Println("The code is for your eyes until the pairing is done. Waiting...")
 	ctx, cancel := context.WithTimeout(context.Background(), *wait)
@@ -787,6 +855,9 @@ func printState(st *identity.State) {
 	}
 	fmt.Printf("roles:       %s\n", strings.Join(st.Certificate.Certificate.Roles, ", "))
 	fmt.Printf("certified:   %s, serial %d\n", st.Certificate.Certificate.IssuedAt.UTC().Format(time.RFC3339), st.Certificate.Certificate.Serial)
+	if keylessNode(st) {
+		fmt.Println("key:         none. This storage node holds no key of its member: it stores and repairs for the network, and backs up nothing of its own")
+	}
 }
 
 func printPhrase(words []string) {

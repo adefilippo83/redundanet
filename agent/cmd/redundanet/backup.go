@@ -289,11 +289,19 @@ func runBackup(args []string) error {
 		if *upload < 0 && *download < 0 {
 			return errors.New("usage: backup limit [--upload KBPS] [--download KBPS] (kilobytes per second, 0 for no cap)")
 		}
-		st, err := c.Backups(ctx)
-		if err != nil {
-			return err
+		// The caps are the device's: a storage node that holds no key
+		// has them and no backup settings. An agent from before the
+		// request has them in its backup settings.
+		up, down := 0, 0
+		if l, err := c.Limits(ctx); err == nil {
+			up, down = l.UploadKBps, l.DownloadKBps
+		} else {
+			st, serr := c.Backups(ctx)
+			if serr != nil {
+				return serr
+			}
+			up, down = st.UploadKBps, st.DownloadKBps
 		}
-		up, down := st.UploadKBps, st.DownloadKBps
 		if *upload >= 0 {
 			up = *upload
 		}

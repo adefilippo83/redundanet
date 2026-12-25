@@ -58,6 +58,13 @@ pairing").
 
    It asks for the code, then for the phrase.
 
+   From 3.0.92 the Pi is then a storage node that holds no key of yours:
+   it stores for the network and backs up nothing of its own, and whoever
+   takes its card reads none of your backups. `redundanet device pair
+   --storage --with-key` is for a Pi that also backs up its own folders;
+   the image does not encrypt its card, so that Pi keeps your key where
+   anyone can take it out.
+
    The Pi receives its identity and the network, joins, and the code leaves
    the card. Your device records the Pi (key, name, certificate), so
    `redundanet join-request` there opens the join form with the Pi filled
@@ -117,6 +124,9 @@ node installer's `finish`: on the Pi, `sudo -u redundanet3
 `redundanet identity certify --device <KEY> --storage > redundanet-node.cert`;
 back on the Pi, `sudo redundanet-install finish redundanet-node.cert`. The
 pairing code leaves the card once the node has its identity either way.
+From 3.0.92 that file holds the Pi's certificate and no secret of yours,
+and the Pi holds no key; with `--storage --with-key` the file carries your
+member secret and the Pi keeps it.
 
 ## Reset
 

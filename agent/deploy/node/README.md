@@ -22,6 +22,12 @@ curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage
 redundanet device pair --storage                                                   # on the laptop: asks for the code the node shows
 ```
 
+From 3.0.92 a node paired this way holds no key of its member: it stores
+and repairs for the network and backs up nothing of its own. `redundanet
+device pair --storage --with-key` makes the node as it was before, with
+the key, for one that also backs up its own folders
+([install.md](../../../docs/install.md#a-node-paired-without-your-key)).
+
 `node install` refuses a storage path that is not a mount point unless
 told `--allow-root-disk`, keeps `agent.env` and the identity on a second
 run, and prints the `storage:` lines to send for the manifest once paired;
@@ -75,6 +81,11 @@ scp node.cert node:
 # 3. on the node: accept, join, start; the certificate file is destroyed afterwards
 sudo bash install.sh finish node.cert
 ```
+
+From 3.0.92 `identity certify --storage` writes a certificate with the
+roles `storage` and `keyless` and no member secret, so `node.cert` gives
+away nothing of the member's backups; `--storage --with-key` puts the
+member secret in it, for a node that keeps the key.
 
 `prepare` checks the download against the sha256 in `releases/index.yaml`
 on main. `finish` joins the network built into the binary and enables
