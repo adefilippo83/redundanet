@@ -1005,7 +1005,7 @@ func (b *bucket) stored(key string) {
 //
 // What the key holds is in no entry: it was stored since the last one,
 // or the last one is older than beforeFresh and would be gone before
-// the hour after this removal is over. Then the fold is made, whatever
+// the day after this removal is over. Then the fold is made, whatever
 // it costs: nothing that was stored is taken away before a state holds
 // it. Without it the content would be in one state with its removal,
 // which is in none.

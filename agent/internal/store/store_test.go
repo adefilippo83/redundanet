@@ -343,7 +343,12 @@ func TestMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = again.Close()
-	// Another node's record does not match the disk.
+	// Another node's record does not match the disk. The marker is not of
+	// this moment: one made just now would be waited on for its record.
+	before := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(root, markerName), before, before); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Open(Config{Root: root, RecordPath: filepath.Join(t.TempDir(), "other-node"), Floor: 1}); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("foreign record: %v", err)
 	}

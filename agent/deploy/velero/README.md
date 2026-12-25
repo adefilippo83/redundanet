@@ -69,8 +69,8 @@ its image (`--no-update`).
 
 It needs Kubernetes 1.36: it is a shell from one image with `kubectl` and
 the agent taken out of their own images, mounted as volumes. Its rights
-are its namespace's, and three: to read the pool's Secret, to list and
-read pods, and to run a command in them.
+are its namespace's: to read the pool's Secret, to list and read pods and
+to delete one, and to run a command in them.
 
 - It looks every two seconds at the pods that carry the label, and gives
   the first that waits the first seat no pod runs on, by piping the
@@ -84,6 +84,25 @@ read pods, and to run a command in them.
   it asks each pod that was there before it which device it is
   (`redundanet identity show`), and hands out nothing until each has
   answered, has ended or is gone.
+- One pod it deletes: a pod that will not start again and that the
+  cluster does not call ended. Its restart policy is `Never`, the agent's
+  container has ended and the pod has no sandbox, which is what a node
+  that was stopped and started leaves of a job's pod that was still
+  before its own program. The cluster calls it `Pending` for good. It
+  cannot be asked, and the seat it took is in its volume: left there, it
+  keeps that seat, and after a new start of the one that hands seats over
+  it stops every seat. After a minute as such (`DEAD`, in seconds) it is
+  deleted, that pod and no other of its name, and what made it makes
+  another. A pod that the cluster starts again, one that has a sandbox
+  and one that is being deleted already are left alone. When the deletion
+  is refused, the log names the pod and the command to delete it.
+- A pod whose agent ran and is not running cannot be asked, and no seat
+  is handed out until it answers, ends or is gone. That is so whatever
+  the cluster counts of its restarts: a pod that was stopped with its
+  node shows an agent that ended and no restart, until the node starts
+  it again. Only a pod whose agent never started took no seat. (The
+  script before 3.0.89 went by the count of restarts alone, and could
+  hand the seat of such a pod to another.)
 - It reads the pool again when the Secret changes: a pool replaced is
   followed without a restart. A line that is no seat is passed by and
   named by its number.

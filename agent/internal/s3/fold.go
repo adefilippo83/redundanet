@@ -510,11 +510,12 @@ func (g *Gateway) fold(ctx context.Context) error {
 // beforeAll is for how long every entry of what a bucket held before a
 // removal is kept. An entry older than beforeFresh holds nothing for a
 // removal that comes now, which has one of its own made: so the entry a
-// removal goes by is there for beforeAll less beforeFresh after it, an
-// hour.
+// removal goes by is there for beforeAll less beforeFresh after it, a
+// day. It is a time and no count: a count of entries is one that whoever
+// empties a bucket can reach, and so push the entry of before out.
 const (
-	beforeAll   = 2 * time.Hour
 	beforeFresh = time.Hour
+	beforeAll   = beforeFresh + 24*time.Hour
 )
 
 // pruneBuckets applies a bucket's history to its snapshots and leaves
@@ -525,26 +526,24 @@ const (
 // a state of a bucket is dropped.
 //
 // What a bucket held before a removal (beforeSetOf) is kept by the time
-// of the removal: every entry for beforeAll, the first of each hour for
-// a day and the first of each day for the history days. The first, where
-// a state of the bucket is the last: nothing that comes later in the
-// hour or in the day, such as what somebody who empties the bucket goes
-// on to do, takes the place of the entry made before it began.
+// of the removal: every entry for beforeAll, then the first of each day
+// for the history days. The first, where a state of the bucket is the
+// last: nothing that comes later in the day, such as what somebody who
+// empties the bucket goes on to do, takes the place of the entry made
+// before it began.
 func pruneBuckets(snaps []snapshot.Snapshot, days func(bucket string) int, pinned func(id string) bool, now time.Time) []snapshot.Snapshot {
 	keep := map[string]bool{}
 	seen := map[string]bool{}
-	// The first entry of each hour and of each day of what a bucket held
-	// before a removal: the snapshots are in the order they were made.
+	// The first entry of each day of what a bucket held before a removal:
+	// the snapshots are in the order they were made.
 	firstOf := map[string]bool{}
 	for i := range snaps {
 		s := &snaps[i]
 		if !strings.HasPrefix(s.Set, snapshot.BucketSetPrefix+beforePrefix) {
 			continue
 		}
-		for _, of := range []string{s.Set + "/h/" + s.Started.UTC().Format("2006-01-02T15"), s.Set + "/d/" + s.Started.UTC().Format("2006-01-02")} {
-			if !seen[of] {
-				seen[of], firstOf[of+"/"+s.ID] = true, true
-			}
+		if of := s.Set + "/d/" + s.Started.UTC().Format("2006-01-02"); !seen[of] {
+			seen[of], firstOf[of+"/"+s.ID] = true, true
 		}
 	}
 	for i := len(snaps) - 1; i >= 0; i-- {
@@ -560,8 +559,8 @@ func pruneBuckets(snaps []snapshot.Snapshot, days func(bucket string) int, pinne
 			continue
 		}
 		if of, ok := strings.CutPrefix(name, beforePrefix); ok {
-			hour, day := s.Set+"/h/"+s.Started.UTC().Format("2006-01-02T15")+"/"+s.ID, s.Set+"/d/"+s.Started.UTC().Format("2006-01-02")+"/"+s.ID
-			keep[s.ID] = age <= beforeAll || age <= 24*time.Hour && firstOf[hour] || age <= time.Duration(days(of))*24*time.Hour && firstOf[day]
+			day := s.Set + "/d/" + s.Started.UTC().Format("2006-01-02") + "/" + s.ID
+			keep[s.ID] = age <= beforeAll || age <= time.Duration(days(of))*24*time.Hour && firstOf[day]
 			continue
 		}
 		if name != uploadsName && !bucketName.MatchString(name) {

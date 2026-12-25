@@ -24,6 +24,8 @@ mkdir -p "$tmp/bin"
 #   deaf/POD    the pod cannot be asked
 #   lost/POD    the pod takes the next seat and the answer is lost on its way
 #   refuses/POD the pod's agent takes no seat and says so
+#   kept/POD    the pod may not be deleted
+#   deleted     the pods that were deleted, a name on a line each
 #   nolist      the pods cannot be listed
 #   calls       every call, with its arguments
 cat > "$tmp/bin/kubectl" <<'K'
@@ -42,6 +44,20 @@ get)
     [ -f "$FAKE/pool" ] || { echo "Error from server (NotFound): secrets \"$2\" not found" >&2; exit 1; }
     base64 < "$FAKE/pool" | tr -d '\n'; exit 0 ;;
   esac ;;
+delete)
+  # Only the form seats.sh uses: one pod by its address, and in the input
+  # the uid it must have.
+  [ "$1" = --raw ] && [ "$3 $4" = "-f -" ] && [ $# = 4 ] || { echo "the made-up kubectl deletes one pod, by --raw ADDRESS -f -: $*" >&2; exit 2; }
+  pod=${2#/api/v1/namespaces/velero/pods/}
+  case "$pod" in */*|"") echo "the made-up kubectl does not know the address $2" >&2; exit 2 ;; esac
+  uid=$(sed -n 's/.*"preconditions":{"uid":"\([^"]*\)"}.*/\1/p')
+  [ -n "$uid" ] || { echo "the pod was to be deleted whatever its uid" >&2; exit 2; }
+  [ -e "$FAKE/kept/$pod" ] && { echo "Error from server (Forbidden): pods \"$pod\" is forbidden: User \"system:serviceaccount:velero:redundanet-seats\" cannot delete resource \"pods\"" >&2; exit 1; }
+  grep -q "^[^|]*|$pod|" "$FAKE/pods" || { echo "Error from server (NotFound): pods \"$pod\" not found" >&2; exit 1; }
+  grep -q "^$uid|$pod|" "$FAKE/pods" || { echo "Error from server (Conflict): the UID in the precondition is not the pod's" >&2; exit 1; }
+  grep -v "^$uid|$pod|" "$FAKE/pods" > "$FAKE/pods.new" || true
+  mv "$FAKE/pods.new" "$FAKE/pods"
+  echo "$pod" >> "$FAKE/deleted"; echo '{"kind":"Pod"}'; exit 0 ;;
 exec)
   stdin=
   [ "$1" = -i ] && { stdin=yes; shift; }
@@ -90,17 +106,22 @@ R
 chmod +x "$tmp/bin/kubectl" "$tmp/bin/redundanet"
 
 # A cluster and a script's memory, both new.
-cluster() { FAKE=$tmp/cluster.$1; WORKDIR=$tmp/work.$1; rm -rf "$FAKE" "$WORKDIR"; mkdir -p "$FAKE/id" "$FAKE/deaf" "$FAKE/lost" "$FAKE/refuses"; : > "$FAKE/pods"; : > "$FAKE/calls"; export FAKE; }
+cluster() { FAKE=$tmp/cluster.$1; WORKDIR=$tmp/work.$1; rm -rf "$FAKE" "$WORKDIR"; mkdir -p "$FAKE/id" "$FAKE/deaf" "$FAKE/lost" "$FAKE/refuses" "$FAKE/kept"; : > "$FAKE/pods"; : > "$FAKE/calls"; : > "$FAKE/deleted"; export FAKE; DEAD=0; }
 # A new pod of the script's: its memory is gone.
 restart() { rm -rf "$WORKDIR"; }
 seat() { echo "rn3:seat:$1-TEXTOFASEAT$1"; }
 pool() { : > "$FAKE/pool"; for s in "$@"; do seat "$s" >> "$FAKE/pool"; done; }
 # pod NAME [PHASE [RUNNING [RESTARTS]]]: its uid is u-NAME.
 pod() { echo "u-$1|$1|${2:-Running}|${3-2026-01-01T00:00:00Z}|${4:-0}" >> "$FAKE/pods"; }
+# stopped NAME [POLICY [SANDBOX [ENDED [DELETING [UID [RESTARTS]]]]]]: a pod whose
+# agent ran and is not running. With nothing more it is one that will not
+# start again: its policy is Never, it has no sandbox and its agent ended.
+stopped() { echo "${6:-u-$1}|$1|Pending||${7:-3}|${4-0}|${3-False}|${2-Never}|${5-}" >> "$FAKE/pods"; }
 gone() { grep -v "^u-$1|" "$FAKE/pods" > "$FAKE/pods.new" || true; mv "$FAKE/pods.new" "$FAKE/pods"; }
+deleted() { [ "$(tr '\n' ' ' < "$FAKE/deleted")" = "$1" ] || fail "$2: the pods deleted are '$(tr '\n' ' ' < "$FAKE/deleted")', and '$1' was expected"; }
 ends() { sed "s/^u-$1|$1|Running|/u-$1|$1|Succeeded|/" "$FAKE/pods" > "$FAKE/pods.new"; mv "$FAKE/pods.new" "$FAKE/pods"; }
 look() {
-  out=$(PATH="$tmp/bin:$PATH" NAMESPACE=velero WORK="$WORKDIR" LOOKS=1 EVERY=0 "${shell[@]}" "$here/seats.sh" 2>&1) || fail "$1: seats.sh ended with an error: $out"
+  out=$(PATH="$tmp/bin:$PATH" NAMESPACE=velero WORK="$WORKDIR" LOOKS=1 EVERY=0 DEAD="$DEAD" "${shell[@]}" "$here/seats.sh" 2>&1) || fail "$1: seats.sh ended with an error: $out"
   said="$said
 $out"
   # Nothing of a seat's text is said, and none is in an argument.
@@ -114,6 +135,14 @@ count() { grep -c -- "$1" "$FAKE/calls" || true; }
 
 sh -n "$here/seats.sh" || fail "seats.sh does not parse"
 said=
+
+# What the script asks the cluster of a pod is made up here, so the
+# script is held to the fields it asks for: that an agent ended, now or
+# the last time, whether the pod has a sandbox, its restart policy and
+# whether it is being deleted.
+for field in '.state.running.startedAt' '.restartCount' '.state.terminated.exitCode' '.lastState.terminated.exitCode' 'PodReadyToStartContainers' '.spec.restartPolicy' '.metadata.deletionTimestamp'; do
+  grep '^pods=' "$here/seats.sh" | grep -qF -- "$field" || fail "seats.sh does not ask the cluster for $field"
+done
 
 # No pod waits: the pool is not read and no pod is asked.
 cluster empty; pool k1 k2
@@ -162,6 +191,35 @@ gone c
 look "after a new start, a pod is gone"
 is g k3 "after a new start, a pod is gone"
 
+# After a new start, a pod whose agent was stopped with its node and has
+# not been started again yet: the cluster counts no restart of it, and it
+# may have a seat. It is not taken for a pod whose agent never started:
+# its seat is handed to no other, until it answers.
+cluster node; pool k1 k2
+pod a; pod b
+look "before the node stopped"
+is a k1 "before the node stopped"; is b k2 "before the node stopped"
+restart
+gone a; gone b; stopped a Always True 255 "" "" 0; stopped b Always False 0 "" "" 0; pod c
+look "pods stopped with their node"
+is c "" "pods stopped with their node"
+says "2 pods from before this start cannot be asked" "pods stopped with their node"
+says "end or are gone: a b" "pods stopped with their node"
+[ "$(count ' identity take')" = 2 ] || fail "pods stopped with their node: a seat was handed to another pod"
+deleted "" "pods stopped with their node"
+# They are started again, and each still has its seat.
+gone a; gone b; pod a Running 2026-01-01T00:00:00Z 1; pod b Running 2026-01-01T00:00:00Z 1
+look "they are started again"
+is a k1 "they are started again"; is b k2 "they are started again"; is c "" "they are started again"
+says "no seat is free: 1 pods wait" "they are started again"
+# One whose agent never started took no seat, and is not waited for.
+restart
+gone c; pod c Pending "" 0; pod d
+gone b
+look "a pod whose agent never started"
+silent "cannot be asked" "a pod whose agent never started"
+is d k2 "a pod whose agent never started"
+
 # After a new start, a pod that cannot be asked: nothing is handed out,
 # though a seat may be free, until it answers or is gone.
 cluster deaf; pool k1 k2
@@ -173,6 +231,8 @@ gone a; : > "$FAKE/deaf/b"; pod c
 look "a pod that cannot be asked"
 is c "" "a pod that cannot be asked"
 says "1 pods from before this start cannot be asked" "a pod that cannot be asked"
+says "end or are gone: b" "a pod that cannot be asked"
+deleted "" "a pod that cannot be asked"
 rm "$FAKE/deaf/b"
 look "it answers"
 is c k1 "it answers"
@@ -182,6 +242,106 @@ pod d Pending ""; pod e
 gone b
 look "an agent that never started"
 is e k2 "an agent that never started"
+
+# A pod that will not start again: after a new start it cannot be asked,
+# and it would stop every seat for as long as it is there. It is deleted,
+# that pod and no other, and nothing is handed out before it is gone.
+cluster dead; pool k1 k2
+pod a; pod b
+look "before the node stopped"
+is a k1 "before the node stopped"; is b k2 "before the node stopped"
+restart
+gone a; gone b; stopped a; pod c
+DEAD=3600
+look "a pod that will not start again, just seen"
+deleted "" "a pod that will not start again, just seen"
+is c "" "a pod that will not start again, just seen"
+says "1 pods from before this start cannot be asked" "a pod that will not start again, just seen"
+says "end or are gone: a" "a pod that will not start again, just seen"
+DEAD=0
+look "a pod that will not start again"
+deleted "a " "a pod that will not start again"
+says "the pod a will not start again" "a pod that will not start again"
+says "It is deleted" "a pod that will not start again"
+grep -q ' delete --raw /api/v1/namespaces/velero/pods/a -f -$' "$FAKE/calls" || fail "a pod that will not start again: it was not deleted by its address, with what it must be in the input"
+look "a pod that will not start again, gone"
+is c k1 "a pod that will not start again, gone"
+[ "$(count ' delete ')" = 1 ] || fail "a pod that will not start again, gone: a pod was deleted twice"
+
+# The same with the script's memory kept: the pod held a seat, which is
+# free when the pod is gone.
+cluster dead-held; pool k1
+pod a
+look "a pod on a seat"
+is a k1 "a pod on a seat"
+gone a; stopped a; pod b
+look "its node stopped it"
+deleted "a " "its node stopped it"
+look "its node stopped it, gone"
+is b k1 "its node stopped it, gone"
+
+# What is not such a pod is not deleted: one the cluster starts again,
+# one that has a sandbox, one whose agent has not ended, one that is
+# being deleted, one that has ended, and one whose agent runs.
+cluster not-dead; pool k1
+look "no pod yet"
+stopped always Always; stopped onfailure OnFailure; stopped sandbox Never True; stopped unknown Never ""
+stopped waiting Never False ""; stopped deleting Never False 0 2026-01-01T00:00:00Z
+pod ended Failed ""; pod runs
+look "pods that may start again"
+look "pods that may start again, again"
+deleted "" "pods that may start again"
+[ "$(count ' delete ')" = 0 ] || fail "pods that may start again: a deletion was asked"
+is runs k1 "pods that may start again"
+
+# A pod that became one that starts again is not held to what it was.
+cluster back; pool k1
+stopped a
+DEAD=3600
+look "seen once"
+[ -s "$WORKDIR/dead" ] || fail "seen once: the pod was not noted"
+gone a; pod a
+look "it runs again"
+[ ! -s "$WORKDIR/dead" ] || fail "it runs again: the pod is still noted as one that will not start"
+DEAD=0
+look "it runs again, later"
+deleted "" "it runs again"
+is a k1 "it runs again"
+
+# A pod of the same name made meanwhile is another pod: it is not deleted.
+cluster renamed; pool k1
+stopped a Never False 0 "" u-other
+sed 's/"uid":"%s"/"uid":"u-a"/' "$here/seats.sh" > "$tmp/seats-other-uid.sh"
+grep -q '"uid":"u-a"' "$tmp/seats-other-uid.sh" || fail "a pod of the same name: seats.sh no longer gives the uid as this check expects"
+out=$(PATH="$tmp/bin:$PATH" NAMESPACE=velero WORK="$WORKDIR" LOOKS=1 EVERY=0 DEAD=0 "${shell[@]}" "$tmp/seats-other-uid.sh" 2>&1) || fail "a pod of the same name: seats.sh ended with an error: $out"
+deleted "" "a pod of the same name"
+says "could not be deleted" "a pod of the same name"
+
+# A pod that may not be deleted: it is said, with the pod's name and what
+# to do, once, and nothing is handed out.
+cluster kept; pool k1 k2
+pod a
+look "before"
+restart
+gone a; stopped a; : > "$FAKE/kept/a"; pod b
+# The pod was seen long ago: the deletion is asked at this look.
+DEAD=3600
+mkdir -p "$WORKDIR"; echo "u-a 1000" > "$WORKDIR/dead"
+look "a pod that may not be deleted"
+deleted "" "a pod that may not be deleted"
+says "the pod a will not start again and could not be deleted" "a pod that may not be deleted"
+says "kubectl -n velero delete pod a" "a pod that may not be deleted"
+is b "" "a pod that may not be deleted"
+# It is asked again after as long, and not at every look.
+look "a pod that may not be deleted, again"
+silent "could not be deleted" "a pod that may not be deleted, again"
+[ "$(count ' delete ')" = 1 ] || fail "a pod that may not be deleted, again: the deletion was asked again at the next look"
+DEAD=0
+rm "$FAKE/kept/a"
+look "a pod that may be deleted now"
+deleted "a " "a pod that may be deleted now"
+look "a pod that may be deleted now, gone"
+is b k1 "a pod that may be deleted now, gone"
 
 # A seat that was handed, and the answer lost on its way: the seat is
 # that pod's until the pod has been asked, and no other pod gets it.
@@ -253,7 +413,8 @@ grep -A2 'resources: \["secrets"\]' "$f" | grep -q 'resourceNames: \["redundanet
 grep -A2 'resources: \["secrets"\]' "$f" | grep -q 'verbs: \["get"\]' || fail "seats.yaml: the pool is read and not changed"
 if grep -q 'secretName\|ClusterRole' "$f"; then fail "seats.yaml: no pod mounts the pool, and its rights are its namespace's"; fi
 # kubectl reads a pod before it runs a command in it.
-grep -A1 'resources: \["pods"\]' "$f" | grep -q 'verbs: \["get", "list"\]' || fail "seats.yaml: pods are listed and read, and nothing else"
+grep -A1 'resources: \["pods"\]' "$f" | grep -q 'verbs: \["get", "list", "delete"\]' || fail "seats.yaml: pods are listed, read and deleted, and nothing else"
+if grep -q 'deletecollection\|"\*"\|patch\|update' "$f"; then fail "seats.yaml: no right over many pods at once, and none to change one"; fi
 grep -A1 'resources: \["pods/exec"\]' "$f" | grep -q 'verbs: \["create"\]' || fail "seats.yaml: a command is run in a pod"
 [ "$(grep -c 'verbs:' "$f")" = 3 ] || fail "seats.yaml: three rights and no more"
 grep -q 'type: Recreate' "$f" || fail "seats.yaml: two that hand seats out would hand one seat twice"

@@ -12,14 +12,18 @@
 # word.
 #
 # It needs kubectl and redundanet on its PATH, and the right to read the
-# pool's Secret, to list pods and to run a command in them. A seat's text
-# is in no argument and in nothing this script prints: it goes from a file
-# in memory to the input of a command.
+# pool's Secret, to list pods, to run a command in them and to delete one.
+# A seat's text is in no argument and in nothing this script prints: it
+# goes from a file in memory to the input of a command.
 #
 # What it keeps is in WORK, which is in the pod's memory and ends with the
 # pod: which pod runs on which seat. After a new pod of its own it asks
 # the pods that were there before it which device each is, and hands out
 # nothing until each has answered, has ended or is gone.
+#
+# One pod it deletes: a pod that the cluster will not start again and does
+# not call ended (see dead, below). Such a pod can never be asked, and it
+# keeps the seat it took for as long as it is there.
 NAMESPACE=${NAMESPACE:?the namespace is not set}
 POOL=${POOL:-redundanet-seat-pool}
 WANTS=${WANTS:-redundanet.com/seat=wanted}
@@ -28,10 +32,13 @@ EVERY=${EVERY:-2}
 WORK=${WORK:-/work}
 # LOOKS: how many times it looks before it ends. Empty: it does not end.
 LOOKS=${LOOKS:-}
+# DEAD: for how many seconds a pod must have been one that will not start
+# again before it is deleted.
+DEAD=${DEAD:-60}
 
 umask 077
 mkdir -p "$WORK" || exit 1
-for f in held tried asked old; do [ -f "$WORK/$f" ] || : > "$WORK/$f"; done
+for f in held tried asked old dead; do [ -f "$WORK/$f" ] || : > "$WORK/$f"; done
 
 say() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 # tell WHAT WORDS: said once, and again when the words change.
@@ -60,8 +67,21 @@ has() { awk -v u="$2" '$1 == u { print ($2 == "" ? "-" : $2); exit }' "$WORK/$1"
 drop() { awk -v u="$2" '$1 != u' "$WORK/$1" > "$WORK/$1.new" && mv "$WORK/$1.new" "$WORK/$1"; }
 
 # The pods that carry the label, the oldest first, a line each:
-#   UID|NAME|PHASE|since when the agent's container runs|its restarts
-pods="{range .items[*]}{.metadata.uid}{\"|\"}{.metadata.name}{\"|\"}{.status.phase}{\"|\"}{.status.initContainerStatuses[?(@.name==\"$AGENT\")].state.running.startedAt}{.status.containerStatuses[?(@.name==\"$AGENT\")].state.running.startedAt}{\"|\"}{.status.initContainerStatuses[?(@.name==\"$AGENT\")].restartCount}{.status.containerStatuses[?(@.name==\"$AGENT\")].restartCount}{\"\\n\"}{end}"
+#   UID|NAME|PHASE|since when the agent's container runs|its restarts|
+#   the code the agent's container ended with, when it has ended, now or
+#   the last time|
+#   whether the pod has a sandbox|its restart policy|since when it is
+#   being deleted
+agent="{.status.initContainerStatuses[?(@.name==\"$AGENT\")]STATE}{.status.containerStatuses[?(@.name==\"$AGENT\")]STATE}"
+of() { printf '%s' "$agent" | sed "s/STATE/$1/g"; }
+pods="{range .items[*]}{.metadata.uid}{\"|\"}{.metadata.name}{\"|\"}{.status.phase}{\"|\"}$(of .state.running.startedAt){\"|\"}$(of .restartCount){\"|\"}$(of .state.terminated.exitCode)$(of .lastState.terminated.exitCode){\"|\"}{.status.conditions[?(@.type==\"PodReadyToStartContainers\")].status}{\"|\"}{.spec.restartPolicy}{\"|\"}{.metadata.deletionTimestamp}{\"\\n\"}{end}"
+
+# del UID NAME: asks the cluster to delete the pod of that name, if it is
+# still the pod that was looked at.
+del() {
+  printf '{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"uid":"%s"}}\n' "$1" |
+    k delete --raw "/api/v1/namespaces/$NAMESPACE/pods/$2" -f - > /dev/null 2> "$WORK/err"
+}
 
 # ask POD: which device the pod's agent says it is. It prints the device's
 # key, or "none" when the agent answered that it has no identity, or
@@ -132,17 +152,49 @@ look() {
   fi
   # What is kept of a pod ends with the pod.
   awk -F'|' '{ print $1 }' "$WORK/live" > "$WORK/uids"
-  for f in held tried asked old; do
+  for f in held tried asked old dead; do
     awk -v uids="$WORK/uids" 'FILENAME == uids { live[$1] = 1; next } $1 in live' "$WORK/uids" "$WORK/$f" > "$WORK/$f.new" && mv "$WORK/$f.new" "$WORK/$f"
   done
-  for f in "$WORK"/said.take.*; do
+  for f in "$WORK"/said.take.* "$WORK"/said.dead.*; do
     [ -e "$f" ] || continue
-    grep -q "^${f##*.take.}\$" "$WORK/uids" || rm -f "$f"
+    grep -q "^${f##*.}\$" "$WORK/uids" || rm -f "$f"
   done
 
-  unknown=0
+  # dead: a pod that will not start again. Its restart policy is Never,
+  # the agent's container has ended and the pod has no sandbox: the node
+  # stopped it, and starts no pod of that policy a second time. Where that
+  # was before the pod's own program began, the cluster goes on calling
+  # the pod Pending, so it is never one that has ended. It cannot be
+  # asked, and the seat it took is in its volume for as long as the pod is
+  # there. It is deleted: a pod that is gone holds no seat, and what made
+  # the pod makes another. A pod that is deleted in error is one run of a
+  # job; a seat is on two pods in no case. One that is being deleted
+  # already is left to that.
+  now=$(date +%s)
+  while IFS='|' read -r uid name phase running restarts ended sandbox policy deleting; do
+    if [ "$policy" != Never ] || [ -n "$running" ] || [ -z "$ended" ] || [ "$sandbox" != False ] || [ -n "$deleting" ]; then
+      [ -s "$WORK/dead" ] && [ -n "$(has dead "$uid")" ] && drop dead "$uid"
+      continue
+    fi
+    since=$(has dead "$uid")
+    if [ -z "$since" ]; then
+      since=$now
+      echo "$uid $now" >> "$WORK/dead"
+    fi
+    [ $((now - since)) -ge "$DEAD" ] || continue
+    if del "$uid" "$name"; then
+      tell "dead.$uid" "the pod $name will not start again: its agent ended, it has no sandbox and its restart policy is Never. It is deleted"
+    else
+      tell "dead.$uid" "the pod $name will not start again and could not be deleted: $(first "$WORK/err"). Delete it by hand: kubectl -n $NAMESPACE delete pod $name"
+      # It is tried again after as long, not at every look.
+      drop dead "$uid"
+      echo "$uid $now" >> "$WORK/dead"
+    fi
+  done < "$WORK/live"
+
+  unknown=0; who=
   : > "$WORK/waiting"
-  while IFS='|' read -r uid name phase running restarts; do
+  while IFS='|' read -r uid name phase running restarts ended rest; do
     [ -n "$(has held "$uid")" ] && continue
     tried=$(has tried "$uid")
     before=
@@ -154,18 +206,20 @@ look() {
       continue
     fi
     if [ -z "$running" ]; then
-      if [ -z "$tried" ] && [ "${restarts:-0}" = 0 ]; then
-        # Its agent has not started once: it took no seat.
+      if [ -z "$tried" ] && [ "${restarts:-0}" = 0 ] && [ -z "$ended" ]; then
+        # Its agent has not started once: it took no seat. An agent that
+        # ran and was stopped with its node has not been started again
+        # either, and may have a seat: that it ended tells the two apart.
         echo "$uid" >> "$WORK/asked"
       elif [ -z "$tried" ]; then
-        unknown=$((unknown + 1))
+        unknown=$((unknown + 1)); who="$who $name"
       fi
       continue
     fi
     is=$(ask "$name")
     case "$is" in
     "")
-      [ -z "$tried" ] && unknown=$((unknown + 1))
+      [ -z "$tried" ] && { unknown=$((unknown + 1)); who="$who $name"; }
       ;;
     none)
       # It took nothing: the seat it was handed is free again, and the
@@ -184,7 +238,7 @@ look() {
   done < "$WORK/live"
 
   if [ "$unknown" -gt 0 ]; then
-    tell unknown "$unknown pods from before this start cannot be asked which seat they run on: no seat is handed out until they answer, end or are gone"
+    tell unknown "$unknown pods from before this start cannot be asked which seat they run on: no seat is handed out until they answer, end or are gone:$who"
     return 0
   fi
   quiet unknown
