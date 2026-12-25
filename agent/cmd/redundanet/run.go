@@ -786,6 +786,30 @@ func runAgent(args []string) error {
 				}
 			}
 			daysClosed.Store(&closed)
+			// And the retention lock the store enforces, once a day and
+			// when it changes: a report states only what a device signed.
+			go retentionStatements(ctx, lockLooks, func() (store.Lock, bool) {
+				if !statements.Wanted(statement.KindRetention) {
+					return store.Lock{}, false // no hub asked for it
+				}
+				l, err := st.Lock()
+				if err != nil {
+					rc.log.Warn("the retention lock was not read for its statement", "err", err)
+				}
+				return l, err == nil
+			}, func(now time.Time, l store.Lock) bool {
+				signed, err := retentionStatement(statements, devKey, &rc.state.Certificate, l, now)
+				if err != nil || signed == nil {
+					rc.log.Warn("the statement of the retention lock was not signed", "err", err)
+					return false
+				}
+				sent := 0
+				if e := current(); e != nil {
+					sent = e.SendStatement(statement.KindRetention, signed)
+				}
+				rc.log.Info("storage statement signed", "kind", statement.KindRetention, "hubs_sent", sent)
+				return true
+			})
 		}
 		onBackup = func(ran jobs.Ran) {
 			signed, err := backupStatement(statements, devKey, &rc.state.Certificate, ran)

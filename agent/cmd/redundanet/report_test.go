@@ -119,7 +119,7 @@ func TestReportVerify(t *testing.T) {
 		t.Fatalf("a member's report: %v\n%s", err, one.String())
 	}
 	for _, want := range []string{"Evidence report of the member accounts (" + seed.MemberKey().Short() + ") of the network acme for December 2026 (UTC)\n",
-		"one member's report", "SCRUBS AND INVENTORIES  not in a member's report", "20 of 20, 2.0 MB", "\nok\n"} {
+		"one member's report", "SCRUBS, INVENTORIES AND RETENTION  not in a member's report", "20 of 20, 2.0 MB", "\nok\n"} {
 		if !strings.Contains(one.String(), want) {
 			t.Errorf("a member's report: the output lacks %q:\n%s", want, one.String())
 		}
