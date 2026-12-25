@@ -505,7 +505,8 @@ step 3's build either: they are its exit, with released binaries, and
   days.
 - **History is by the hour and the day**, and for the days set. It is not a
   version of every write. From 3.0.88 there is, for an hour, the state of
-  the moment before a key was taken away (RFC 0005).
+  the moment before a key was taken away, and from 3.0.89 for a day
+  (RFC 0005).
 - **No interface without the network.** A laptop that is offline lists its
   buckets and writes nothing.
 - **Loopback only, one key pair.** A NAS that should take backups from

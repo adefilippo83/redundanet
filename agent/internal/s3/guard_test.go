@@ -360,21 +360,35 @@ func TestABucketEmptiedJustAfterABackup(t *testing.T) {
 	}
 	r.put("repo", "index/1", []byte("index 1"))
 
-	// The limit: two hours after it was made an entry stays only where
-	// it is the first of its hour. Here that is the one the upkeep made,
-	// without the backup that came after it.
+	// Two hours after it was made, and for a day after the removal that
+	// went by it, the entry is there with every other.
 	ck.add(71 * time.Minute)
 	r.put("repo", "data/6", []byte("six"))
 	r.fold()
-	if all = r.befores("repo"); before() != nil || len(all) == 0 || !all[0].Started.Before(taken) || all[0].Files != 7 {
-		t.Fatalf("two hours and a minute later: %+v", all)
+	if b = before(); b == nil || b.Files != 8 {
+		t.Fatalf("two hours and a minute later the entry of before the bucket was emptied is gone: %+v", r.befores("repo"))
 	}
-	// It is the first of its day too, and stays for the bucket's days.
-	ck.add(6 * 24 * time.Hour)
+	ck.add(22 * time.Hour)
+	r.put("repo", "data/6a", []byte("six a"))
+	r.fold()
+	if b = before(); b == nil || b.Files != 8 {
+		t.Fatalf("a day later the entry of before the bucket was emptied is gone: %+v", r.befores("repo"))
+	}
+	// The limit: a day and an hour after it was made an entry stays only
+	// where it is the first of its day. Here that is the one the upkeep
+	// made, without the backup that came after it.
+	ck.add(time.Hour)
+	r.put("repo", "data/6b", []byte("six b"))
+	r.fold()
+	if all = r.befores("repo"); before() != nil || len(all) == 0 || !all[0].Started.Before(taken) || all[0].Files != 7 {
+		t.Fatalf("a day and an hour later: %+v", all)
+	}
+	// It stays for the bucket's days.
+	ck.add(5 * 24 * time.Hour)
 	r.put("repo", "data/7", []byte("seven"))
 	r.fold()
 	if all = r.befores("repo"); len(all) != 1 || all[0].Files != 7 {
-		t.Fatalf("six days later: %+v", all)
+		t.Fatalf("five days later: %+v", all)
 	}
 	ck.add(2 * 24 * time.Hour)
 	r.put("repo", "data/8", []byte("eight"))

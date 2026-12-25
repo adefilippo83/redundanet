@@ -215,8 +215,10 @@ func (s *Store) establish() error {
 			// is waited for.
 		case recErr == nil:
 			return fmt.Errorf("%w: the marker is missing from %s", ErrUnavailable, s.cfg.Root)
-		case mkErr == nil && errors.Is(recErr, os.ErrNotExist) && beingMade(marker) && time.Now().Before(until):
-			// A marker made a moment ago, and no record yet.
+		case mkErr == nil && beingMade(marker) && time.Now().Before(until):
+			// A marker made a moment ago, and no record yet: or a record
+			// that could not be read in the moment it was put in place,
+			// which Windows refuses while the rename has the file.
 		default:
 			return fmt.Errorf("%w: this node has no record of %s", ErrUnavailable, s.cfg.Root)
 		}

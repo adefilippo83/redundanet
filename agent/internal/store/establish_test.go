@@ -64,10 +64,17 @@ func TestTheFirstOpeningIsOnePrograms(t *testing.T) {
 		ready.Wait()
 		close(start)
 		done.Wait()
+		// Every opening that failed is said, not the first alone: which
+		// of them failed, and how, is what tells a failure apart.
+		failed := false
 		for i, err := range errs {
 			if err != nil {
-				t.Fatalf("round %d, opening %d: %v", round, i, err)
+				failed = true
+				t.Errorf("round %d, opening %d: %v", round, i, err)
 			}
+		}
+		if failed {
+			t.FailNow()
 		}
 		sameMarker(t, root, record)
 		if _, err := os.Stat(record + ".new"); err == nil {
@@ -229,6 +236,47 @@ func TestAFirstOpeningThatCannotWriteItsRecord(t *testing.T) {
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
+	}
+	sameMarker(t, root, record)
+}
+
+// A record that cannot be read in the moment another program puts it in
+// place is looked at again, as one that is not there yet: Windows refuses
+// to open a file while its rename has it. Here the record is a folder for
+// that moment, which no system reads as a file.
+func TestARecordThatCannotBeReadForAMoment(t *testing.T) {
+	root, record := newPlace(t)
+	if err := os.WriteFile(filepath.Join(root, markerName), []byte("0123456789abcdef0123456789abcdef\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(record, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := &Store{cfg: Config{Root: root, RecordPath: record}}
+	done := make(chan error, 1)
+	go func() { done <- s.establish() }()
+	select {
+	case err := <-done:
+		t.Fatalf("the opening did not wait for a record it could not read: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	// The opening looks at the folder every few milliseconds, and Windows
+	// refuses to remove one that is open in that instant.
+	for try := 0; ; try++ {
+		err := os.Remove(record)
+		if err == nil {
+			break
+		}
+		if try == 100 {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := s.record("0123456789abcdef0123456789abcdef\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the opening after the record was there: %v", err)
 	}
 	sameMarker(t, root, record)
 }

@@ -690,7 +690,9 @@ snapshot of the same tree in a hidden set of its own, `s3:.before.NAME`.
 - With nothing stored since the last entry, none is made. Emptying a
   bucket costs one.
 - Every entry is kept for two hours, then the first of each hour for a
-  day and the first of each day for the history days. The first, where
+  day and the first of each day for the history days (from 3.0.89 for a
+  day and then the first of each day: "Every entry for a day", below).
+  The first, where
   the bucket's own states keep the last: nothing that comes later in the
   hour takes the place of the entry made before it began.
 
@@ -752,6 +754,44 @@ that long. A bucket of many more keys, where a fold takes longer. restic,
 which makes one entry in a run when it takes its lock off. A seat copied
 out of the Secret, with this build. Released binaries: these lines are a
 build's.
+
+### Every entry for a day
+
+On 25 December 2026, for 3.0.89. With the entries thinned after two
+hours, an attack that was seen the next morning cost the hour it began
+in. Every entry is now kept for a day after the removal that went by it
+(`beforeAll`, 25 hours after it was made), and then the first of each
+day for the history days. Nothing else changed: no format, and when an
+entry is made is as it was.
+
+- **It is a time and no count.** A count of entries is one that
+  whoever empties a bucket can reach by storing and deleting in it, and
+  so push out the entry made before they began. No number of entries
+  drops one within its day (`TestEveryStateBeforeARemovalForADay`).
+- **What it costs is the device's index.** An entry is a line of about
+  260 bytes in it, and the index is stored whole at every fold. A
+  replaced index counts against the allocation as deleted data does,
+  for 37 to 44 days.
+- **restic**, through the interface in a test with a moved clock, two
+  weeks of it: 3 entries a day on a daily schedule and 26 on an hourly
+  one, and under a megabyte of index written a day with every entry
+  kept for a day.
+- **Velero with the files of volumes**, on the test cluster for three
+  hours on an hourly schedule: about 30 entries in a backup of 14
+  volumes and 16 in a run of its upkeep, and about one fold an entry.
+  Multiplied to a day that is 720 to 1,100 entries. A test that took
+  keys away that often for three days, with a moved clock, wrote 144
+  to 333 MB of index a day with 754 to 1,154 entries held: 5 to 15 GB
+  of the allocation at any time. With two hours it wrote 21 to 41 MB a
+  day, an eighth. The cost grows with the square of the entries a day:
+  on a daily schedule it is a megabyte or two a day.
+- **Why not the history days.** Seven days of every entry is seven
+  times that again, and the history days go to 3,650.
+
+Not tried: a cluster for a day, so the figures of an hourly schedule
+are three hours multiplied; the day itself, which the tests hold. An
+index that is not stored whole at every fold would take the cost away,
+and is a change of format: not built.
 
 ## What binds the design
 
@@ -1277,12 +1317,13 @@ Step 2 of this document needs none of this, and nothing it does changes.
   `--no-lock`. Velero restores and then does not call the restore
   complete, since it stores its own record of one in the bucket.
 - **A bucket goes back to what it held the moment before a removal for
-  an hour, and after that to a state it kept, and no further.** From
+  a day, and after that to a state it kept, and no further.** From
   3.0.88 the keeping device makes an entry before a key is taken away
   ("A state before a removal, with a build"), and the entry a removal
-  goes by is there for at least an hour after it. Past two hours a
-  bucket has the first entry of each hour for a day and of each day for
-  the history days, beside the last state of each: what was stored after
+  goes by is there for at least a day after it (an hour with 3.0.88,
+  where past two hours a bucket has the first entry of each hour for a
+  day). Past the day a bucket has the first entry of each day for the
+  history days, beside the last state of each: what was stored after
   the one it goes back to and before an attack is lost with it. With a
   keeping device before 3.0.88 that is so from the first minute. An
   attack that nobody sees for longer than the history days has deleted

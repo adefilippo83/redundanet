@@ -346,7 +346,7 @@
   "s3.nobucket": "Dieses Gerät hat keinen Bucket mit diesem Namen.",
   "s3.gone": "Diesen Bucket gibt es jetzt nicht: Er wurde gelöscht. Ihn auf einen früheren Stand zurückzusetzen bringt ihn zurück.",
   "s3.history.days": "Tage im Verlauf",
-  "s3.history.text": "Der Bucket behält einen Tag lang seinen letzten Stand jeder Stunde und so viele Tage lang den letzten Stand jedes Tages. Was er enthielt, bevor ein Schlüssel gelöscht oder ersetzt wurde, behält er zwei Stunden lang, danach einen Tag lang den ersten Stand jeder Stunde und für diese Tage den ersten jedes Tages.",
+  "s3.history.text": "Der Bucket behält einen Tag lang seinen letzten Stand jeder Stunde und so viele Tage lang den letzten Stand jedes Tages. Was er enthielt, bevor ein Schlüssel gelöscht oder ersetzt wurde, behält er einen Tag lang, danach für diese Tage den ersten Stand jedes Tages.",
   "s3.states": "Frühere Stände",
   "s3.state.when": "Wann",
   "s3.state.replaced": "was der Bucket war, als er zurückgesetzt wurde",

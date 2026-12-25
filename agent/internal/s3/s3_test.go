@@ -640,6 +640,65 @@ func TestStreamedBodies(t *testing.T) {
 	r.must(r.do("PUT", "/bkt/md5", nil, map[string]string{"Content-MD5": base64.StdEncoding.EncodeToString(md5sum([]byte("x")))}, data), 400)
 }
 
+// Every state of before a removal is kept for the day after the removal:
+// it is a time and no count. One who empties a bucket and goes on storing
+// and deleting in it has an entry made each time, and no number of those
+// pushes out the entry of before it began. After that day the first of
+// each day stays, which is the one made before, and not the last.
+func TestEveryStateBeforeARemovalForADay(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 30, 0, 0, time.UTC)
+	set := beforeSetOf("abc")
+	var snaps []snapshot.Snapshot
+	add := func(ago time.Duration) {
+		s := now.Add(-ago)
+		snaps = append(snaps, snapshot.Snapshot{ID: s.Format(time.RFC3339Nano), Started: s, Set: set, Folders: []string{"abc"}})
+	}
+	// Three days ago and two days ago, a hundred a day.
+	for d := 3; d >= 2; d-- {
+		for i := 0; i < 100; i++ {
+			add(time.Duration(d)*24*time.Hour - time.Duration(i)*time.Minute)
+		}
+	}
+	// The entry of before the bucket was emptied, a day ago, and then
+	// five thousand more, one every seventeen seconds until now.
+	before := 24*time.Hour + 30*time.Minute
+	add(before)
+	const flood = 5000
+	for i := 1; i <= flood; i++ {
+		add(before - time.Duration(i)*17*time.Second)
+	}
+	days := func(string) int { return 7 }
+	kept := pruneBuckets(snaps, days, nil, now)
+	var old, last []snapshot.Snapshot
+	for _, s := range kept {
+		if now.Sub(s.Started) > beforeAll {
+			old = append(old, s)
+		} else {
+			last = append(last, s)
+		}
+	}
+	if len(last) != 1+flood || now.Sub(last[0].Started) != before {
+		t.Fatalf("%d of the %d entries of the last day are kept, the oldest of %s ago", len(last), 1+flood, now.Sub(last[0].Started))
+	}
+	// Of the days before, the first of each.
+	if len(old) != 2 || now.Sub(old[0].Started) != 3*24*time.Hour || now.Sub(old[1].Started) != 2*24*time.Hour {
+		t.Fatalf("%d entries of the days before are kept, want the first of each", len(old))
+	}
+	// A minute after the day is over the entry of before is one of its
+	// day, and the first of that day stays: it is that entry when nothing
+	// was taken away earlier that day, as here.
+	later := now.Add(31 * time.Minute)
+	first := 0
+	for _, s := range pruneBuckets(snaps, days, nil, later) {
+		if later.Sub(s.Started) > beforeAll && s.Started.Equal(now.Add(-before)) {
+			first++
+		}
+	}
+	if first != 1 {
+		t.Fatal("the entry of before the bucket was emptied, the first of its day, is gone a day and an hour later")
+	}
+}
+
 func TestHistory(t *testing.T) {
 	now := time.Date(2026, 12, 18, 12, 30, 0, 0, time.UTC)
 	at := func(d time.Duration, set string, folders ...string) snapshot.Snapshot {
@@ -660,11 +719,12 @@ func TestHistory(t *testing.T) {
 		at(20*day, "s3:long", "long"), at(12*day, "s3:long", "long"), at(40*day, "s3:.kept.long", "long"), at(25*day, "s3:.kept.long", "long"), at(time.Minute, "s3:long", "long"),
 		// A set under the prefix that is no bucket of this version's.
 		at(300*day, "s3:.later", "x"), at(299*day, "s3:.later", "x"),
-		// What a bucket held before a removal: every one for two hours,
-		// the first of each hour for a day, the first of each day for the
-		// bucket's days. The first, where a state is the last.
+		// What a bucket held before a removal: every one for a day and
+		// the hour before it, then the first of each day for the bucket's
+		// days. The first, where a state is the last.
 		at(10*day, "s3:.before.abc", "abc"), at(6*day+3*h, "s3:.before.abc", "abc"), at(6*day+2*h+30*time.Minute, "s3:.before.abc", "abc"),
 		at(30*h, "s3:.before.abc", "abc"), at(29*h, "s3:.before.abc", "abc"),
+		at(25*h+time.Minute, "s3:.before.abc", "abc"), at(25*h, "s3:.before.abc", "abc"), at(25*h-time.Minute, "s3:.before.abc", "abc"),
 		at(23*h, "s3:.before.abc", "abc"), at(22*h+50*time.Minute, "s3:.before.abc", "abc"), at(22*h, "s3:.before.abc", "abc"),
 		at(122*time.Minute, "s3:.before.abc", "abc"), at(121*time.Minute, "s3:.before.abc", "abc"),
 		at(119*time.Minute, "s3:.before.abc", "abc"), at(59*time.Minute, "s3:.before.abc", "abc"), at(58*time.Minute, "s3:.before.abc", "abc"), at(10*time.Minute, "s3:.before.abc", "abc"), at(time.Minute, "s3:.before.abc", "abc"),
@@ -684,7 +744,8 @@ func TestHistory(t *testing.T) {
 		" s3:.kept.abc@145h0m0s s3:.kept.abc@5h5m0s s3:.kept.abc@5h4m0s" +
 		" s3:long@480h0m0s s3:long@288h0m0s s3:.kept.long@600h0m0s s3:long@1m0s" +
 		" s3:.later@7200h0m0s s3:.later@7176h0m0s" +
-		" s3:.before.abc@147h0m0s s3:.before.abc@30h0m0s s3:.before.abc@23h0m0s s3:.before.abc@22h0m0s s3:.before.abc@2h2m0s" +
+		" s3:.before.abc@147h0m0s s3:.before.abc@30h0m0s s3:.before.abc@25h0m0s s3:.before.abc@24h59m0s" +
+		" s3:.before.abc@23h0m0s s3:.before.abc@22h50m0s s3:.before.abc@22h0m0s s3:.before.abc@2h2m0s s3:.before.abc@2h1m0s" +
 		" s3:.before.abc@1h59m0s s3:.before.abc@59m0s s3:.before.abc@58m0s s3:.before.abc@10m0s s3:.before.abc@1m0s s3:.before.long@480h0m0s]"
 	if fmt.Sprint(got) != want {
 		t.Fatalf("kept:\n got %v\nwant %v", got, want)

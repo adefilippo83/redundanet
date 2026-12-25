@@ -169,8 +169,10 @@ that chain.
   (`TestABucketEmptiedJustAfterABackup`): a rate is a gap, and the
   program's own upkeep falls into it. `pruneBuckets` is the one place a
   state is dropped, and keeps every entry for `beforeAll`, which is
-  longer than `beforeFresh` by the hour a removal's entry is promised
-  for. The entries are the keeping device's; the set's name is one an
+  longer than `beforeFresh` by the day a removal's entry is promised
+  for. That is a time and never a count: a count is one that whoever
+  empties a bucket can reach (`TestEveryStateBeforeARemovalForADay`).
+  The entries are the keeping device's; the set's name is one an
   earlier agent leaves as it is
   (`TestTheSetOfTheEntriesIsNoBucketOfAnEarlierAgent`).
 - **A device answers a question about a bucket only for a bucket of its

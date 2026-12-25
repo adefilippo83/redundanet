@@ -274,7 +274,7 @@
 
                 <h2>What this does not cover</h2>
                 <ul>
-                    <li><strong>You have to notice.</strong> A bucket keeps its history for seven days unless you set more. An attack seen within the hour costs nothing that was stored. Seen within a day it costs at most the hour it began in, and later at most the day. After the history days there is nothing to go back to.</li>
+                    <li><strong>You have to notice.</strong> A bucket keeps its history for seven days unless you set more. An attack seen within the hour costs nothing that was stored. Seen within a day it costs at most the hour it began in, and later at most the day. (From 3.0.89 that hour is a day: seen within a day, it costs nothing that was stored.) After the history days there is nothing to go back to.</li>
                     <li><strong>What was read, was read.</strong> Ending a seat takes nothing back, and Velero's backups hold the cluster's Secrets. Change what they guard.</li>
                     <li><strong>The history does not say who.</strong> It gives each state its time and its number of keys. Which state is the one before the attack is for you to say.</li>
                     <li><strong>The device that lends the seats is the one to protect.</strong> It keeps the bucket and its history, and it has to be on when the cluster stores or reads. With that device inside the cluster, or the twelve words in it, none of this holds.</li>
