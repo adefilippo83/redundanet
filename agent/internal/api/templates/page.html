@@ -81,11 +81,11 @@
   </section>
 </div>{{end}}
 
-{{with .Placement}}<section class="card">
+{{if not .Keyless}}{{with .Placement}}<section class="card">
   <h2>{{$.T "where.title"}}</h2>
   <p>{{$.T "where.text" .N .K}}</p>
   <p class="muted">{{$.T "where.servers" .Servers}}</p>
-</section>{{end}}
+</section>{{end}}{{end}}
 
 {{if .Overview.Activity}}<section id="activity" data-live class="card">
   <h2>{{.T "activity.title"}}</h2>
@@ -166,22 +166,25 @@
   {{if and .JoinURL .JoinDevice}}<p><a href="{{.JoinURL}}">{{.T "issue.node.title" .JoinDevice}}</a> {{.T "issue.node.text"}}</p>{{else if .JoinDevice}}<p>{{.T "issue.node.title" .JoinDevice}} {{.T "issue.node.other.text"}}</p>{{end}}
 </section>
 
-<section class="card card-new">
+{{if not .Keyless}}<section class="card card-new">
   <div><h2>{{.T "pair.title"}}</h2><p class="muted">{{.T "pair.intro"}}</p></div>
   <form method="post" action="action/device-pair" class="fields" autocomplete="off">{{template "csrf" .}}
     <label class="full">{{.T "pair.code"}}<input name="code" required autocomplete="off" autocapitalize="none" spellcheck="false" class="mono" placeholder="rn3:pair:"></label>
     <label class="full">{{.T "pair.phrase"}}<textarea name="phrase" rows="2" required autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
-    <label class="check grow"><input type="checkbox" name="storage"><span>{{.T "pair.storage"}}</span></label>
+    <label class="check full"><input type="checkbox" name="storage"><span>{{.T "pair.storage"}}</span></label>
+    <label class="check full"><input type="checkbox" name="withkey"><span>{{.T "pair.withkey"}}</span></label>
+    <p class="muted full">{{.T "pair.nokey.note"}}</p>
     <button class="btn primary">{{.T "pair.button"}}</button>
     <p class="muted full">{{.T "pair.warn"}}</p>
   </form>
-</section>
+</section>{{end}}
 
 <section class="card">
   <h2>{{.T "device.title"}}</h2>
   <dl class="facts">
     <div><dt>{{.T "device.status"}}</dt><dd>{{if eq .Admission "listed"}}<span class="ok">{{.T "device.listed"}}</span>{{else if eq .Admission "waiting"}}<span class="warn">{{.T "device.waiting"}}</span>{{if or (eq .Request "invite") (eq .Request "ask")}}{{else}} <a href="{{if .JoinURL}}{{.JoinURL}}{{else}}https://redundanet.com/join.html{{end}}">{{.T "issue.waiting.button"}}</a>{{end}}{{else}}–{{end}}</dd></div>
     <div><dt>{{.T "device.roles"}}</dt><dd>{{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}</dd></div>
+    {{if .Keyless}}<div class="full"><dt>{{.T "device.holds"}}</dt><dd>{{.T "device.holds.none"}}</dd></div>{{end}}
     <div class="full"><dt>{{.T "device.member"}}</dt><dd><code>{{.Member}}</code><br><span class="muted">{{.MemberCode}}</span></dd></div>
     <div class="full"><dt>{{.T "device.key"}}</dt><dd><code>{{.Device}}</code></dd></div>
     {{with .Transport}}{{with .NAT}}<div id="nat" data-live class="full"><dt>{{$.T "nat.label"}}</dt><dd>{{if eq .Reach "open"}}<span class="ok">{{$.T "nat.open"}}</span>{{else if eq .Reach "easy"}}<span class="ok">{{$.T "nat.easy"}}</span>{{else if eq .Reach "predictable"}}<span class="warn">{{$.T "nat.predictable"}}</span>{{else if eq .Reach "hard"}}<span class="warn">{{$.T "nat.hard"}}</span>{{else}}<span class="muted">{{$.T "nat.unknown"}}</span>{{end}}</dd></div>{{end}}{{end}}
@@ -537,6 +540,7 @@
     <div><dt>{{$.T "remote.version"}}</dt><dd>{{.Version}}{{with .Update}}{{if .Available}} <span class="warn">{{$.T "updates.available"}}: {{.Available}}</span>{{end}}{{end}}</dd></div>
     <div><dt>{{$.T "internals.uptime"}}</dt><dd>{{.Uptime}}</dd></div>
     <div><dt>{{$.T "device.roles"}}</dt><dd>{{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}</dd></div>
+    {{if .Keyless}}<div class="full"><dt>{{$.T "device.holds"}}</dt><dd>{{$.T "device.holds.none"}}</dd></div>{{end}}
     <div><dt>{{$.T "hubs.title"}}</dt><dd>{{if eq .Online "up"}}<span class="ok">{{$.T "state.up"}}</span>{{else if eq .Online "down"}}<span class="bad">{{$.T "state.down"}}</span>{{else}}–{{end}}</dd></div>
     {{with .Update}}{{range .Failed}}<div><dt>{{$.T "updates.failed"}}</dt><dd class="warn">{{.}}</dd></div>{{end}}{{end}}
     {{with .Repair}}<div><dt>{{$.T "internals.repair"}}</dt><dd>{{if .Running}}<span class="ok">{{$.T "repair.running" .Running}}</span>{{else}}{{$.T "repair.idle"}}{{end}}{{if .Queued}}, {{$.T "repair.queued" .Queued}}{{end}}</dd></div>

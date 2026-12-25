@@ -65,6 +65,10 @@ func (s *Server) needS3(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if s.s3() == nil {
+		if s.keyless() {
+			http.Error(w, noKeyHere, http.StatusNotImplemented)
+			return false
+		}
 		http.Error(w, "this device has no S3 interface: it runs no backup jobs, or the interface's settings did not read (see the agent's log)", http.StatusNotImplemented)
 		return false
 	}
@@ -97,6 +101,8 @@ func (s *Server) apiS3Ready(w http.ResponseWriter, r *http.Request) {
 	switch rt := s.rt(); {
 	case rt == nil:
 		writeJSON(w, &s3.Ready{Missing: "this device has no identity yet"})
+	case rt.S3 == nil && s.keyless():
+		writeJSON(w, &s3.Ready{Missing: noKeyHere})
 	case rt.S3 == nil:
 		writeJSON(w, &s3.Ready{Missing: "this device has no S3 interface: it runs no backup jobs, or the interface's settings did not read (see the agent's log)"})
 	default:

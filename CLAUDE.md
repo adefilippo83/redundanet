@@ -326,9 +326,50 @@ that chain.
   (`TestTheRequestsOfAKeylessDeviceArePinned`,
   `TestTheFramesOfAKeylessDeviceArePinned`,
   `TestTheKindsOfAKeylessDeviceArePinned`). No engine is built on its
-  certificate (`engine.New`). Until a version runs such a node, no
-  agent, hub or command starts on its identity and none is written
-  (`noKeyless`).
+  certificate (`engine.New`).
+- **An agent on a storage node that holds no key stores and repairs,
+  and nothing else** (RFC 0006, from 3.0.92). `keylessAgent` in
+  `cmd/redundanet` builds what it repairs with, and has no engine, no
+  head, no job, no S3 interface, no book of seats and no member secret
+  in it (`TestAKeylessAgentHasNoEngineAndNoJobs`,
+  `TestWhatAnAgentWithoutTheKeyLeavesOut`). It does not start on such a
+  certificate beside a member secret (`keylessHolds`), and a hub and the
+  `object` command do not start on its identity (`noKeyless`). Every
+  request of the local API that needs the key answers one line
+  (`noKeyHere` in `internal/api`), and a new request that needs the key
+  answers it too. To a device of its member with the `client` role it
+  answers its status and a check for an update, and starts nothing else
+  (`TestWhatANodeWithoutTheKeyStartsForItsMember`). The recovery phrase
+  is not typed on it: the commands that take the phrase stop before
+  they ask for it (`noPhraseHere`). Of the backup settings it reads and
+  writes the two caps on the device's traffic and nothing else
+  (`nodeLimits`).
+- **A node is made without the key where another device certifies it,
+  and the member secret is left out in one place.** `pairedRoles` in
+  `cmd/redundanet` says what the three makers make (`device pair`,
+  `identity certify`, the page): `--storage` alone is `storage` and
+  `keyless`, and a storage node is given the key only with `--with-key`
+  or the page's second box. `certifiedState` is the one place an
+  identity is made for another device, and it leaves the member secret
+  out when the certificate says that the device holds none. A device
+  takes an identity without `client` only with the word `keyless` in
+  the certificate and with no member secret in it (`acceptState`).
+  `node init`, `setup --storage` and `identity init --storage` have the
+  phrase on the node, so they make a node with the key and take no flag
+  that says otherwise. Nothing changes a node from one kind to the
+  other in place: that is RFC 0006's step 4, which is not built.
+- **A pairing without the key says so in its first sealed frame, and
+  nothing else of the exchange changed.** The open carries `keyless`
+  only then (`PairWithoutKey` in `internal/pairing`); every other frame,
+  and the open of every other pairing, is byte for byte what it was
+  (`TestTheOpenSaysANodeWithoutTheKeyAndNothingElse`). A device from
+  before 3.0.92 does not read that open and gives no answer, and a
+  device that gave none is not certified and not recorded
+  (`ErrKeylessUnanswered`,
+  `TestADeviceFromBeforeDoesNotAnswerAPairingWithoutTheKey`,
+  `TestADeviceFromBeforeIsNotPairedWithoutTheKey`). A new word in a
+  frame is a device from before that hangs up: it is added only where
+  that is what should happen.
 - **No bucket name and no key on the status page, in the log or in the
   diagnostics bundle.** `internal/s3` logs counts and codes
   (`TestTheLogNamesNoBucketAndNoKey` reads the log after every kind of

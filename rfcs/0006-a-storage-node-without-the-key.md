@@ -4,8 +4,8 @@ A member's storage node stores other members' shares and repairs them.
 None of that needs the key that reads the member's own backups, and
 today the node holds it all the same. This RFC lets a node be without it.
 
-- Status: Draft. Step 2 (release A: the network knows a storage node that holds no key) is built, for 3.0.91, and tried in one process. No command makes such a node, and no agent runs on one. The seven questions are decided, each as recommended.
-- Version: 2
+- Status: Draft. Steps 2 and 3 are built: release A (the network knows a storage node that holds no key) for 3.0.91, and release B (pairing makes one, and the agent runs on it) for 3.0.92, tried with one build on one machine. Neither exit has run with released binaries. Step 4, a node that holds the key made keyless in place, is not built. The seven questions are decided, each as recommended.
+- Version: 3
 - Date: 2026-12-25
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
@@ -200,8 +200,13 @@ What a person can ask of it says what it is:
 
 The engine takes no keyless certificate (`engine.New`), so a mistake
 elsewhere does not end in an object encrypted with a secret of zeros.
-Each of the six places on the member secret's list says what it does on
-a keyless node, as each says today what it does on a seat.
+Each place on the member secret's list says what it does on a keyless
+node, as each says today what it does on a seat.
+
+One setting of a storage node was among its backup settings and is not
+about backups: the caps on what the device sends and receives. A keyless
+node keeps them, in the same file, and `backup limit` is the one backup
+command it answers.
 
 ### How a node gets it
 
@@ -214,7 +219,10 @@ never sees it.
   `redundanet device pair --storage CODE`, or the page's pairing view,
   certifies it. Today the computer hands the node an identity with the
   member secret in it. For a keyless node it hands one without. Whether
-  that is the default is question 2.
+  that is the default is question 2. The computer says in its first
+  sealed frame that it pairs a node without the key, so that a node from
+  before release B, which would not take such an identity, gives no
+  answer and is not certified ("Step 3 as built").
 - **By hand.** `identity certify --storage` on the computer and
   `identity accept-certificate` on the node, for a node that the
   computer cannot reach through a hub. It follows pairing in what it
@@ -306,10 +314,11 @@ released once the devices of the network are at A, which the hub's page
 shows, and a keyless node that meets a straggler is refused by that one
 device until it updates itself.
 
-A node is not made keyless beside an earlier agent from before A kept on
-it (`redundanet.old`): the updater goes back to that agent when a new one
-does not start well, and it would not start on a keyless identity. The
-maker says so and names the file, as the seats' guards do.
+Version 2 said here that a node is not made keyless beside an earlier
+agent kept on it (`redundanet.old`), as the seats' guards refuse. As
+built it is a note and not a refusal, and "Step 3 as built" says why:
+nothing starts that file by itself, and an earlier agent put back by
+hand stops with a line and harms nothing.
 
 ## Limits, said plainly
 
@@ -438,6 +447,119 @@ a device a certificate without `client` and asked for a client's due.
 
 Not tried: a network of separate machines, and an agent from before this
 release beside one of it. Both are step 2's exit, with released binaries.
+
+## Step 3 as built
+
+Release B, for 3.0.92.
+
+**The makers.** `pairedRoles` in `cmd/redundanet` says what a device
+that another device certifies is: a computer, with `client`; a storage
+node that holds no key, with `storage` and `keyless`, which is what
+`device pair --storage`, `identity certify --storage` and the page's box
+for a device that contributes disk make; or a storage node with the key,
+with `client` and `storage`, for `--with-key` and the page's second box.
+`--with-key` without `--storage` is an error. `certifiedState` is the
+one place an identity is made for another device, for all three makers,
+and it leaves the member secret out when the certificate says that the
+device holds none. `node init`, `setup --storage` and `identity init
+--storage` make a node with the key, as before, and take no new flag.
+
+**Pairing.** The computer's first sealed frame, the open, carries the
+word `keyless` when it pairs a node without the key and is byte for byte
+what it was otherwise, as is every other frame
+(`TestTheOpenSaysANodeWithoutTheKeyAndNothingElse`). A new device from
+before this release reads a frame strictly, so it does not read that
+open and hangs up. Without the word the computer would certify the node,
+record it and say that it was paired, and the node would refuse the
+identity it was handed. With it nothing is certified and nothing
+recorded, and the command says what to do: update the new device, or
+pair it with the key
+(`TestADeviceFromBeforeDoesNotAnswerAPairingWithoutTheKey`). The try is
+one of the three a pairing code allows.
+
+**The node takes it.** From pairing and from `identity
+accept-certificate` alike, an identity without the `client` role is
+taken only with the word `keyless` in its certificate and with no member
+secret in it (`acceptState`). An agent does not start on such a
+certificate beside a member secret (`keylessHolds`).
+
+**The agent on it** (`keylessAgent` in `cmd/redundanet`) is built by a
+function of its own: the repair worker, beside what `runAgent` starts
+for every storage device, which is the store, the storage protocol's
+server, the scrub and its statements, the census, the list of members
+and the update. No engine, no head, no jobs, no S3 interface and no book
+of seats is built, and two tests hold it to that
+(`TestAKeylessAgentHasNoEngineAndNoJobs`,
+`TestWhatAnAgentWithoutTheKeyLeavesOut`). The S3 flags are refused at
+its start. A hub and the `object` command do not start on its identity
+(`noKeyless`). To a computer of its member it answers its status and a
+check for an update, and starts nothing else (question 5).
+
+**What it says.** One line (`noKeyHere` in `internal/api`) for every
+request of the local API that needs the key: backups, restores, the
+restore test, the S3 interface and seats. The commands that take the
+phrase stop before they ask for it (`noPhraseHere`): `device pair`,
+`device revoke`, `identity certify` and `identity check`. `status` and
+`identity show` say `key: none`, and so do the node's own page and the
+page of the member's computer that shows the node. The node's page has
+no pairing form.
+
+**The caps.** `nodeLimits` reads and writes the two lines of the backup
+settings that cap the device's traffic, and nothing else of that file.
+`backup limit` asks for them by a request of its own on the local API,
+which an agent with jobs answers too. The node's page has no form for
+them.
+
+**Beside an earlier agent: a note.** Version 2 said that a node is not
+made keyless while an earlier agent from before A lies beside the
+program, on the reading that the updater goes back to that file when a
+new version does not start well. It does not. The agent runs a new
+version on probation before the version takes its place, and goes on as
+it was when the probation fails; after that nothing starts
+`redundanet.old` but a person. The seats' guards refuse because an
+earlier agent put back would misread what the device holds and harm it.
+Here it harms nothing: an agent from before A refuses the certificate,
+one at A says that it does not run such a node, and either stops with a
+line. A refusal would have stopped the default way of pairing on every
+node that had updated itself once, the Raspberry Pi image in its first
+hour among them. So the identity is taken, with a note that names the
+file and says what that version would do (`earlierAgentNote`).
+
+**Tried with one build, on one machine.** A network on loopback, every
+process the agent built from this change: a hub, three storage servers
+that hold their members' keys, a laptop, and a node that the laptop
+paired with `device pair --storage`. The network asks for 2 of 3.
+
+- The node's certificate has `storage` and `keyless`. The member secret
+  in its identity file is 32 zero bytes, and the laptop's secret is
+  nowhere in the file.
+- The laptop backed up 12 files. The node stored 11 shares of them,
+  placed there by the laptop as on any storage server, and the hub's
+  page listed it with the roles `storage` and `keyless` beside three
+  servers with `client` and `storage`. All 12 files were restored and
+  compared equal.
+- On the node, `backup run`, `backup list`, `backup verify`, `restore
+  list`, `s3 on`, `s3 status` and `seats` answered the one line, `object
+  put` and `hub` did not start, and `device pair`, `identity check`,
+  `device revoke` and `identity certify` stopped before the phrase.
+  `backup limit` set both caps, which were then in the node's file. The
+  node's log named no object's key, no secret and no phrase.
+- One storage server with the key was then stopped. An hour later, the
+  time the trial's manifest sets (`repair_after_hours: 1`), the hub
+  counted it as gone and issued 13 repair tasks, one for each share it
+  had held, to the three storage servers left. All 13 were reported
+  done within two minutes. The node without the key did four of them
+  as the worker, and stored four shares that the two other workers
+  sent it with a task. The hub's page then showed every object placed
+  on the three servers left, and the laptop restored all 12 files
+  again, equal, with the server still stopped.
+- A device on release A's build, paired from the laptop with `--storage`,
+  gave no answer. The laptop said to update it or to pair it with the
+  key, and neither device had written anything. The same code then
+  paired it with `--storage --with-key`, with `client` and `storage`.
+
+Not tried: released binaries, separate machines, Linux, a Raspberry Pi
+and the Windows page. Those are step 3's exit, and it has not run.
 
 ## The steps, in order
 

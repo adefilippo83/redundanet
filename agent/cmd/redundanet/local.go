@@ -108,6 +108,9 @@ func runStatus(args []string) error {
 	}
 	fmt.Printf("%s %s, up %s, network %s\n", "redundanet", s.Version, s.Uptime, s.Network)
 	fmt.Printf("member %s (%s), device %s\n", s.Member, s.MemberCode, s.Device)
+	if s.Keyless {
+		fmt.Println("key: none. This storage node holds no key of its member: it stores and repairs for the network, and backs up nothing of its own")
+	}
 	onNode := s.Service != nil && strings.HasPrefix(s.Service.Detail, "system unit")
 	if line := admissionLine(s.Admission, s.Request, onNode); line != "" {
 		fmt.Println(line)

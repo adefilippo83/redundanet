@@ -78,6 +78,10 @@ func (s *Server) needSeats(w http.ResponseWriter, r *http.Request) Seats {
 		return nil
 	}
 	rt := s.rt()
+	if rt != nil && rt.Seats == nil && s.keyless() {
+		http.Error(w, noKeyHere, http.StatusNotImplemented)
+		return nil
+	}
 	if rt == nil || rt.Seats == nil {
 		http.Error(w, "this device keeps no seats: it has no identity yet, or its certificate is a seat's", http.StatusNotImplemented)
 		return nil

@@ -145,6 +145,13 @@ func (c *Client) Revoke(ctx context.Context, r *identity.SignedRevocation) (Revo
 	return rep, err
 }
 
+// Limits reads the bandwidth caps in force. An agent from before the
+// request refuses it; its caps are in what Backups answers.
+func (c *Client) Limits(ctx context.Context) (Limits, error) {
+	var l Limits
+	return l, c.do(ctx, http.MethodGet, "/api/limits", &l)
+}
+
 // BackupLimit sets the bandwidth caps in kilobytes per second, 0 for none.
 func (c *Client) BackupLimit(ctx context.Context, uploadKBps, downloadKBps int) error {
 	return c.doJSON(ctx, http.MethodPost, "/api/backup/limit", Limits{UploadKBps: uploadKBps, DownloadKBps: downloadKBps}, nil)

@@ -72,7 +72,7 @@ type runtimeConfig struct {
 func (rc *runtimeConfig) snapshot(ep *transport.Endpoint, u *update.Updater, w *repair.Worker) api.Snapshot {
 	s := api.Snapshot{Version: version.Version, Uptime: time.Since(rc.started).Round(time.Second).String(), DataDir: rc.dataDir,
 		Device: rc.device.String(), Member: rc.state.Member.String(), MemberCode: identity.DisplayCode(rc.state.Member),
-		Roles: rc.state.Certificate.Certificate.Roles, Generated: time.Now()}
+		Roles: rc.state.Certificate.Certificate.Roles, Keyless: keylessNode(rc.state), Generated: time.Now()}
 	if m := rc.current(); m != nil {
 		s.Network = m.Network.Name
 		if e := m.Network.Encoding; e.K > 0 && e.N > 0 {
@@ -140,18 +140,99 @@ func noSeat(st *identity.State) error {
 	return nil
 }
 
-// noKeyless refuses to run an agent, a hub or a command that speaks as a
-// device on the identity of a storage node that holds no key (RFC 0006):
-// one whose certificate has no client role and is no seat's. This version
-// knows such a device and holds it to its list wherever it meets one; it
-// does not run one. An agent started on such an identity would be built
-// as a whole device of the member, with a secret of zeros in the place of
-// the member's. A certificate with the hub role is a hub's, as it was:
-// a hub starts on it, and the engine refuses it to an agent.
+// keylessNode says whether an identity is that of a storage node that
+// holds no key of its member (RFC 0006): its certificate has no client
+// role and is no seat's. A certificate with the hub role is a hub's, as
+// it was: a hub starts on it, and the engine refuses it to an agent.
+func keylessNode(st *identity.State) bool {
+	return st.Certificate.Keyless() && !st.Certificate.HasRole(identity.RoleHub)
+}
+
+// noKeyless refuses to run a hub, or a command that speaks as a device of
+// the member with all a device may ask, on the identity of a storage node
+// that holds no key (RFC 0006). Such a node runs an agent, which stores
+// and repairs and is built with no engine (keylessAgent), and nothing
+// else: every storage server, hub and device would refuse it the rest.
 func noKeyless(st *identity.State) error {
-	if st.Certificate.Keyless() && !st.Certificate.HasRole(identity.RoleHub) {
-		return errors.New("this device's certificate is that of a storage node that holds no key, and this version of the agent does not run one: update the agent")
+	if keylessNode(st) {
+		return errors.New("this device is a storage node that holds no key of its member: it runs the agent, which stores and repairs for the network, and nothing else")
 	}
+	return nil
+}
+
+// keylessHolds refuses an identity file that is a storage node's without
+// the key and has a secret of the member in it all the same. No maker
+// writes one, and an agent that started on it would be a node that says
+// it holds no key and holds it.
+func keylessHolds(st *identity.State) error {
+	if keylessNode(st) && st.MemberSecret != (identity.MemberSecret{}) {
+		return errors.New("this device's certificate is that of a storage node that holds no key, and its identity file holds a secret of the member: the agent does not start on this file")
+	}
+	return nil
+}
+
+// errKeyless is what a storage node that holds no key says of what it
+// does not do: back up, restore, test a restore, keep a bucket, lend a
+// seat, pair or revoke a device, ask the member's other devices.
+var errKeyless = errors.New("this device is a storage node that holds no key of its member: it stores and repairs for the network, and what you ask is done on a device that holds the key, one of your computers")
+
+// keylessAgent is all of the agent of a storage node that holds no key
+// (RFC 0006) beyond the store itself: the repair worker, which takes a
+// hub's signed tasks and moves shares it cannot read. There is no engine
+// on such a node, no head, no job, no S3 interface and no book of seats,
+// and nothing here is given a secret: TestAKeylessAgentHasNoEngineAndNoJobs
+// keeps this function to that.
+func keylessAgent(rc *runtimeConfig, client *shareproto.Client, st *store.Store) (*repair.Worker, error) {
+	return repair.New(repair.Config{Device: rc.device, Manifest: rc.current, Client: client, Store: st, Log: rc.log})
+}
+
+// nodeLimits keeps the bandwidth caps of a storage node that holds no
+// key. Every other device keeps them with its backup settings, which
+// such a node has none of; the file and its two lines are the same, so
+// that the caps are where the documents say whatever the device is.
+type nodeLimits struct {
+	mu    sync.Mutex
+	dir   string
+	apply func(up, down int)
+}
+
+// load applies the caps the file has, at start.
+func (n *nodeLimits) load() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	f, err := jobs.Load(n.dir)
+	if err != nil {
+		return err
+	}
+	n.apply(f.UploadKBps, f.DownloadKBps)
+	return nil
+}
+
+func (n *nodeLimits) get() (api.Limits, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	f, err := jobs.Load(n.dir)
+	if err != nil {
+		return api.Limits{}, err
+	}
+	return api.Limits{UploadKBps: f.UploadKBps, DownloadKBps: f.DownloadKBps}, nil
+}
+
+func (n *nodeLimits) set(l api.Limits) error {
+	if l.UploadKBps < 0 || l.DownloadKBps < 0 {
+		return errors.New("a bandwidth cap is 0 or a number of kilobytes per second")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	f, err := jobs.Load(n.dir)
+	if err != nil {
+		return err
+	}
+	f.UploadKBps, f.DownloadKBps = l.UploadKBps, l.DownloadKBps
+	if err := f.Save(n.dir); err != nil {
+		return err
+	}
+	n.apply(l.UploadKBps, l.DownloadKBps)
 	return nil
 }
 
@@ -186,7 +267,7 @@ func loadRuntime(ctx context.Context, dir, network, mPath, sigPath string, verbo
 	if err != nil {
 		return nil, err
 	}
-	if err := noKeyless(st); err != nil {
+	if err := keylessHolds(st); err != nil {
 		return nil, err
 	}
 	keeper, err := seatKeeper(d, st)
@@ -285,6 +366,9 @@ func runHub(args []string) error {
 		return err
 	}
 	if err := noSeat(rc.state); err != nil {
+		return err
+	}
+	if err := noKeyless(rc.state); err != nil {
 		return err
 	}
 	if err := checkTrialDay(*trialDay, rc.state.Network, rc.log); err != nil {
@@ -695,6 +779,22 @@ func runAgent(args []string) error {
 		rc.log.Info("this device runs on a seat: it holds no key of the member, keeps no bucket and no backup, and reads and writes the buckets its seat was lent with",
 			"device", rc.device.Short(), "made_by", rc.keeper.Short())
 	}
+	// An agent on a storage node that holds no key (RFC 0006) is the
+	// store, its repair worker and what a storage device says of what
+	// it holds. It has no engine, so it backs up, restores and tests
+	// nothing, keeps no bucket and lends no seat; it answers its
+	// member's devices with its status and an update check, and asks
+	// them nothing: each of those is left out below where isKeyless
+	// says so, and the storage servers, hubs and devices would refuse
+	// it each anyway.
+	isKeyless := keylessNode(rc.state)
+	if isKeyless {
+		if *s3On || len(attachAtStart) > 0 || *s3Credentials != "" {
+			return errors.New("a storage node that holds no key has no S3 interface: --s3, --s3-attach and --s3-credentials are not for it")
+		}
+		rc.log.Info("this device is a storage node that holds no key of its member: it stores and repairs for the network, and backs up nothing of its own",
+			"device", rc.device.Short())
+	}
 	var (
 		uMu sync.Mutex
 		u   *update.Updater
@@ -867,6 +967,15 @@ func runAgent(args []string) error {
 	// in-process path to this device's own store is never paced. The jobs
 	// file holds the caps and feeds them in.
 	upCap, downCap := ratelimit.New(0), ratelimit.New(0)
+	// A storage node that holds no key has no jobs file of its own to
+	// feed them: it reads the same two lines itself.
+	var caps *nodeLimits
+	if isKeyless {
+		caps = &nodeLimits{dir: rc.dataDir, apply: func(up, down int) { upCap.SetKBps(up); downCap.SetKBps(down) }}
+		if err := caps.load(); err != nil {
+			rc.log.Warn("the bandwidth caps did not read; none is in force until they are set again", "err", err)
+		}
+	}
 	pacedOnStream := func(p identity.Peer, path string, st wire.Stream) {
 		onStream(p, path, ratelimit.Stream(st, upCap, downCap))
 	}
@@ -961,7 +1070,16 @@ func runAgent(args []string) error {
 			return err
 		}
 	}
-	if !*probation && !isSeat {
+	if !*probation && isKeyless && st != nil {
+		// The repair worker, and nothing that reads or writes an
+		// object: keylessAgent is all of such a node's agent.
+		var err error
+		if worker, err = keylessAgent(rc, client, st); err != nil {
+			return err
+		}
+		go worker.Run(ctx)
+	}
+	if !*probation && !isSeat && !isKeyless {
 		seats = seat.Open(seat.Config{Dir: rc.dataDir, Self: seat.Self{Network: rc.state.Network, Member: rc.state.Member, Device: rc.device}, Log: rc.log,
 			Guard: func() error {
 				exe, err := os.Executable()
@@ -1243,14 +1361,13 @@ func runAgent(args []string) error {
 		}
 		return remoteView(s, rc.logs)
 	}, func(action string) error {
-		if runner == nil {
-			return errors.New("this device runs no jobs")
-		}
+		// A device that runs no jobs starts none: of the three, a
+		// storage node that holds no key checks for an update.
 		return remoteAct(action, runner, getU(), rc.log)
 	})
 	viewRemote, actRemote := askRemote(client, rc.device)
-	pair := func(ctx context.Context, code, phrase string, storage bool) (api.Device, error) {
-		return pairFromPage(ctx, rc, code, phrase, storage)
+	pair := func(ctx context.Context, code, phrase string, storage, withKey bool) (api.Device, error) {
+		return pairFromPage(ctx, rc, code, phrase, storage, withKey)
 	}
 	if isSeat {
 		// What a device of the member does with the phrase or asks of
@@ -1262,14 +1379,30 @@ func runAgent(args []string) error {
 		revokeAction = func(context.Context, *identity.SignedRevocation) (api.RevokeReport, error) {
 			return api.RevokeReport{}, errSeatAsks
 		}
-		pair = func(context.Context, string, string, bool) (api.Device, error) { return api.Device{}, errSeatAsks }
+		pair = func(context.Context, string, string, bool, bool) (api.Device, error) {
+			return api.Device{}, errSeatAsks
+		}
+	}
+	var limits func() (api.Limits, error)
+	var setLimits func(api.Limits) error
+	if isKeyless {
+		// The phrase is not typed on a node made to hold no key, and
+		// every device and storage server refuses it what a device of
+		// the member's backups asks.
+		viewRemote = func(context.Context, string) (*api.RemoteView, error) { return nil, errKeyless }
+		actRemote = func(context.Context, string, string) error { return errKeyless }
+		revokeAction = func(context.Context, *identity.SignedRevocation) (api.RevokeReport, error) {
+			return api.RevokeReport{}, errKeyless
+		}
+		pair = func(context.Context, string, string, bool, bool) (api.Device, error) { return api.Device{}, errKeyless }
+		limits, setLimits = caps.get, caps.set
 	}
 	var seatsCommands api.Seats
 	if seats != nil {
 		seatsCommands = seats
 	}
 	rt := api.Runtime{
-		Logs: rc.logs, Jobs: runner, S3: s3Commands, Seats: seatsCommands,
+		Logs: rc.logs, Jobs: runner, S3: s3Commands, Seats: seatsCommands, Limits: limits, SetLimits: setLimits,
 		Snapshot: func() api.Snapshot {
 			s := rc.snapshot(current(), getU(), worker)
 			if runner != nil {
@@ -1336,7 +1469,7 @@ func runAgent(args []string) error {
 	if setupSrv != nil {
 		setupSrv.Attach(rt)
 		apiSrv = setupSrv
-	} else if apiSrv, err = api.Start(ctx, api.Config{Addr: *apiAddr, DataDir: rc.dataDir, Log: rc.log, Snapshot: rt.Snapshot, Actions: rt.Actions, Jobs: rt.Jobs, S3: rt.S3, Seats: rt.Seats, Logs: rt.Logs}); err != nil {
+	} else if apiSrv, err = api.Start(ctx, api.Config{Addr: *apiAddr, DataDir: rc.dataDir, Log: rc.log, Snapshot: rt.Snapshot, Actions: rt.Actions, Jobs: rt.Jobs, S3: rt.S3, Seats: rt.Seats, Logs: rt.Logs, Limits: rt.Limits, SetLimits: rt.SetLimits}); err != nil {
 		return err
 	}
 	_ = apiSrv
@@ -1864,7 +1997,7 @@ func logEvery(ctx context.Context, every time.Duration, status func() any, lg *s
 // pairFromPage pairs a new device with the phrase typed on the page. The
 // words must be this member's: a phrase of another member would certify
 // the new device for that member from this one's page, which nobody means.
-func pairFromPage(ctx context.Context, rc *runtimeConfig, code, phrase string, storage bool) (api.Device, error) {
+func pairFromPage(ctx context.Context, rc *runtimeConfig, code, phrase string, storage, withKey bool) (api.Device, error) {
 	seed, err := identity.ParsePhrase(strings.Fields(phrase))
 	if err != nil {
 		return api.Device{}, err
@@ -1873,7 +2006,7 @@ func pairFromPage(ctx context.Context, rc *runtimeConfig, code, phrase string, s
 	if seed.MemberKey() != rc.state.Member {
 		return api.Device{}, errors.New("these twelve words are not the recovery phrase of this device's member")
 	}
-	pd, err := pairDevice(ctx, rc.dataDir, rc.state.Network, strings.TrimSpace(code), seed, storage, 0)
+	pd, err := pairDevice(ctx, rc.dataDir, rc.state.Network, strings.TrimSpace(code), seed, storage, withKey, 0)
 	if err != nil {
 		return api.Device{}, err
 	}

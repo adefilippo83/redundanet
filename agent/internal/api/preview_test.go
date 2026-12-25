@@ -127,7 +127,7 @@ func TestPreview(t *testing.T) {
 	cfg := Config{Addr: addr, DataDir: dataDir, Jobs: runner, Logs: buf, Log: lg, Version: "3.0.12", Snapshot: snap, S3: tools,
 		Actions: Actions{CheckUpdate: func(context.Context) (string, error) { return "", nil }, ApplyUpdate: func(context.Context) error { return errors.New("this is the preview") },
 			RetryUpdate: func(context.Context, string) error { return nil }, SetChannel: func(string) error { return nil },
-			PairDevice: func(context.Context, string, string, bool) (Device, error) {
+			PairDevice: func(context.Context, string, string, bool, bool) (Device, error) {
 				return Device{}, errors.New("this is the preview: nothing is paired and the words went nowhere")
 			}}}
 	if state == "setup" {

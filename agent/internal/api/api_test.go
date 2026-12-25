@@ -465,6 +465,14 @@ func TestSettingsThroughTheAPI(t *testing.T) {
 	if st.Every != "6h0m0s" || st.VerifyEvery != "48h0m0s" || st.CleanupEvery != "168h0m0s" || st.UploadKBps != 1500 || st.Retention.Days != 2 {
 		t.Fatalf("settings: %+v", st)
 	}
+	// The caps are the device's, and are read and set by requests of
+	// their own: here they are with the backup settings.
+	if l, err := c.Limits(ctx); err != nil || l.UploadKBps != 1500 || l.DownloadKBps != 0 {
+		t.Fatalf("the caps of a device with jobs: %+v %v", l, err)
+	}
+	if err := c.BackupLimit(ctx, 1500, 250); err != nil || runner.Status().DownloadKBps != 250 {
+		t.Fatalf("setting the caps of a device with jobs: %v", err)
+	}
 	bad := "10m"
 	if err := c.Settings(ctx, Settings{Every: &bad}); err == nil || !strings.Contains(err.Error(), "hourly") {
 		t.Fatalf("a ten-minute schedule: %v", err)

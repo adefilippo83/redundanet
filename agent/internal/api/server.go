@@ -50,8 +50,13 @@ type Snapshot struct {
 	// invite is kept here and the request is with the network's hub;
 	// "ask", another network and no invite, which its administrator
 	// gives. The join form is the community network's and no other's.
-	Request    string             `json:"request,omitempty"`
-	Roles      []string           `json:"roles"`
+	Request string   `json:"request,omitempty"`
+	Roles   []string `json:"roles"`
+	// Keyless says the device is a storage node that holds no key of its
+	// member (RFC 0006): it stores and repairs, and backs up nothing. The
+	// agent says it by its certificate; nothing here works it out from
+	// the roles.
+	Keyless    bool               `json:"keyless,omitempty"`
 	Setup      *SetupStatus       `json:"setup,omitempty"` // an agent without an identity yet: where the wizard stands
 	Transport  *transport.Status  `json:"transport,omitempty"`
 	Membership *membership.Status `json:"membership,omitempty"`
@@ -107,8 +112,10 @@ type Actions struct {
 	Revoke func(ctx context.Context, r *identity.SignedRevocation) (RevokeReport, error)
 	// PairDevice certifies a new device of the member from the recovery
 	// phrase and the code that device shows, and hands it its identity.
-	// The phrase is used for this and kept nowhere.
-	PairDevice func(ctx context.Context, code, phrase string, storage bool) (Device, error)
+	// The phrase is used for this and kept nowhere. A storage device is
+	// made a node that holds no key of the member (RFC 0006), unless
+	// withKey asks for one that holds it as the member's computers do.
+	PairDevice func(ctx context.Context, code, phrase string, storage, withKey bool) (Device, error)
 	// RemoteView asks another device of the member for its status, and
 	// RemoteAct asks it to start one of the Remote actions. The device is
 	// its key.
@@ -142,9 +149,13 @@ type Config struct {
 	Jobs     *jobs.Runner // backup, restore test and restore; nil on a hub
 	S3       S3           // the S3 interface's commands; nil where there is none
 	Seats    Seats        // the book of the seats this device lends; nil where it keeps none
-	Logs     *logbuf.Buffer
-	Log      *slog.Logger
-	Setup    *SetupActions // the wizard's actions; nil once the device has an identity
+	// Limits and SetLimits are the runtime's: the bandwidth caps of a
+	// device that runs no jobs and has caps all the same.
+	Limits    func() (Limits, error)
+	SetLimits func(Limits) error
+	Logs      *logbuf.Buffer
+	Log       *slog.Logger
+	Setup     *SetupActions // the wizard's actions; nil once the device has an identity
 }
 
 // Runtime is what the agent attaches once it has an identity and runs: the
@@ -159,6 +170,12 @@ type Runtime struct {
 	// on a device that keeps none.
 	Seats Seats
 	Logs  *logbuf.Buffer
+	// Limits and SetLimits read and set the bandwidth caps of a device
+	// that runs no jobs and has caps all the same: a storage node that
+	// holds no key. They are nil everywhere else, where the caps are
+	// with the backup settings.
+	Limits    func() (Limits, error)
+	SetLimits func(Limits) error
 }
 
 // SetupActions is the wizard behind the page before the device has an
@@ -265,6 +282,36 @@ func (s *Server) jobs() *jobs.Runner {
 	return nil
 }
 
+// keyless says whether this device is a storage node that holds no key
+// of its member, as its agent says it.
+func (s *Server) keyless() bool {
+	rt := s.rt()
+	return rt != nil && rt.Snapshot != nil && rt.Snapshot().Keyless
+}
+
+// noKeyHere is what such a node answers a request for what a device
+// with the key does. One line, the same for every such request.
+const noKeyHere = "this device is a storage node that holds no key of its member: it stores and repairs for the network, and backs up, restores and keeps nothing of its own. That is done on a device that holds the key, one of your computers"
+
+// limits is where this device's bandwidth caps are read and set: with
+// its backup settings, or, on a device that runs no jobs and has caps
+// all the same, by the two the agent gave. Both are nil on a device
+// that has no caps to set.
+func (s *Server) limits() (func() (Limits, error), func(Limits) error) {
+	if j := s.jobs(); j != nil {
+		return func() (Limits, error) {
+				st := j.Status()
+				return Limits{UploadKBps: st.UploadKBps, DownloadKBps: st.DownloadKBps}, nil
+			}, func(l Limits) error {
+				return j.SetLimits(l.UploadKBps, l.DownloadKBps)
+			}
+	}
+	if rt := s.rt(); rt != nil && rt.Limits != nil && rt.SetLimits != nil {
+		return rt.Limits, rt.SetLimits
+	}
+	return nil, nil
+}
+
 func (s *Server) actions() Actions {
 	if rt := s.rt(); rt != nil {
 		return rt.Actions
@@ -301,7 +348,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, log: cfg.Log.With("component", "api"), auth: newAuth(token), tmpl: tmpl, started: time.Now()}
 	if cfg.Snapshot != nil {
-		s.runtime.Store(&Runtime{Snapshot: cfg.Snapshot, Actions: cfg.Actions, Jobs: cfg.Jobs, S3: cfg.S3, Seats: cfg.Seats, Logs: cfg.Logs})
+		s.runtime.Store(&Runtime{Snapshot: cfg.Snapshot, Actions: cfg.Actions, Jobs: cfg.Jobs, S3: cfg.S3, Seats: cfg.Seats, Logs: cfg.Logs, Limits: cfg.Limits, SetLimits: cfg.SetLimits})
 	} else if cfg.Setup == nil {
 		return nil, errors.New("api: a server needs a snapshot to serve or setup actions to offer")
 	}
@@ -337,6 +384,7 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/backup/cleanup", s.apiBackupCleanup)
 	mux.HandleFunc("POST /api/backup/rebalance", s.apiBackupRebalance)
 	mux.HandleFunc("POST /api/backup/limit", s.apiBackupLimit)
+	mux.HandleFunc("GET /api/limits", s.apiLimits)
 	mux.HandleFunc("POST /api/revoke", s.apiRevoke)
 	mux.HandleFunc("POST /api/settings", s.apiSettings)
 	mux.HandleFunc("POST /api/backup/excludes", s.apiBackupExcludes)
@@ -559,6 +607,10 @@ func (s *Server) needJobs(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if s.jobs() == nil {
+		if s.keyless() {
+			http.Error(w, noKeyHere, http.StatusNotImplemented)
+			return false
+		}
 		http.Error(w, "this device runs no backup jobs", http.StatusNotImplemented)
 		return false
 	}
@@ -594,8 +646,16 @@ type Limits struct {
 	DownloadKBps int `json:"download_kbps"`
 }
 
+// apiBackupLimit sets the bandwidth caps. They are the device's, of all
+// its traffic over the mesh, and a device that runs no backup has them
+// too when its agent says so (limits): a storage node that holds no key.
 func (s *Server) apiBackupLimit(w http.ResponseWriter, r *http.Request) {
-	if !s.needJobs(w, r) {
+	_, set := s.limits()
+	if set == nil {
+		s.needJobs(w, r) // refuses, with the device's own reason
+		return
+	}
+	if !s.requireAPI(w, r) {
 		return
 	}
 	var l Limits
@@ -603,11 +663,30 @@ func (s *Server) apiBackupLimit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad limits: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := s.jobs().SetLimits(l.UploadKBps, l.DownloadKBps); err != nil {
+	if err := set(l); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, map[string]string{"result": "limits saved"})
+}
+
+// apiLimits answers the bandwidth caps in force, on every device that
+// has them, one that runs no backup included.
+func (s *Server) apiLimits(w http.ResponseWriter, r *http.Request) {
+	get, _ := s.limits()
+	if get == nil {
+		s.needJobs(w, r)
+		return
+	}
+	if !s.requireAPI(w, r) {
+		return
+	}
+	l, err := get()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, l)
 }
 
 // Settings is what the settings endpoint changes: each field present is
@@ -1185,13 +1264,21 @@ func (s *Server) runPageAction(r *http.Request, name string, l tr) (msg string, 
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), pairTimeout)
 		defer cancel()
-		d, err := s.actions().PairDevice(ctx, code, phrase, r.FormValue("storage") == "on")
+		// A device that contributes disk holds no key of the member
+		// unless the form asks for one that does. The choice is of a
+		// storage device alone: every other device holds the key.
+		storage := r.FormValue("storage") == "on"
+		withKey := storage && r.FormValue("withkey") == "on"
+		d, err := s.actions().PairDevice(ctx, code, phrase, storage, withKey)
 		if err != nil {
 			return fail("msg.pair.failed", err)
 		}
 		who := d.Name
 		if who == "" {
 			who = short(d.Key)
+		}
+		if storage && !withKey {
+			return l.T("msg.pair.done.nokey", who), false
 		}
 		return l.T("msg.pair.done", who), false
 	case "update-check", "update-apply", "update-retry", "settings-channel":
