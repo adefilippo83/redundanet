@@ -287,6 +287,7 @@
   "ig.pick.go": "Mostra i passi",
   "ig.pick.all": "Mostra tutti e tre i percorsi",
   "ig.pick.need": "<strong>Per ogni percorso:</strong> un foglio di carta per dodici parole e un account GitHub gratuito per inviare la richiesta di adesione.",
+  "ig.pick.disk": "<strong>Prima cifra il disco:</strong> ogni dispositivo che configuri, anche un nodo di archiviazione, conserva la chiave che legge i tuoi backup, accanto ai file di cui fa il backup. Attiva FileVault su un Mac, BitLocker su Windows, LUKS su Linux.",
   "ig.pick.none": "<strong>Non hai ancora una macchina per condividere disco?</strong> Segui i passi 1, 2 e 5 del primo percorso. Chiedi di entrare senza condividere disco e aggiungi un nodo di archiviazione più avanti.",
   "ig.on.computer": "Il tuo computer",
   "ig.on.page": "Il tuo computer, la pagina di RedundaNet",

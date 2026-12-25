@@ -18,6 +18,9 @@ On other members' storage servers, as encrypted, erasure-coded shares: every obj
 **Can the maintainer, or a storage server, read my files?**
 No. Every object is encrypted on your device with a key derived from your member secret and the content. Servers and the hub see ciphertext, sizes, your member key and timing; never names or contents. What exactly they see is in [../PRIVACY.md](../PRIVACY.md).
 
+**Which of my devices hold the encryption key? Should I encrypt their disks?**
+All of them: a computer that backs up and a storage node alike keep the member secret in the identity file, and where the agent starts by itself that file is not sealed. A storage node holds it too, although storing other members' shares needs no key. Turn on disk encryption on every device: FileVault on a Mac, BitLocker or device encryption on Windows, LUKS on Linux. It protects the key and, on the same disk, the files the device backs up. The Raspberry Pi image does not encrypt its card. More in [security.md](security.md#which-devices-hold-the-key-and-their-disks).
+
 **Is my phrase still right?** Run `redundanet identity check` on any of your devices and type it: the command says whether it derives the member key this device was certified under, and writes nothing. Do it once after writing the phrase down.
 
 **How do I add a second laptop?** `redundanet identity pair` on the new one shows a code; `redundanet device pair` on a device that already has your identity asks for that code and your phrase, certifies it and hands over the network. The phrase is never typed on the new device. See [install.md](install.md).

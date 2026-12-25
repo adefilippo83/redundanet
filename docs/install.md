@@ -15,6 +15,10 @@ Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (A
 
 The website's [Install page](https://redundanet.com/installation.html) has the three as numbered steps, in ten languages. This page is the long form: every option, and the way by hand.
 
+## Before you start: the disk
+
+Every device these steps set up keeps your encryption key in its identity file, a storage node as much as a computer, and the file is not sealed, since the agent starts by itself. Turn on disk encryption on each device first: FileVault on a Mac, BitLocker or device encryption on Windows, LUKS on Linux. The device also holds the files it backs up, so the same step protects both. The Raspberry Pi image does not encrypt its card. [security.md](security.md#which-devices-hold-the-key-and-their-disks) says what a device that is taken gives away, and what to do about a node that has to start by itself.
+
 ## One line
 
 In a terminal on macOS and Linux:

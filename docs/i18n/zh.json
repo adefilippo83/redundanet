@@ -287,6 +287,7 @@
   "ig.pick.go": "查看步骤",
   "ig.pick.all": "显示全部三条路径",
   "ig.pick.need": "<strong>每条路径都需要：</strong>一张纸，用来记十二个单词；一个免费的 GitHub 账号，用来发送加入请求。",
+  "ig.pick.disk": "<strong>先加密磁盘：</strong>你设置的每台设备（存储节点也一样）都保存着能读取你备份的密钥，旁边就是它所备份的文件。在 Mac 上开启 FileVault，在 Windows 上开启 BitLocker，在 Linux 上开启 LUKS。",
   "ig.pick.none": "<strong>还没有用来共享磁盘的机器？</strong>按第一条路径的第 1、2、5 步操作。你申请加入时不共享磁盘，以后再添加存储节点。",
   "ig.on.computer": "你的电脑",
   "ig.on.page": "你的电脑，RedundaNet 页面",

@@ -287,6 +287,7 @@
   "ig.pick.go": "手順を表示",
   "ig.pick.all": "3 つの手順をすべて表示",
   "ig.pick.need": "<strong>どの手順にも必要なもの:</strong> 12 語を書き留める紙と、参加申請を送るための無料の GitHub アカウント。",
+  "ig.pick.disk": "<strong>まずディスクを暗号化:</strong> セットアップするすべての機器は、ストレージノードも含めて、バックアップを読むための鍵を、バックアップ対象のファイルと同じディスクに保存します。Mac では FileVault、Windows では BitLocker、Linux では LUKS を有効にしてください。",
   "ig.pick.none": "<strong>ディスクを提供するマシンがまだない場合は？</strong> 1 つ目の手順のステップ 1、2、5 を行います。ディスクを提供せずに参加を申請し、ストレージノードは後から追加できます。",
   "ig.on.computer": "あなたのコンピューター",
   "ig.on.page": "あなたのコンピューター、RedundaNet のページ",
