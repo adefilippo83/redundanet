@@ -287,6 +287,7 @@
   "ig.pick.go": "단계 보기",
   "ig.pick.all": "세 경로 모두 보기",
   "ig.pick.need": "<strong>모든 경로에 필요한 것:</strong> 열두 단어를 적을 종이 한 장과 참여 요청을 보낼 무료 GitHub 계정.",
+  "ig.pick.disk": "<strong>먼저 디스크를 암호화하세요:</strong> 설정하는 모든 기기는 스토리지 노드를 포함해, 백업을 읽는 키를 백업하는 파일과 같은 디스크에 보관합니다. Mac에서는 FileVault, Windows에서는 BitLocker, Linux에서는 LUKS를 켜세요.",
   "ig.pick.none": "<strong>디스크를 나눌 기기가 아직 없나요?</strong> 첫 번째 경로의 1, 2, 5단계를 따르세요. 디스크를 나누지 않고 참여를 요청하고, 스토리지 노드는 나중에 추가합니다.",
   "ig.on.computer": "내 컴퓨터",
   "ig.on.page": "내 컴퓨터, RedundaNet 페이지",

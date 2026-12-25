@@ -287,6 +287,7 @@
   "ig.pick.go": "Voir les étapes",
   "ig.pick.all": "Voir les trois parcours",
   "ig.pick.need": "<strong>Pour chaque parcours :</strong> une feuille de papier pour douze mots et un compte GitHub gratuit pour envoyer la demande d'adhésion.",
+  "ig.pick.disk": "<strong>Chiffrez d'abord le disque :</strong> chaque appareil que vous configurez, un nœud de stockage aussi, garde la clé qui lit vos sauvegardes, à côté des fichiers qu'il sauvegarde. Activez FileVault sur un Mac, BitLocker sous Windows ou LUKS sous Linux.",
   "ig.pick.none": "<strong>Pas encore de machine pour partager du disque ?</strong> Suivez les étapes 1, 2 et 5 du premier parcours. Vous demandez à rejoindre le réseau sans partager de disque et ajoutez un nœud de stockage plus tard.",
   "ig.on.computer": "Votre ordinateur",
   "ig.on.page": "Votre ordinateur, la page RedundaNet",

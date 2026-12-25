@@ -287,6 +287,7 @@
   "ig.pick.go": "Ver los pasos",
   "ig.pick.all": "Ver los tres caminos",
   "ig.pick.need": "<strong>Para cualquier camino:</strong> una hoja de papel para doce palabras y una cuenta gratuita de GitHub para enviar la solicitud de ingreso.",
+  "ig.pick.disk": "<strong>Primero cifra el disco:</strong> cada dispositivo que configuras, también un nodo de almacenamiento, guarda la clave que lee tus copias de seguridad, junto a los archivos que respalda. Activa FileVault en un Mac, BitLocker en Windows o LUKS en Linux.",
   "ig.pick.none": "<strong>¿Aún no tienes una máquina para compartir disco?</strong> Sigue los pasos 1, 2 y 5 del primer camino. Pides entrar sin compartir disco y añades un nodo de almacenamiento más adelante.",
   "ig.on.computer": "Tu ordenador",
   "ig.on.page": "Tu ordenador, la página de RedundaNet",

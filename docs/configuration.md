@@ -107,7 +107,7 @@ What is in it:
 
 | File | What |
 | --- | --- |
-| `identity` | The device key, the member secret and the device certificate. Sealed with XChaCha20-Poly1305 under an Argon2id key when made with `--passphrase`; otherwise the file mode is its protection, as on a headless node. The member signing key is never in it. |
+| `identity` | The device key, the member secret and the device certificate. Sealed with XChaCha20-Poly1305 under an Argon2id key when made with `--passphrase`; otherwise the file mode is its protection, as on a headless node. An agent started as a service cannot be asked for a passphrase, so the file the installers make is not sealed, on a computer and on a storage node alike: the disk's encryption is what protects it when the machine is taken ([security.md](security.md#which-devices-hold-the-key-and-their-disks)). The member signing key is never in it. |
 | `network.yaml` | The network descriptor the device joined with: the pinned operator keys, their quorum where it is more than one, the hubs, where the manifest is served. |
 | `manifest.yaml`, `manifest.sig` | The last good signed manifest, for offline starts. |
 | `backup.yaml` | Above. |

@@ -287,6 +287,7 @@
   "ig.pick.go": "Schritte anzeigen",
   "ig.pick.all": "Alle drei Wege anzeigen",
   "ig.pick.need": "<strong>Für jeden Weg:</strong> ein Blatt Papier für zwölf Wörter und ein kostenloses GitHub-Konto, um die Beitrittsanfrage zu senden.",
+  "ig.pick.disk": "<strong>Zuerst die Festplatte verschlüsseln:</strong> Jedes Gerät, das Sie einrichten, auch ein Speicherknoten, bewahrt den Schlüssel auf, der Ihre Backups liest, neben den Dateien, die es sichert. Schalten Sie FileVault auf dem Mac, BitLocker unter Windows oder LUKS unter Linux ein.",
   "ig.pick.none": "<strong>Noch keine Maschine, die Speicherplatz teilt?</strong> Folgen Sie den Schritten 1, 2 und 5 des ersten Wegs. Sie fragen den Beitritt an, ohne Speicherplatz zu teilen, und fügen später einen Speicherknoten hinzu.",
   "ig.on.computer": "Ihr Computer",
   "ig.on.page": "Ihr Computer, die RedundaNet-Seite",
