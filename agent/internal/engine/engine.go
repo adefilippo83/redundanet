@@ -224,6 +224,12 @@ func New(cfg Config) (*Native, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	// A storage node that holds no key (RFC 0006) has no engine: it
+	// encrypts nothing and reads nothing, and an engine built on its
+	// identity would make keys from a secret of zeros.
+	if cfg.Cert.Keyless() {
+		return nil, errors.New("engine: a storage node that holds no key has no engine")
+	}
 	e := &Native{cfg: cfg, log: cfg.Log.With("component", "engine")}
 	if cfg.Cert.Seat() {
 		// A seat holds no key of the member: not the member secret, and

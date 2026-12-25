@@ -4,8 +4,8 @@ A member's storage node stores other members' shares and repairs them.
 None of that needs the key that reads the member's own backups, and
 today the node holds it all the same. This RFC lets a node be without it.
 
-- Status: Draft. Nothing of it is built, and nothing of it was tried. What it rests on was read in the released agent (3.0.89).
-- Version: 1
+- Status: Draft. Step 2 (release A: the network knows a storage node that holds no key) is built, for 3.0.91, and tried in one process. No command makes such a node, and no agent runs on one. The seven questions are decided, each as recommended.
+- Version: 2
 - Date: 2026-12-25
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
@@ -269,9 +269,17 @@ What this does not do is said in "Limits": the key was on that disk.
 ### What is shown
 
 `identity show` and `status` on the node, and the member's own page of
-its devices, say that the node holds no key. A hub's status page and the
-diagnostics bundle say nothing new: a keyless node is a storage node
-there, and whether a member's node holds a key is not a hub's to list.
+its devices, say that the node holds no key.
+
+A hub's status page lists a device's roles as the device's census says
+them, as it does for every device today. So it shows `storage` and
+`keyless` for such a node, where a node with the key shows `client` and
+`storage`. Version 1 of this document said that a hub's page would not
+tell the two apart. It cannot, short of no longer showing the `client`
+role of any storage node, and that is not part of this RFC: the page
+names no address, and a certificate says its roles to every device the
+node talks to. The diagnostics bundle carries the device's roles as
+before, and nothing else about the node is new in either.
 
 The Install page's first two paths say that the server or the Pi holds
 no key, and the third says that the machine holds it, with the advice on
@@ -366,6 +374,71 @@ of the computer's. It works today. It costs a second entry in the
 manifest and a second phrase to keep, the node's space is another
 member's contribution, and a key is still on the node for no use.
 
+## Step 2 as built
+
+Release A, for 3.0.91. Version 1 of this document said that nothing was
+tried; this is what was built and tried since, on the day the questions
+were decided.
+
+**The certificate.** The role `keyless`, valid beside `storage` and with
+no other (`Certificate.check`). `Keyless` in `internal/identity` is the
+one place that says a device holds no key: its certificate has no
+`client` role and is no seat's. A peer carries it as it carries `Seat`.
+The bytes of a certificate with the two roles are pinned, and it has the
+fields of any other.
+
+**A storage server** (`keyless.go` in `internal/shareproto`). `owns` is
+the one place that says a device asks about an object as a device of the
+object's own member, and a keyless device never does. So the rules that
+were there for another member's device apply to it with no second copy
+of them: a share stored without a repair task is refused, a share of a
+deleted object is not given, a question does not count as the owner's
+look at the object, and a question that names no owner is not answered
+for its member's object in preference. The other requests are refused
+before they are read (`keylessMay`). A delete token and a root that such
+a device signed are refused by `Verify`, whoever brings them, and so is
+an object's descriptor (`signerFits` in `internal/object`).
+
+**A hub** (`keylessFrame` in `internal/hub`) takes its census, its share
+census, its task reports and its statements, and drops a revocation
+unread. A statement holds itself to its signer (`signerFits` in
+`internal/statement`): a backup run or a restore test that such a device
+signed is not signed here and not read anywhere.
+
+**A device of its member** refuses it in `Remote.serve`, before a
+question about a bucket is handed to the S3 interface, and
+`Service.answer` shares no bucket with it besides.
+
+**The agent of this release does not run such a node.** `engine.New`
+builds no engine on its certificate, with a member secret or without.
+`noKeyless` keeps an agent, a hub and every command that loads the
+runtime from starting on its identity, and keeps `identity
+accept-certificate` and pairing from writing one: a device at this
+release that is handed such an identity stays without one and says why.
+A hub's own certificate, with the `hub` role, starts a hub as before.
+
+**Tried in one process.** A grid of three storage nodes whose
+certificates are `storage` and `keyless`, each with a store, the storage
+protocol's server and a repair worker and nothing else, a hub with its
+scheduler, and an owner's computer with an engine
+(`TestAGridOfNodesWithoutTheKeyRepairs`). The computer stored an object,
+one share on each node, its own member's node among them. A node was
+stopped, the hub issued a task, a node that was left regenerated the
+share and placed it, and the computer read its object back. A second
+test hands the owner's own member's node a task to store on another
+member's node: it is taken with the task and refused without
+(`TestANodeWithoutTheKeyStoresItsMembersObjectWithATask`). Every test of
+the lists runs twice, for a certificate with the word and for one with
+`storage` alone, and each ends with the same requests made by a device
+with the `client` role, which are taken.
+
+**What existing tests said.** Every test of the agent passed with the
+rule on `client` in force and no change to any of them: no fixture gave
+a device a certificate without `client` and asked for a client's due.
+
+Not tried: a network of separate machines, and an agent from before this
+release beside one of it. Both are step 2's exit, with released binaries.
+
 ## The steps, in order
 
 | Step | What | Exit |
@@ -375,13 +448,15 @@ member's contribution, and a key is still on the node for no use.
 | 3 | **Release B.** The makers (`device pair`, `identity certify`, the page), the agent on a keyless identity, the refusals of its commands, the guard beside an earlier agent, the Install page and the documents. | On a test network with released binaries: a node paired from a computer holds no member secret in its file, takes shares, repairs an object after another server is taken away, and signs its statements. From a copy of its data directory nothing of the member is read, deleted or listed, and the member's devices answer it nothing. On Linux, and on a Raspberry Pi if one is at hand. |
 | 4 | **A node that holds the key is made keyless, in place.** The one command that writes an identity again, held to the same key, member and network; the refusal while the node keeps a bucket; and the revocation of the old certificate by its serial. | On a test network: a node with both roles and a backup of its own is converted. Its shares are served without a gap in the hub's census, its old certificate is refused everywhere, and its own backups are restored from another device of the member. |
 
-Step 4 can go into release B or after it (question 3).
+Step 4 comes after release B, as its own step (question 3).
 
-## Questions
+## The questions, as decided
 
-Each with what this document recommends.
+Version 1 ended with seven questions. The maintainer answered them on 25
+December 2026, each as the document recommended, and asked for releases
+A and B.
 
-| | Question | Recommended |
+| | Question | Decided |
 | --- | --- | --- |
 | 1 | The certificate: `storage` with the new word `keyless`, or `storage` alone? | With the word. `storage` alone is taken for a whole device by every agent released so far, and nothing but the certificate itself keeps those out. The word for the role is open: `keyless` is the working one. |
 | 2 | Is a node paired from a computer keyless by default? | Yes, with `--with-key` and a choice on the page for today's kind. It is what the first two paths of the Install page promise: the computer is backed up, the other machine shares its disk. A node that is asked to back up says in one line why it does not, and how to pair it with the key. |

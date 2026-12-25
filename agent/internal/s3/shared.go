@@ -325,6 +325,13 @@ func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *
 	if peer.Seat() {
 		shared, readOnly = s.lent(device, q.Bucket)
 	}
+	// A storage node that holds no key (RFC 0006) is a device of the
+	// member to the mesh and no device for a bucket: one shared with
+	// every device of the member is not shared with it, and nothing is
+	// lent to it. Remote.serve refuses it before this is asked.
+	if peer.Keyless() {
+		shared = false
+	}
 	if !shared {
 		s.smu.Unlock()
 		return refusal(errNotShared)

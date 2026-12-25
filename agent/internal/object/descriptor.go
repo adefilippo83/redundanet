@@ -106,6 +106,11 @@ func Sign(d Descriptor, dev *identity.DeviceKey, cert *identity.SignedCertificat
 // is given, a repair worker for every object it rebuilds, a reader for
 // every object it opens.
 func signerFits(d *Descriptor, cert *identity.SignedCertificate) error {
+	// A storage node that holds no key (RFC 0006) writes no object: it
+	// has no key of the member to make one from, and it is no seat.
+	if cert.Keyless() {
+		return errors.New("object: a storage node that holds no key signs no descriptor")
+	}
 	switch seat := cert.Seat(); {
 	case seat && d.Version != DescriptorOwnKey:
 		return fmt.Errorf("object: a seat signs a descriptor of version %d only, and this one is of version %d", DescriptorOwnKey, d.Version)

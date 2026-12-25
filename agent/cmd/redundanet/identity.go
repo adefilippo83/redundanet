@@ -519,6 +519,11 @@ func acceptState(d, network string, dev *identity.DeviceKey, st *identity.State)
 	if err := st.Certificate.Verify(); err != nil {
 		return err
 	}
+	// An identity this version does not run is not written: the device
+	// stays without one, and says why.
+	if err := noKeyless(st); err != nil {
+		return err
+	}
 	if st.Certificate.Certificate.Device != dev.ID() {
 		return fmt.Errorf("the certificate is for device %s, this device is %s", st.Certificate.Certificate.Device.Short(), dev.ID().Short())
 	}

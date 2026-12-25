@@ -208,8 +208,26 @@ func head(dev *identity.DeviceKey, cert *identity.SignedCertificate, h Head) (He
 	return h, nil
 }
 
+// keylessKinds are the kinds a storage node that holds no key signs
+// (RFC 0006): what a storage device says of what it holds. It backs up
+// nothing and tests no restore, so a statement of either that it signed
+// is refused, whoever brings it. A new kind is not such a device's until
+// it is added here (TestTheKindsOfAKeylessDeviceArePinned).
+var keylessKinds = map[string]bool{KindScrub: true, KindInventory: true, KindRetention: true}
+
+// signerFits holds a statement's kind to the device that signs it.
+func signerFits(kind string, cert *identity.SignedCertificate) error {
+	if cert.Keyless() && !keylessKinds[kind] {
+		return fmt.Errorf("statement: a storage node that holds no key signs no statement of kind %q", kind)
+	}
+	return nil
+}
+
 // seal signs a statement's body under its kind.
 func seal(dev *identity.DeviceKey, cert *identity.SignedCertificate, kind string, st any) (*Signed, error) {
+	if err := signerFits(kind, cert); err != nil {
+		return nil, err
+	}
 	body, err := identity.Marshal(st)
 	if err != nil {
 		return nil, err
@@ -388,6 +406,9 @@ func (s *Signed) Verify(network string) (*Head, error) {
 	}
 	if err := s.Certificate.Verify(); err != nil {
 		return nil, fmt.Errorf("statement: certificate: %w", err)
+	}
+	if err := signerFits(s.Kind, &s.Certificate); err != nil {
+		return nil, err
 	}
 	c := s.Certificate.Certificate
 	if c.Network != network {

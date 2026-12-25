@@ -20,6 +20,16 @@ const (
 	// the role refuses the certificate whole, as it does any role it does
 	// not know.
 	RoleSeat = "seat"
+	// RoleKeyless is the second role of a storage node that holds no key
+	// of its member (RFC 0006): its identity has no member secret, and it
+	// stores and repairs for the network and does nothing else. It goes
+	// with RoleStorage and with no other role. What decides for an agent
+	// that knows the role is not this word but RoleClient (Keyless): a
+	// device is a device of its member's backups only when its
+	// certificate has RoleClient. The word is for an agent from before,
+	// which takes a certificate with RoleStorage alone for a whole device
+	// of its member and refuses one with a role it does not know.
+	RoleKeyless = "keyless"
 )
 
 const domainDeviceCert = "device-certificate"
@@ -69,7 +79,7 @@ func (c Certificate) check() error {
 		return errors.New("certificate: no roles")
 	}
 	for _, r := range c.Roles {
-		if r != RoleClient && r != RoleStorage && r != RoleHub && r != RoleSeat {
+		if r != RoleClient && r != RoleStorage && r != RoleHub && r != RoleSeat && r != RoleKeyless {
 			return fmt.Errorf("certificate: unknown role %q", r)
 		}
 	}
@@ -77,6 +87,12 @@ func (c Certificate) check() error {
 	// a way around the list a seat is held to.
 	if slices.Contains(c.Roles, RoleSeat) && len(c.Roles) != 1 {
 		return errors.New("certificate: a seat has no other role")
+	}
+	// A storage node that holds no key is that and nothing more: the word
+	// beside the client role would say two things at once, and without
+	// the storage role it would say nothing.
+	if slices.Contains(c.Roles, RoleKeyless) && (len(c.Roles) != 2 || !slices.Contains(c.Roles, RoleStorage)) {
+		return errors.New("certificate: the keyless role goes with the storage role and with no other")
 	}
 	if c.IssuedAt.IsZero() {
 		return errors.New("certificate: issued_at is unset")
@@ -108,6 +124,16 @@ func (s *SignedCertificate) HasRole(role string) bool {
 
 // Seat reports whether the certificate is a seat's.
 func (s *SignedCertificate) Seat() bool { return s != nil && s.HasRole(RoleSeat) }
+
+// Keyless reports whether the certificate is one of a device that holds
+// no key of its member and is no seat (RFC 0006): it has no client role.
+// Such a device is a storage node and nothing else, and a storage
+// server, a hub and a device of its member each hold it to a list by
+// this. The rule is the client role and not the keyless one, so that a
+// certificate cannot leave a word out and be given more.
+func (s *SignedCertificate) Keyless() bool {
+	return s != nil && !s.HasRole(RoleClient) && !s.HasRole(RoleSeat)
+}
 
 // Encode is the wire and at-rest form.
 func (s *SignedCertificate) Encode() ([]byte, error) { return Marshal(s) }

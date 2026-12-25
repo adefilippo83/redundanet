@@ -306,6 +306,29 @@ that chain.
   member's secret, for version 2 alone, and keeps it for every object a
   device with the member secret wrote. A new meaning of the key is a new
   version, never a field.
+- **A storage node that holds no key is held to its list by its
+  certificate** (RFC 0006). What decides is the `client` role and never
+  the word `keyless`: a certificate without `client` that is no seat's
+  is such a node's (`Keyless` in `internal/identity`, the one place that
+  says it), so a certificate cannot leave a word out and be given more.
+  `keyless` goes with `storage` and with no other role. A storage server
+  gives such a device, for every object, what it gives a device of
+  another member (`owns` and `keylessMay` in `internal/shareproto`): it
+  stores a share only with a hub's repair task, an object of its own
+  member included. A hub takes what a storage node sends and no
+  revocation (`keylessFrame` in `internal/hub`). A device of its member
+  answers it nothing (`Remote.serve`), and no bucket is shared with it
+  (`Service.answer` in `internal/s3`). A delete token, a root, an
+  object's descriptor and a statement of a backup run or a restore test
+  that it signed are refused, whoever brings them. What is not on a
+  list is refused, and a new request, frame or kind of statement is not
+  such a node's until the list says so
+  (`TestTheRequestsOfAKeylessDeviceArePinned`,
+  `TestTheFramesOfAKeylessDeviceArePinned`,
+  `TestTheKindsOfAKeylessDeviceArePinned`). No engine is built on its
+  certificate (`engine.New`). Until a version runs such a node, no
+  agent, hub or command starts on its identity and none is written
+  (`noKeyless`).
 - **No bucket name and no key on the status page, in the log or in the
   diagnostics bundle.** `internal/s3` logs counts and codes
   (`TestTheLogNamesNoBucketAndNoKey` reads the log after every kind of

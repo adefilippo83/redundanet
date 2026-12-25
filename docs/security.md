@@ -29,7 +29,7 @@ A storage server that has to start by itself after a power cut is the hard case.
 
 What other members store on your server needs none of this: a share is encrypted before it leaves its owner's device.
 
-A storage server that holds no key is proposed in [RFC 0006](../rfcs/0006-a-storage-node-without-the-key.md). Nothing of it is built: today every storage server holds the key.
+A storage server that holds no key is planned in [RFC 0006](../rfcs/0006-a-storage-node-without-the-key.md). From 3.0.91 every storage server, hub and device knows the certificate of such a node and holds it to a short list: it stores shares with a hub's repair task and reads them, as a device of another member does, and it is given nothing of its member's backups, no root, no list, no delete, no bucket and nothing of the member's other devices. No command makes such a node yet, and an agent does not run on its identity: today every storage server holds the key.
 
 ## What is encrypted, and by whom
 
