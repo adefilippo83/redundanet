@@ -127,7 +127,7 @@ func TestAMembersReport(t *testing.T) {
 	for _, want := range []string{
 		"Evidence report of the member anna (" + w.anna.MemberKey().Short() + ") of the network testnet for December 2026 (UTC)\n",
 		"one member's report: every row is that member's, and it says nothing of the network's other members\n",
-		"SCRUBS AND INVENTORIES  not in a member's report: they say what a storage device holds, which is every member's\n",
+		"SCRUBS, INVENTORIES AND RETENTION  not in a member's report: they are what a storage device says of what it holds, which is every member's\n",
 		"PLACEMENT  the member's objects when the report was made",
 		"REPAIRS  of the member's objects, ordered by the hub in the month: 1; done: 1; ended badly: 0\n",
 		"DELETIONS  the member's objects that storage devices first reported deleted in the month\n",
@@ -246,6 +246,12 @@ func TestMembersRecordsThatAreNone(t *testing.T) {
 		},
 		"an inventory": func(r *Record) {
 			r.Statements = append(r.Statements, Statement{Kind: statement.KindInventory, Device: w.laptop.ID(), Seq: 1, SHA256: sum("a"), Received: at, Compared: ComparedAgrees})
+		},
+		"a retention": func(r *Record) {
+			r.Statements = append(r.Statements, Statement{Kind: statement.KindRetention, Device: w.laptop.ID(), Seq: 1, SHA256: sum("a"), Received: at})
+		},
+		"missing numbers of a retention": func(r *Record) {
+			r.Missing = append(r.Missing, Missing{Kind: statement.KindRetention, Device: w.laptop.ID(), First: 1, Last: 2})
 		},
 		"a kind nobody knows": func(r *Record) {
 			r.Statements = append(r.Statements, Statement{Kind: "tomorrow", Device: w.laptop.ID(), Seq: 1, SHA256: sum("a"), Received: at})

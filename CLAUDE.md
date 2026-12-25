@@ -321,15 +321,20 @@ that chain.
   the lock's days when those are more, and a weaker lock waits the days of
   the one in force on the server's own clock. All of it is in
   `internal/store` (`lock.go`); a new way to drop data goes through it.
-  `--trial-day` stays refused on the built-in network.
+  `--trial-day` stays refused on the built-in network. What a storage
+  server states of its lock (`retention` in `internal/statement`) is the
+  store's own word (`Store.Lock`), never what the manifest asks, and it
+  says the day the store counts by: the days of a device started with
+  `--trial-day` are not days, and a report counts none of them
+  (`TestTheRetentionInAReport`).
 - **A member's report says whose it is under the hub's signature, and
   has nothing of another member.** Version 2 of the report's record
   (`internal/report`) is one member's and names it; version 1 is a whole
   network's and has no such field. `own` holds every row of a member's
   record to that member and its statements to the kinds on `memberKinds`,
-  backup runs and restore tests: a scrub and an inventory say what a
-  storage device holds for every member, so neither is in it, whoever's
-  the device is. `Verify` holds each statement's certificate to the
+  backup runs and restore tests: a scrub, an inventory and a retention
+  are what a storage device says of what it holds for every member, so
+  none of them is in it, whoever's the device is. `Verify` holds each statement's certificate to the
   member. A new kind of statement is not a member's until that list says
   so, and a new meaning of the record is a new version
   (`TestMembersRecordsThatAreNone`, `TestKnownAnswerOfAMembersReport`).

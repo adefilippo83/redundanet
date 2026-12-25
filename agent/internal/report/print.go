@@ -218,7 +218,7 @@ func Print(w io.Writer, r *Result) {
 	}
 
 	if own {
-		fmt.Fprintln(w, "\nSCRUBS AND INVENTORIES  not in a member's report: they say what a storage device holds, which is every member's")
+		fmt.Fprintln(w, "\nSCRUBS, INVENTORIES AND RETENTION  not in a member's report: they are what a storage device says of what it holds, which is every member's")
 	} else {
 		printStorage(w, r, n)
 	}
@@ -303,9 +303,9 @@ func printProblems(w io.Writer, r *Result) {
 	}
 }
 
-// printStorage writes what the storage devices signed: their scrubs and
-// their inventories. A whole network's report has them, and one member's
-// has neither.
+// printStorage writes what the storage devices signed: their scrubs,
+// their inventories and the retention lock each enforces. A whole
+// network's report has them, and one member's has none of the three.
 func printStorage(w io.Writer, r *Result, n names) {
 	fmt.Fprintln(w, "\nSCRUBS  as each storage device signed them, a day each")
 	if devices, by := perDevice(r, statement.KindScrub); len(devices) == 0 {
@@ -372,4 +372,93 @@ func printStorage(w io.Writer, r *Result, n names) {
 		}
 		_ = t.Flush()
 	}
+	printRetention(w, r, n)
+}
+
+// lockOf is the retention lock as a storage device stated it, for a
+// person: its days, and what a day is where the device does not count 24
+// hours.
+func lockOf(days int, st *statement.Retention) string {
+	if days == 0 {
+		return "no lock"
+	}
+	if !st.FullDays() {
+		return fmt.Sprintf("%d days of %s each, a trial's", days, time.Duration(st.DaySeconds)*time.Second)
+	}
+	return fmt.Sprintf("%d days", days)
+}
+
+// printRetention writes the retention lock each storage device signed
+// that it enforces, and how many of the storage devices of the last
+// manifest state what that manifest asks for. Only a statement counts:
+// what a manifest asks for is what an operator signed, and what a device
+// states is what the device does. A device whose day is not 24 hours
+// states no days anyone can count by, whatever their number.
+func printRetention(w io.Writer, r *Result, n names) {
+	fmt.Fprintln(w, "\nRETENTION  the lock each storage device signed that it enforces: it drops nothing in less than those days")
+	devices, by := perDevice(r, statement.KindRetention)
+	last := map[identity.Key]*statement.Retention{}
+	signed, days := map[identity.Key]int{}, map[identity.Key]map[string]bool{}
+	for _, d := range devices {
+		days[d] = map[string]bool{}
+		for _, c := range by[d] {
+			st, err := c.Signed.Retention()
+			if err != nil {
+				continue
+			}
+			signed[d]++
+			days[d][dayOf(st.At)] = true
+			last[d] = st
+		}
+	}
+	// The storage devices of the last manifest that stated nothing are
+	// rows too: a lock nobody stated is one the report does not show.
+	if m := r.Latest(); m != nil {
+		want, state, wait := m.LockDays(), 0, 0
+		for _, s := range m.Storage {
+			st := last[s.Device]
+			if st == nil {
+				if _, seen := by[s.Device]; !seen {
+					devices = append(devices, s.Device)
+				}
+				continue
+			}
+			if st.FullDays() && st.Days > 0 && st.Days >= want {
+				state++
+				if st.Waiting() {
+					wait++
+				}
+			}
+		}
+		line := fmt.Sprintf("  revision %d asks for no retention lock; %d of its %d storage devices state one", m.Revision, state, len(m.Storage))
+		if want > 0 {
+			line = fmt.Sprintf("  revision %d asks for %d days; %d of its %d storage devices state %d days or more", m.Revision, want, state, len(m.Storage), want)
+		}
+		if wait > 0 {
+			line += fmt.Sprintf(", %d of them with a weaker lock that waits", wait)
+		}
+		fmt.Fprintln(w, line)
+	}
+	if len(devices) == 0 {
+		fmt.Fprintln(w, "  none")
+		return
+	}
+	t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(t, "  STORAGE\tDEVICE\tSIGNED\tDAYS IT SIGNED ON\tLAST SIGNED\tENFORCES\tSINCE\tWAITING")
+	for _, d := range devices {
+		st := last[d]
+		if st == nil {
+			fmt.Fprintf(t, "  %s\t%s\t0\t0\t-\tnothing stated\t-\t-\n", n.storage(d), d.Short())
+			continue
+		}
+		since, waiting := "-", "-"
+		if !st.Since.IsZero() {
+			since = dayOf(st.Since)
+		}
+		if st.Waiting() {
+			waiting = fmt.Sprintf("%s from %s", lockOf(st.NextDays, st), moment(st.NextAt))
+		}
+		fmt.Fprintf(t, "  %s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n", n.storage(d), d.Short(), signed[d], len(days[d]), moment(st.At), lockOf(st.Days, st), since, waiting)
+	}
+	_ = t.Flush()
 }

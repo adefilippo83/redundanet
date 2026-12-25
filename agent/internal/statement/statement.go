@@ -1,7 +1,8 @@
 // Package statement is what a device signs about itself for a hub that
 // asks for it: the outcome of each backup run and of each restore test,
-// and from a storage device what its scrub did on each day and what it
-// holds for each member. A statement is a
+// and from a storage device what its scrub did on each day, what it
+// holds for each member and the retention lock it enforces. A statement
+// is a
 // record under a domain of its own, signed with the device's key, and it
 // travels with the device's certificate, as a delete token does. Whoever
 // holds the network's manifest can check that a device of a listed member
@@ -29,10 +30,11 @@ const (
 	KindRestoreTest = "restore-test"    // a device's restore test
 	KindScrub       = "scrub"           // a storage device's scrub on one day
 	KindInventory   = "share-inventory" // what a storage device holds for each member
+	KindRetention   = "retention"       // the retention lock a storage device enforces
 )
 
 // kinds is every kind this program reads.
-var kinds = map[string]bool{KindBackup: true, KindRestoreTest: true, KindScrub: true, KindInventory: true}
+var kinds = map[string]bool{KindBackup: true, KindRestoreTest: true, KindScrub: true, KindInventory: true, KindRetention: true}
 
 // Known says whether this program signs and reads a kind.
 func Known(kind string) bool { return kinds[kind] }
@@ -145,6 +147,41 @@ type InventoryOwner struct {
 	Bytes  int64        `cbor:"bytes"`
 	List   []byte       `cbor:"list"`
 }
+
+// Retention is what a storage device says, at the moment it signs, of the
+// retention lock it enforces: the days in less than which it drops
+// nothing, since when, and a weaker lock it was asked for with the moment
+// that one comes into force. It is the store's own word (store.Lock), on
+// the store's own clock: what a manifest asks for is in the manifest, and
+// this says what a device does.
+//
+// It says how long the device takes a day to be, always. That is 86400
+// seconds, except on a device started for a trial, whose days are
+// shorter: its statement says so, and nobody reads its days as days.
+type Retention struct {
+	Head
+	// Days is what the device enforces; 0 is no lock. Since is since
+	// when, absent on a device that never had a lock.
+	Days  int       `cbor:"days"`
+	Since time.Time `cbor:"since,omitzero"`
+	// NextAt is there while a weaker lock waits: when it comes into
+	// force. NextDays is that lock's days, absent when it is none at
+	// all.
+	NextDays int       `cbor:"next_days,omitempty"`
+	NextAt   time.Time `cbor:"next_at,omitzero"`
+	// DaySeconds is how long the device takes a day to be.
+	DaySeconds int64 `cbor:"day_seconds"`
+}
+
+// A day as every device counts it that was not started for a trial.
+const fullDay = 24 * 60 * 60
+
+// Waiting says whether a weaker lock waits to come into force.
+func (r *Retention) Waiting() bool { return !r.NextAt.IsZero() }
+
+// FullDays says whether the device counts a day as 24 hours: only then
+// are its days the days of a calendar.
+func (r *Retention) FullDays() bool { return r.DaySeconds == fullDay }
 
 // Signed is a statement as it travels and is kept: the bytes that were
 // signed, the device's signature over them under the kind's domain, and
@@ -260,6 +297,47 @@ func SignInventory(dev *identity.DeviceKey, cert *identity.SignedCertificate, st
 	return seal(dev, cert, KindInventory, st)
 }
 
+// SignRetention signs a storage device's statement of the retention lock
+// it enforces.
+func SignRetention(dev *identity.DeviceKey, cert *identity.SignedCertificate, st Retention) (*Signed, error) {
+	h, err := head(dev, cert, st.Head)
+	if err != nil {
+		return nil, err
+	}
+	st.Head = h
+	if !st.Since.IsZero() {
+		st.Since = st.Since.UTC().Truncate(time.Second)
+	}
+	if !st.NextAt.IsZero() {
+		st.NextAt = st.NextAt.UTC().Truncate(time.Second)
+	}
+	if err := st.check(); err != nil {
+		return nil, err
+	}
+	return seal(dev, cert, KindRetention, st)
+}
+
+// check is what makes a retention's statement one that says something:
+// no days below zero, a day that is a day or shorter, and a lock that
+// waits only when it is weaker than the one in force. It compares no
+// time with another: they are the device's clock at different moments,
+// and a clock that was set back is not a reason to say nothing.
+func (st *Retention) check() error {
+	if st.Days < 0 || st.NextDays < 0 {
+		return errors.New("statement: a retention lock has no days below zero")
+	}
+	if st.DaySeconds < 1 || st.DaySeconds > fullDay {
+		return errors.New("statement: a retention says how long its day is, from a second to 24 hours")
+	}
+	if st.NextAt.IsZero() && st.NextDays != 0 {
+		return errors.New("statement: a retention lock that waits says from when")
+	}
+	if !st.NextAt.IsZero() && st.NextDays >= st.Days {
+		return errors.New("statement: only a weaker retention lock waits")
+	}
+	return nil
+}
+
 // day says whether a text is a day as a statement writes it.
 func day(s string) error {
 	if t, err := time.Parse("2006-01-02", s); err != nil || t.Format("2006-01-02") != s {
@@ -344,6 +422,12 @@ func (s *Signed) Verify(network string) (*Head, error) {
 			return nil, err
 		}
 		h = &st.Head
+	case KindRetention:
+		st, err := s.Retention()
+		if err != nil {
+			return nil, err
+		}
+		h = &st.Head
 	}
 	if h.V != Version {
 		return nil, fmt.Errorf("statement: version %d, and this program reads version %d", h.V, Version)
@@ -408,6 +492,21 @@ func (s *Signed) Inventory() (*Inventory, error) {
 	var st Inventory
 	if err := identity.Unmarshal(s.Body, &st); err != nil {
 		return nil, fmt.Errorf("statement: inventory: %w", err)
+	}
+	if err := st.check(); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// Retention reads the body of a retention's statement, strictly.
+func (s *Signed) Retention() (*Retention, error) {
+	if s.Kind != KindRetention {
+		return nil, fmt.Errorf("statement: %q is not a retention", s.Kind)
+	}
+	var st Retention
+	if err := identity.Unmarshal(s.Body, &st); err != nil {
+		return nil, fmt.Errorf("statement: retention: %w", err)
 	}
 	if err := st.check(); err != nil {
 		return nil, err

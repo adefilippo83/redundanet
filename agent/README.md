@@ -47,7 +47,7 @@ The binary, package by package:
 | `internal/backup` | The backup job against the engine interface: scan with the per-platform change key, the rolling re-hash and the rolling confirmation (unchanged files' objects asked of the servers every two weeks, stored again when fewer than k shares are left and no more servers are silent than the encoding spares shares), default excludes, per-file failures counted and listed, dedup through the local database and the engine, chunking, directory and index objects bottom-up, the root published even after an interruption as a partial snapshot; the change-detection key with the file id and change time on every platform (a handle per file on Windows), cloud placeholders skipped and counted (iCloud's evicted files on macOS, OneDrive's online-only files on Windows), the privacy probe that reports a folder the service cannot read with the setting to change before a run, default excludes for macOS, Windows and Linux, and the progress of a run: a count before it (names, sizes and the scan cache, no contents, given up after ten minutes), then a percentage that weighs everything the run does by about the time it takes and moves while an object is sent, with the time left from the pace observed; the rolling confirmation of unchanged files, chosen among the files the set's own last snapshot holds (`localdb.ConfirmDue`) and asked of the servers eight at a time ahead of the walk (`askAhead`); several files with the servers at once (`inflight.go`): the walk stays one and in order, a file that is asked about, read or stored is left to the background, eight at once and no more than 32 MiB together (the room of `internal/flight`), the same bytes are stored by one of them at a time, a folder's object is stored by whoever dealt with the last thing in it, and the caller's clock and progress keep one caller | Done, with tests on the fake engine |
 | `internal/restore` | List a member's device roots and indexes, browse a snapshot without fetching what is not asked for, restore through a root opened on the target folder (no name, `..` or symlink takes a write out of it) with temporary names and renames, mtime and permission bits after the data, name mapping and a report that is complete with exceptions, and the unattended restore test, which walks: the files no test read back for longest, from every set's newest snapshot, each reached through the snapshot's directories, for a bounded time; several files read at once in a restore and in a restore test (`inflight.go`, on `internal/flight`): a restore's exceptions stay in the snapshot's order and a folder's time is set after what is in it, a name is held while it is written, so two entries that are one file to the target are written beside each other (`take`), a name with no room for the temporary ending is written under a short name of its own in the same folder (`beside`), and an entry is given its name only if what is at the name is what was there when it was taken (`settle`), the folders of the top are restored one after the other, and a test's records, clock and free space keep one caller; a read of a restore or of a restore test that failed for want of an answer (`ErrUnreachable`, `ErrOutOfReach`) is made again from the file's beginning after each of `readPauses`, until one read has used them all (`read`, `patience`) | Done, with tests |
 | `internal/flight` | What a job has with the storage servers at the same time: a room for so many pieces of work and so many bytes of them together, where a piece larger than the room goes alone and one that waits is not passed by smaller ones, and a pool that does what it is given and what that pushes, stops at the first error and begins nothing after a stop. The backup, the restore, the restore tests and the cleanup's walk take their turn in it | Done, with tests |
-| `internal/statement` | What a device signs about itself for a hub that asks for it: the statement of a run of a backup set (`backup`: times, counts, sizes and how the run ended) and of a restore test (counts, sizes and times under the domain `restore-test`, with the device's certificate), a storage server's of one day's scrub (`scrub`) and of what it holds per member (`share-inventory`), their check, and the outbox, `statements.json`, that keeps what no hub acknowledged and the next number of each kind | Done, with tests and known answers |
+| `internal/statement` | What a device signs about itself for a hub that asks for it: the statement of a run of a backup set (`backup`: times, counts, sizes and how the run ended) and of a restore test (counts, sizes and times under the domain `restore-test`, with the device's certificate), a storage server's of one day's scrub (`scrub`), of what it holds per member (`share-inventory`) and of the retention lock it enforces (`retention`), their check, and the outbox, `statements.json`, that keeps what no hub acknowledged and the next number of each kind | Done, with tests and known answers |
 | `internal/report` | A hub's monthly evidence report, for whoever has to check one: the record a hub signs under the domain `evidence-report`, the tar file it travels in with the manifests and the statements, and `Verify`, which checks all of it against the operator keys the reader trusts and reads nothing else. `redundanet report verify` prints the result. A report is a whole network's (version 1 of the record) or one member's (version 2, which names the member): `own` holds every row of a member's record to that member and its statements to backup runs and restore tests, and `Verify` holds each statement's certificate to the member. No hub of this program writes a report: `Seal` and `Write` are there for the tests and for a hub that does | Done, with tests and a known answer |
 | `internal/jobs` | The agent's job runner: `backup.yaml` with the sets, the schedule (daily runs, weekly restore test), one run at a time, restore in the background, a job that did not complete tried again after a day, a cleanup that stopped for want of answers after an hour, and the status the page and the census show | Done, with tests |
 | `internal/semver` | Version strings: MAJOR.MINOR.PATCH with an optional pre-release suffix such as `-alpha.1`, ordered as Semantic Versioning orders them, shared by the release index, the manifest's `min_version` and the running-version check | Done, with tests |
@@ -279,7 +279,12 @@ at every tick of the maintenance, before anything is dropped: more days
 are enforced at once, also for what already waits; fewer, or none, wait
 the days in force on the store's own clock from when they were first
 asked, in the one-row table `retention`, and a manifest that asks again
-for the lock in force ends the wait. `storage status` prints it.
+for the lock in force ends the wait. `storage status` prints it, and
+for a hub that asks the server signs it as a `retention` statement at
+its first look of each day, UTC, at its first after a start and at a
+look that finds another lock than it signed last (`retentionStatement`
+and `onceADay` in `cmd/redundanet`, a look a minute): what `Store.Lock`
+holds, with the day the store counts by.
 `--trial-day` on `agent` and `hub` (`store.Config.Day`,
 `collector.Config.Day`) takes a day to be shorter for all of these and
 for the immunity. It is refused on the network built into the binary,
@@ -713,7 +718,7 @@ one names a listed storage device.
   manifest keeps the nonce, the expiry and both signatures in `vouched_by`.
 - Statements: a deterministic CBOR record signed by a device under the
   domain that is its kind's name: `backup`, `restore-test`, `scrub`,
-  `share-inventory`. It travels as
+  `share-inventory`, `retention`. It travels as
   `{kind, body, signature, certificate}`: the body is the bytes that were
   signed, the certificate the device's, signed by its member. Every body
   begins with `v` (1), `network`, `member`, `device`, `seq` (one higher
@@ -741,9 +746,18 @@ one names a listed storage device.
   `member`, `shares`, `bytes` and `list`, the SHA-256 over the member's
   shares in the order of storage index and share number, each as the 16
   bytes of the index, one byte of the number and the 32 bytes of the
-  descriptor hash. Times are whole seconds. A reader takes
+  descriptor hash. A `retention`, which a storage device signs once a
+  day and after a start, adds `days` (what its store enforces, 0 for no
+  lock), `since` (absent on a store that never had a lock), `next_at`
+  while a weaker lock waits (when it comes into force) with `next_days`
+  (absent when that lock is none at all), and `day_seconds`, how long
+  the store takes a day to be: 86400, except on a device started with
+  `--trial-day`, whose days nobody reads as days. It is the store's own
+  word (`Store.Lock`), never what the manifest asks. Times are whole
+  seconds. A reader takes
   a version it knows and no field beyond it; `TestKnownAnswers`,
-  `TestKnownAnswersOfABackup` and `TestKnownAnswersOfAStorageDevice` in
+  `TestKnownAnswersOfABackup`, `TestKnownAnswersOfAStorageDevice` and
+  `TestKnownAnswersOfARetention` in
   `internal/statement` pin the bytes and the signatures. On the channel a
   hub names the kinds it takes in its welcome, each with the highest
   `seq` it holds from the device; frame 16 carries a statement to such a
@@ -758,8 +772,8 @@ one names a listed storage device.
   2 every row is the member's: `placement`, `deletions` and `devices`
   name no other member, a run in `missing` is of a device the record
   lists, and `statements` has backup runs and restore tests alone, since
-  a scrub and an inventory say what a storage device holds for every
-  member. A record of version 1 has no `member`, not even an empty one.
+  a scrub, an inventory and a retention are what a storage device says
+  of what it holds for every member. A record of version 1 has no `member`, not even an empty one.
   `revisions`, by number: `revision`, `sha256` of the manifest file and
   `since`, when the hub began to serve it; absent where the hub did not
   note the time, and a reader then goes by when the revision was signed,

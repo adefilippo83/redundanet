@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -151,4 +152,83 @@ func storageStatements(out *statement.Outbox, dev *identity.DeviceKey, cert *ide
 		signed = append(signed, signedStatement{statement.KindInventory, b})
 	}
 	return signed, failed
+}
+
+// retentionStatement signs what retention lock a storage device enforces,
+// for a hub that asked for such statements, and keeps it until a hub says
+// it has it. It answers the statement as it is sent, or nothing when no
+// hub asked. What goes in is the store's own word and nothing the
+// manifest says: the days it enforces and since when, a weaker lock that
+// waits with the moment it comes into force, and how long the store takes
+// a day to be, which on a device started for a trial is not 24 hours.
+func retentionStatement(out *statement.Outbox, dev *identity.DeviceKey, cert *identity.SignedCertificate, l store.Lock, now time.Time) ([]byte, error) {
+	if !out.Wanted(statement.KindRetention) {
+		return nil, nil
+	}
+	return out.Add(statement.KindRetention, now, func(seq uint64) ([]byte, error) {
+		st := statement.Retention{Head: statement.Head{Seq: seq, At: now}, Days: l.Days, Since: l.Since, DaySeconds: int64(l.Day / time.Second)}
+		if l.Waiting {
+			st.NextDays, st.NextAt = l.NextDays, l.NextAt
+		}
+		s, err := statement.SignRetention(dev, cert, st)
+		if err != nil {
+			return nil, err
+		}
+		return s.Encode()
+	})
+}
+
+// lockLooks is how often a storage device looks whether it has said its
+// retention lock on this day: a look costs nothing, and the first one
+// after a start comes once a hub has had the time to ask.
+const lockLooks = time.Minute
+
+// onceADay is when a storage device says what retention lock it
+// enforces: at its first look of every day, UTC, so also at the first
+// look after a start, since what it said before is not kept, and at a
+// look that finds another lock than the one it said last, so that a
+// change is not a day late. A look at which nothing was said, because
+// no hub asked yet or the store did not answer, is made again at the
+// next.
+type onceADay struct {
+	said string     // the day, UTC, of what was said last
+	lock store.Lock // and what it was
+}
+
+// sameLock says whether two answers of a store are one lock: what is
+// enforced and since when, what waits and from when, and the day they
+// are counted by.
+func sameLock(a, b store.Lock) bool {
+	return a.Days == b.Days && a.Since.Equal(b.Since) && a.Waiting == b.Waiting && a.NextDays == b.NextDays && a.NextAt.Equal(b.NextAt) && a.Day == b.Day
+}
+
+// look has state say the lock, unless that lock was said on the day of
+// now already; state answers whether it was said.
+func (o *onceADay) look(now time.Time, l store.Lock, state func(time.Time, store.Lock) bool) {
+	day := now.UTC().Format("2006-01-02")
+	if day == o.said && sameLock(l, o.lock) {
+		return
+	}
+	if state(now, l) {
+		o.said, o.lock = day, l
+	}
+}
+
+// retentionStatements looks, every so often, whether the statement of
+// the retention lock is due. lock answers the store's lock, or that
+// there is nothing to say at this look; state signs and sends it.
+func retentionStatements(ctx context.Context, every time.Duration, lock func() (store.Lock, bool), state func(time.Time, store.Lock) bool) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	var once onceADay
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			if l, is := lock(); is {
+				once.look(now, l, state)
+			}
+		}
+	}
 }

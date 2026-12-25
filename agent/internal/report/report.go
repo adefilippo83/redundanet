@@ -15,8 +15,9 @@
 // A report is a whole network's or one member's. A member's report is
 // for a member that shows its own proof to somebody else: every row of it
 // is that member's, and it has nothing of another member's. It has the
-// member's backup runs and restore tests and no scrub or inventory, which
-// say what a storage device holds for every member. Its record has a
+// member's backup runs and restore tests, and no scrub, inventory or
+// retention, which a storage device says of what it holds for every
+// member. Its record has a
 // version of its own and names the member, so that the hub's signature
 // covers whose it is and nobody takes a part for the whole.
 //
@@ -350,10 +351,11 @@ func (r *Record) check() error {
 func (r *Record) OneMembers() bool { return r.V == VersionMember }
 
 // memberKinds is the kinds of statement a member's report has: what the
-// member's devices say of the member's own data. A scrub and an inventory
-// say what a storage device holds, which is every member's it holds
-// shares of, so neither is here, whoever's the device is. A new kind is
-// not a member's until this list says so.
+// member's devices say of the member's own data. A scrub, an inventory
+// and a retention are what a storage device says of what it holds, which
+// is every member's it holds shares of, so none of them is here,
+// whoever's the device is. A new kind is not a member's until this list
+// says so.
 var memberKinds = map[string]bool{statement.KindBackup: true, statement.KindRestoreTest: true}
 
 // own is what makes a record of version 2 one member's: every row that
