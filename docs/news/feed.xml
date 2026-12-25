@@ -7,6 +7,13 @@
   <language>en</language>
   <atom:link href="https://redundanet.com/news/feed.xml" rel="self" type="application/rss+xml"/>
   <item>
+    <title>Back up a Kubernetes cluster, and get it back after an attack</title>
+    <link>https://redundanet.com/news/kubernetes-backup-after-an-attack.html</link>
+    <guid>https://redundanet.com/news/kubernetes-backup-after-an-attack.html</guid>
+    <pubDate>Fri, 25 Dec 2026 09:00:00 GMT</pubDate>
+    <description>RedundaNet backs up a Kubernetes cluster with its volumes, and no key of yours sits in the cluster. We played the attacker on our own test cluster, lost a backup, and changed how a bucket keeps its history.</description>
+  </item>
+  <item>
     <title>RedundaNet 3.0.0</title>
     <link>https://redundanet.com/news/redundanet-3-0-0.html</link>
     <guid>https://redundanet.com/news/redundanet-3-0-0.html</guid>

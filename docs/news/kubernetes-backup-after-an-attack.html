@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Back up a Kubernetes cluster, and get it back after an attack | RedundaNet</title>
+    <meta name="description" content="RedundaNet backs up a Kubernetes cluster with its volumes, and no key of yours sits in the cluster. We played the attacker on our own test cluster, lost a backup, and changed how a bucket keeps its history.">
+    <link rel="canonical" href="https://redundanet.com/news/kubernetes-backup-after-an-attack.html">
+    <link rel="alternate" type="application/rss+xml" title="RedundaNet news" href="/news/feed.xml">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary: #6366f1;
+            --primary-dark: #4f46e5;
+            --secondary: #22c55e;
+            --bg-dark: #0f172a;
+            --bg-card: #1e293b;
+            --text: #f8fafc;
+            --text-muted: #94a3b8;
+            --border: #334155;
+            --error: #ef4444;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-dark);
+            color: var(--text);
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 860px;
+            margin: 0 auto;
+            padding: 0 24px;
+        }
+
+        /* Navigation */
+        nav.top {
+            padding: 20px 0;
+            border-bottom: 1px solid var(--border);
+        }
+
+        nav.top .nav-container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 0 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 24px;
+            flex-wrap: wrap;
+        }
+
+        .logo {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: var(--text);
+            text-decoration: none;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .logo-icon {
+            width: 36px;
+            height: 36px;
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+        }
+
+        .nav-links {
+            display: flex;
+            gap: 22px;
+            list-style: none;
+            flex-wrap: wrap;
+        }
+
+        .nav-links a {
+            color: var(--text-muted);
+            text-decoration: none;
+            font-weight: 500;
+            font-size: 0.95rem;
+            white-space: nowrap;
+            transition: color 0.2s;
+        }
+
+        .nav-links a:hover {
+            color: var(--text);
+        }
+
+        /* Header */
+        .page-header {
+            text-align: center;
+            padding: 60px 0 32px;
+        }
+
+        .page-header h1 {
+            font-size: 2.5rem;
+            margin-bottom: 16px;
+        }
+
+        .page-header p {
+            color: var(--text-muted);
+            font-size: 1.125rem;
+            max-width: 640px;
+            margin: 0 auto;
+        }
+
+        .page-header a { color: var(--primary); text-decoration: none; }
+        .page-header a:hover { text-decoration: underline; }
+        .article-meta { color: var(--text-muted); font-size: 0.95rem; margin-top: 0.75rem; }
+
+        /* Article */
+        .guide article > h2 { font-size: 1.6rem; margin: 2.6rem 0 1rem; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+        .guide article p { color: var(--text-muted); margin: 0 0 1.1rem; }
+        .guide article ul { color: var(--text-muted); margin: 0 0 1.2rem 1.4rem; }
+        .guide article li { margin-bottom: 6px; }
+        .guide article strong { color: var(--text); }
+        .guide article a { color: var(--primary); text-decoration: none; }
+        .guide article a:hover { text-decoration: underline; }
+        .guide article blockquote {
+            background: var(--bg-card);
+            border: 1px solid var(--primary);
+            border-radius: 12px;
+            padding: 18px 22px;
+            margin: 0 0 1.2rem;
+            color: var(--text);
+        }
+
+        pre {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 18px 20px;
+            overflow-x: auto;
+            margin: 0 0 18px;
+        }
+
+        pre code {
+            background: none;
+            padding: 0;
+            font-size: 0.875rem;
+            color: var(--text);
+            line-height: 1.7;
+        }
+
+        code {
+            font-family: 'JetBrains Mono', monospace;
+            background: var(--bg-card);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.875rem;
+        }
+
+        .article-links { margin-top: 2.5rem; padding-top: 1.4rem; border-top: 1px solid var(--border); color: var(--text-muted); font-size: 0.95rem; }
+        .article-links a { color: var(--primary); text-decoration: none; }
+
+        /* Footer */
+        footer {
+            padding: 40px 0;
+            border-top: 1px solid var(--border);
+            text-align: center;
+            color: var(--text-muted);
+        }
+
+        footer a {
+            color: var(--primary);
+            text-decoration: none;
+        }
+
+        @media (max-width: 768px) {
+            .page-header h1 { font-size: 2rem; }
+            .nav-links { gap: 12px 18px; order: 3; width: 100%; }
+        }
+
+        .footer-links {
+            display: flex;
+            justify-content: center;
+            gap: 24px;
+            margin-bottom: 16px;
+            flex-wrap: wrap;
+        }
+
+        /* The language picker keeps its place at the right of the first row:
+           where a language's links do not fit beside it, they wrap among
+           themselves and the picker stays where it is. */
+        nav.top .nav-container { flex-wrap: nowrap; }
+        .logo, .lang-switcher { flex: 0 0 auto; }
+        .nav-links { flex: 0 1 auto; min-width: 0; justify-content: center; gap: 8px 22px; }
+        @media (max-width: 1100px) {
+            .nav-links { gap: 8px 14px; }
+            .nav-links a { font-size: 0.9rem; }
+            nav .lang-switcher { margin-left: 0; }
+        }
+        @media (max-width: 768px) {
+            nav.top .nav-container { flex-wrap: wrap; }
+            .nav-links { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 12px 18px; }
+        }
+        /* A button's text wraps where its box is narrower than the text, and
+           a long word breaks before it leaves the screen. */
+        .btn { white-space: normal; max-width: 100%; text-align: center; }
+        h1, h2, h3, h4, summary { overflow-wrap: break-word; }
+    </style>
+</head>
+<body>
+    <nav class="top">
+        <div class="nav-container">
+            <a href="../" class="logo">
+                <div class="logo-icon">R</div>
+                RedundaNet
+            </a>
+            <ul class="nav-links">
+                <li><a href="../" data-i18n="nav.home">Home</a></li>
+                <li><a href="../download.html" data-i18n="nav.download">Download</a></li>
+                <li><a href="../installation.html" data-i18n="nav.install">Install</a></li>
+                <li><a href="../join.html" data-i18n="nav.join">Join</a></li>
+                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="nav.docs">Docs</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="nav.privacy">Privacy</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet" data-i18n="nav.source">Source</a></li>
+            </ul>
+            <span data-lang-switcher class="lang-switcher"></span>
+        </div>
+    </nav>
+
+    <main class="container">
+        <div class="page-header">
+            <h1>Back up a Kubernetes cluster, and get it back after an attack</h1>
+            <p>A cluster backed up with its volumes, no key of yours inside it, and what we learned by taking our own test cluster.</p>
+            <div class="article-meta"><time datetime="2026-12-25">25 December 2026</time> &middot; <a href="./">All news</a></div>
+        </div>
+
+        <div class="guide">
+            <article>
+                <p>RedundaNet now backs up a Kubernetes cluster: its objects, its Secrets and the files of its volumes, encrypted in the pod before anything leaves it. This post says how it works, and what happened when we played the attacker on our own test cluster.</p>
+
+                <h2>Three ways in</h2>
+                <ul>
+                    <li><strong>A namespace, with a Helm chart.</strong> The chart runs the agent and restic in one pod. On a schedule it stores the namespace's objects and the files of the volumes you name.</li>
+                    <li><strong>A whole cluster, with Velero.</strong> Velero keeps its backups in a bucket of the agent. The agent runs beside Velero's server and in every pod Velero makes for a volume.</li>
+                    <li><strong>Any pod, with a label.</strong> A pod that carries the label <code>redundanet.com/bucket</code> is given the agent as the pod is made, and its program finds S3 on <code>127.0.0.1</code>. A PostgreSQL that dumps to a bucket was tried this way.</li>
+                </ul>
+                <p>In all three the tool talks S3 to an agent in its own pod. There is no gateway and no service that other pods reach. What leaves the pod is encrypted pieces, for other members' storage servers.</p>
+
+                <h2>No key of yours in the cluster</h2>
+                <p>A backup tool usually needs a credential that can read and delete every backup, and that credential sits in a Secret. Whoever reads the Secret owns the backups.</p>
+                <p>Here the cluster holds seats. A seat is an identity with no key of yours in it. A device of yours that stays outside the cluster makes it, lends it with one bucket, and ends it when you say. Your twelve words never enter the cluster. A pod that only restores can be lent a seat that only reads.</p>
+                <p>In a trial the whole test cluster was wiped, volumes included. A new one was given seats lent that minute, listed the old backups and restored the last one: every namespace was there again, and every file of the volumes was the same. Nobody typed the twelve words.</p>
+
+                <h2>We took our own cluster</h2>
+                <p>Seats settle what a lost cluster costs. They do not settle what a taken one costs, so we tried that too. The attacker got what a taken cluster holds: a seat, copied out of a Secret to another machine.</p>
+                <p>From there it read every backup, the cluster's own Secrets among them. It wrote over a few keys, then deleted every key in the bucket, more than a thousand, in one second. It was refused everything else: another bucket of the same device, making a bucket, deleting this one. And no request through S3 changes a bucket's history.</p>
+                <p>On the device outside the cluster the owner ended the seats, looked at the bucket's history and set the bucket back, which took a second. Velero listed its backups again and restored a namespace from before the attack, every file the same.</p>
+                <p>One backup was missing: one stored shortly before the attack. The bucket kept one state for each hour then, and that backup was newer than the last of them.</p>
+
+                <h2>A rate is a gap</h2>
+                <p>The fix looked simple: before anything is deleted, keep the state the bucket is in. Our first version did that once a minute at most, so that a tool deleting many keys would not make many states. The drill failed again. Velero deletes small keys of its own while it backs up, and those had used the minute up. When the attacker emptied the bucket two seconds after a backup, the backup's last files were in no state.</p>
+                <p>The second version allowed a handful at once and then one a minute. It failed the same way.</p>
+                <p>What is released, in 3.0.88, has no such budget. Before a key is deleted or given other content, the bucket's state is kept whenever that key holds something no kept state has, however often that happens. If the state cannot be made, the deletion is refused. In the third drill the attacker began two seconds after Velero called its backup complete. The bucket was set back, Velero listed that backup and restored it, and a file written just before the backup was there.</p>
+                <blockquote>A limit on how often you protect something is a window in which you do not, and the ordinary work of the system is what falls into it.</blockquote>
+
+                <h2>What this does not cover</h2>
+                <ul>
+                    <li><strong>You have to notice.</strong> A bucket keeps its history for seven days unless you set more. An attack seen within the hour costs nothing that was stored. Seen within a day it costs at most the hour it began in, and later at most the day. After the history days there is nothing to go back to.</li>
+                    <li><strong>What was read, was read.</strong> Ending a seat takes nothing back, and Velero's backups hold the cluster's Secrets. Change what they guard.</li>
+                    <li><strong>The history does not say who.</strong> It gives each state its time and its number of keys. Which state is the one before the attack is for you to say.</li>
+                    <li><strong>The device that lends the seats is the one to protect.</strong> It keeps the bucket and its history, and it has to be on when the cluster stores or reads. With that device inside the cluster, or the twelve words in it, none of this holds.</li>
+                    <li><strong>It was tried small.</strong> One test cluster of one node, volumes of megabytes, restic and Velero. The third drill ran with a build of what became 3.0.88 and not with the released binary, and its attacker's seat was lent for the drill, not copied out of the cluster. The guide says of every claim what was run, and what was not.</li>
+                </ul>
+
+                <h2>Try it</h2>
+                <p>A namespace, with its volumes:</p>
+<pre><code>git clone https://github.com/adefilippo83/redundanet
+helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
+  --set backup.bucket=web --set 'backup.volumes={web-data}'</code></pre>
+                <p>A cluster is a device of a member, so what it stores counts against that member's allocation. The guide has every step, for the chart, for Velero and for a pod with a label, and the way back for each: <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/kubernetes.md">Back up a cluster, step by step</a>. Its section <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/kubernetes.md#a-cluster-that-was-taken">A cluster that was taken</a> has the drill, with the commands the owner ran. Velero's backup of volumes and the label need Kubernetes 1.36 or later.</p>
+
+                <div class="article-links">
+                    Questions and problems go to the <a href="https://github.com/adefilippo83/redundanet/issues">issue tracker</a>. The <a href="feed.xml">RSS feed</a> carries future posts.
+                </div>
+            </article>
+        </div>
+    </main>
+
+    <footer>
+        <div class="container">
+            <div class="footer-links">
+                <a href="../" data-i18n="nav.home">Home</a>
+                <a href="../download.html" data-i18n="footer.download">Download</a>
+                <a href="../installation.html" data-i18n="footer.install">Install</a>
+                <a href="../join.html" data-i18n="footer.join">Join</a>
+                <a href="../news/" data-i18n="footer.news">News</a>
+                <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
+                <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
+            </div>
+            <p data-i18n="ig.footer">RedundaNet is open source software licensed under GPL-3.0. Questions? <a href="https://github.com/adefilippo83/redundanet/issues" target="_blank" rel="noopener">Open an issue</a>.</p>
+        </div>
+    </footer>
+
+    <script src="/i18n/i18n.js"></script>
+</body>
+</html>
