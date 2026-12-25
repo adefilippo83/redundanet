@@ -694,6 +694,7 @@
         #kubernetes p.center { margin-top: 24px; }
         #kubernetes p.center a { color: #a5b4fc; }
         #kubernetes p.note { max-width: 760px; margin-left: auto; margin-right: auto; }
+        #kubernetes .grid-3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
     </style>
 </head>
 <body>
@@ -1023,11 +1024,16 @@ restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
                     <h3 data-i18n="k8s.back.title">No key of yours in the cluster</h3>
                     <p data-i18n="k8s.back.desc">The cluster holds seats: identities with no key of yours, lent by a device of yours that stays outside it, and ended when you say. Your twelve words never enter the cluster. In a trial, a test cluster wiped whole came back on a new one with every file of its volumes the same, and nobody typed the words.</p>
                 </div>
+                <div class="card">
+                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
+                    <h3 data-i18n="k8s.taken.title">If the cluster is taken</h3>
+                    <p data-i18n="k8s.taken.desc">Whoever takes the cluster holds its seats: they can read the bucket and empty it. They cannot reach its history, which your device outside the cluster keeps, with a state from before each deletion. You end the seats, set the bucket back with one command and lend new ones. In a drill, a seat in an attacker's hands deleted every backup two seconds after one was made, and all of it came back.</p>
+                </div>
             </div>
 <pre><code>git clone https://github.com/adefilippo83/redundanet
 helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
   --set backup.bucket=web --set 'backup.volumes={web-data}'</code></pre>
-            <p class="center muted note" data-i18n="k8s.note">Tried on a small test cluster of one node, up to the loss of the whole cluster. What a cluster stores counts against its member's allocation, and it stores and reads only while the device that lends the seats is on.</p>
+            <p class="center muted note" data-i18n="k8s.note">Tried on a small test cluster of one node, up to the loss of the whole cluster. What a cluster stores counts against its member's allocation, and it stores and reads only while the device that lends the seats is on. What was read from a taken cluster stays read. The later an attack is seen the more it costs, and after the bucket's history, seven days unless you set more, there is nothing to go back to.</p>
             <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/kubernetes.md" data-i18n="k8s.link">Back up a cluster, step by step</a></p>
         </div>
     </section>

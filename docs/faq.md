@@ -6,6 +6,9 @@ A Windows build is provided and passes the test suite, but it has not run on the
 **Can it back up a Kubernetes cluster?**
 Yes. A Helm chart runs the agent and restic in a pod that backs up one namespace: its objects and the files of the volumes you name. A cluster that runs Velero can keep Velero's backups of its objects on the network instead, with the agent beside Velero's server. Either way what is stored is encrypted in the pod, and when the namespace or the whole cluster is lost it comes back on another cluster from the member's twelve words. From 3.0.85 Velero's backups hold the files of volumes too, and a pod can run on a seat that a device of yours outside the cluster lends it: the cluster then holds no word of the phrase and no key of yours, and comes back without the phrase being typed. The install, the way back, what was tried and the limits: [kubernetes.md](kubernetes.md).
 
+**What if somebody takes over my cluster?**
+With seats they hold what the cluster holds: its seats, and no key of yours. They can read the bucket's backups and, unless the seats only read, delete them. They cannot change the bucket's history, which a device of yours outside the cluster keeps: there you end the seats and set the bucket back to a state from before the attack. With that device on 3.0.88 or later, an attack seen within the hour costs nothing that was stored. After the bucket's history days, 7 unless you set more, there is nothing to go back to, and what was read stays read. [kubernetes.md](kubernetes.md#a-cluster-that-was-taken) has the drill this comes from.
+
 **What happens if the hub is down?**
 There is one hub today. With it down there are no new connections, no repair scheduling and no status page; existing direct connections between devices continue. Your data is on the storage servers, not on the hub, and nothing on the hub is needed to recover it.
 

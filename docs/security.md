@@ -69,6 +69,14 @@ A tool is told OK only when the storage servers hold the object and a majority o
 
 `redundanet s3 on` refuses on a device that keeps, beside its agent, an earlier agent older than 3.0.66: a person who put the device back to that one would lose what the buckets wait with and thin their history. The message names the file to remove.
 
+## A cluster on seats
+
+A Kubernetes cluster that backs up with seats ([kubernetes.md](kubernetes.md#a-seat-in-the-phrases-place)) holds no key of the member. A seat is an identity that a device of yours outside the cluster made and lent with one bucket. Somebody who takes the cluster holds its seats: they read what the bucket holds, the cluster's Secrets in Velero's backups included, and unless the seats were lent to read only they delete it and write over it. They are refused every other bucket, the bucket's settings and its history. With a keeping device on 3.0.88 or later, the bucket has a state from before each removal.
+
+The owner ends the seats on the keeping device and sets the bucket back there. What the attack costs depends on how soon it is seen, and after the bucket's history days there is nothing to go back to. Ending a seat takes nothing back of what was read. [A cluster that was taken](kubernetes.md#a-cluster-that-was-taken) says what was tried, and what was lost.
+
+A cluster that holds the twelve words, or the device that keeps the bucket, holds the member's keys. Nothing here protects the member from that cluster.
+
 ## Self-update
 
 The agent checks the signed release index hourly, installs only what the index names after verifying hash and size, runs the candidate in probation for up to two minutes, keeps the old binary as `redundanet.old` and rolls back on its own. The release key rotates only through records in the index signed by the key being retired, so an old binary still verifies a newer index. The source can list several release keys and how many of them must sign: a build then installs only from an index that many of its own keys signed, and nothing in an index changes which keys a build counts. Today it lists one, and one decides what devices install. Binaries themselves are unsigned at 3.0.0 (Windows signing and macOS notarization are set up in the workflow, not yet active); the index is the verification on every platform.
