@@ -101,7 +101,7 @@ Such a node is your client as well: it holds the key that reads every backup you
 
 A node on an older version of the program gives no answer to a pairing without the key, and the command on your computer says so: update the node and pair again. The try uses one of the three a pairing code allows.
 
-The kind is decided when the node is paired and is not changed in place. A node that was set up with the key keeps it through every update. To make it a node without the key, set it up again ([Starting over](#starting-over)): it is then a new device, which the manifest lists in the old one's place, and its disk held the key once ([security.md](security.md#a-storage-server-that-holds-no-key)).
+A node that was set up with the key keeps it through every update, until you have it give the key up ([A node that gives up your key](#a-node-that-gives-up-your-key)). Nothing goes the other way: a node without the key is given it by setting it up again ([Starting over](#starting-over)).
 
 The two reach each other directly on the same network, or through the hub when they cannot: the hub relays the same sealed frames and learns nothing but that a pairing happened. The node receives its identity and the network through the code, joins and starts; nothing is copied by hand. Your laptop records the node (key, host name, roles) in `devices.yaml` in its data directory, so `redundanet setup` and `redundanet join-request` put it in the join form; the node prints its `storage:` lines too. It contributes only once the maintainer lists it under `storage:` in the manifest.
 
@@ -115,6 +115,33 @@ sudo redundanet3 logs -n 100
 ```
 
 The local page stays on `127.0.0.1:4470`. Over SSH: `ssh -L 4470:127.0.0.1:4470 node`, then `sudo redundanet3 open --print` and open the link it prints. To change the channel, edit `CHANNEL` in `/etc/redundanet3/agent.env` and `systemctl restart redundanet-agent`.
+
+### A node that gives up your key
+
+A storage node that holds your key, one you set up with `node init` or paired with `--with-key`, goes on without it and stays the device it is. It keeps its device key, so its entry in the manifest stands and no join request is needed, and it keeps every share it stores. On the node:
+
+```bash
+sudo redundanet3 node drop-key
+```
+
+It says what will change, asks for the word `yes` and shows a pairing code. On a computer of yours that holds the key:
+
+```bash
+redundanet device pair --storage
+```
+
+It asks for the code, then for the phrase. The computer makes the node a certificate with the roles `storage` and `keyless` for the key the node has, and hands it over with no member secret. The node takes what it is handed only if it is this one change, for its own key, your member and its network, and writes its identity file again without the secret. The computer then revokes the certificate the node had, by its serial, and prints that record's `revocations:` lines: send them to the maintainer for the manifest, as after any revocation. The node's service starts again, and at that start the agent removes what the node kept as a device with the key: its backup settings but for the two caps on its traffic, its local database, and what the S3 interface kept. `sudo redundanet3 status` then says `key: none`.
+
+What to know first:
+
+- **The node backs up nothing from then on.** What it backed up stays on the network as it is at that moment: your computers list and restore it, and a cleanup counts it, as before. Nothing prunes those snapshots any more and no command removes them later, so they go on counting against your allocation for as long as the node is your device. Take its folders into the backup of another device first, or leave the node its key.
+- **It is refused while the node keeps a bucket or has seats that are not ended.** Take the bucket over on another device of yours (`redundanet s3 copy`, [s3.md](s3.md)) and delete it on the node with the tool that uses it, end the seats, then run the command again. The node's agent has to be running, and most of the storage servers have to answer it, for the command to know.
+- **The key was on that disk.** The command takes the key out of the identity file. It does not clean the disk, and a copy of the disk made before still has the key ([security.md](security.md#a-storage-server-that-holds-no-key)).
+- **Your computer has to know the change.** A computer on an older version of the program hangs up on the node's code and changes nothing. What it says does not name the cause: it may say that the node gave no answer and should be updated, where it is the computer that should. Update the computer and run `device pair --storage` again. A pairing with `--with-key`, and one from the page, do not answer such a node either.
+- **The hub has to know the change too.** The hub's status page (<https://hub.redundanet.com/> on the built-in network) says which version of the program the hub runs, beside the hub's key: make the change when that is the version your node runs, or a later one. A hub on an older version shows no version there. It takes the revocation for the end of the node: each time the node is off its channel it drops it from its count, and has what the node stores repaired onto other servers at once. Nothing is lost by that, and it costs the network traffic and space until the hub is updated.
+- **It is one way.** A node without the key is given it only by setting it up again ([Starting over](#starting-over)).
+
+On a device that is not laid out as a node the command is `redundanet identity drop-key`: it writes the identity and asks you to start the agent again.
 
 ## A storage node on its own
 
@@ -241,7 +268,7 @@ redundanet update status
 
 ## Starting over
 
-A device's identity is never replaced in place: `identity init`, `identity pair` and the page refuse while the data directory holds one. To give a device a new identity (a new phrase after the old one was disclosed or lost, or the same phrase without the storage role), reset it and set it up again.
+A device's identity is not replaced in place: `identity init`, `identity pair` and the page refuse while the data directory holds one. The one exception is a storage node that gives up your key and stays the device it is ([above](#a-node-that-gives-up-your-key)). To give a device a new identity (a new phrase after the old one was disclosed or lost, or the same phrase without the storage role), reset it and set it up again.
 
 On a laptop:
 

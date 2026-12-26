@@ -17,7 +17,7 @@ Top level:
 | `hubs` | The hubs: `name`, `key` (the hub's device key), `relay` (host:port of the QUIC relay), `tcp` (host:port of the TLS carrier; without it, port 443 on the relay's host), `status` and `join` (https URLs, optional). `status` is where the hub's status page is, where devices look for its pairing mailbox, under `/pair/`, and where a device asks for the manifest, under `/manifests/`, when the address it joined with does not give it. `join` is where a device with an invite sends its join request, under `/request`; a network without one takes no invites. The hub of this program answers neither `/manifests/` nor `/request`: a network that wants them serves them itself at those addresses. A running agent keeps a channel to every hub listed, in this order: it dials a hub that a revision adds when it applies the revision, within five minutes of its publication, and leaves a hub that a revision takes off. |
 | `members` | One entry per member, below. |
 | `storage` | One entry per storage device: `member`, `device` (its device key), `name`, and optionally `udp_port`, a port between 1024 and 65535 the member forwards on their router. |
-| `revocations` | Signed device revocation records, added by the operator from the output of `redundanet device revoke`; every agent and server refuses a revoked device from then on. |
+| `revocations` | Signed device revocation records, added by the operator from the output of `redundanet device revoke`, or of `redundanet device pair --storage` when it answered a storage node that gave up its member's key; every agent and server refuses a revoked certificate from then on. |
 
 `network`:
 
@@ -108,6 +108,7 @@ What is in it:
 | File | What |
 | --- | --- |
 | `identity` | The device key, the member secret and the device certificate. On a storage node that holds no key the member secret is not in it: the field is there and holds zeros, and an agent that finds a secret beside such a certificate does not start. Sealed with XChaCha20-Poly1305 under an Argon2id key when made with `--passphrase`; otherwise the file mode is its protection, as on a headless node. An agent started as a service cannot be asked for a passphrase, so the file the installers make is not sealed, on a computer and on a storage node alike: the disk's encryption is what protects it when the machine is taken ([security.md](security.md#which-devices-hold-the-key-and-their-disks)). The member signing key is never in it. |
+| `key-dropped` | Only on a storage node that gave up its member's key, from the moment its identity was written again to the agent's next start: the agent then removes what the node kept as a device with the key, and this note last. |
 | `network.yaml` | The network descriptor the device joined with: the pinned operator keys, their quorum where it is more than one, the hubs, where the manifest is served. |
 | `manifest.yaml`, `manifest.sig` | The last good signed manifest, for offline starts. |
 | `backup.yaml` | Above. |

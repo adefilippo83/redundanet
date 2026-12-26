@@ -438,6 +438,9 @@ func TestTheMemberSecretIsUsedWhereTheListSays(t *testing.T) {
 		// made with it, in one place (certifiedState), and without it
 		// for a storage node that holds no key (RFC 0006).
 		"cmd/redundanet/device.go": 1,
+		// A storage node that gives up the key refuses an identity that
+		// carries one (withoutKey). A seat is refused before that.
+		"cmd/redundanet/dropkey.go": 1,
 		// The identity of a new member's first device is made with it,
 		// a phrase is compared with it, and a device refuses the
 		// identity of a storage node without the key that carries one.

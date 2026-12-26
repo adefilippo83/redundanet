@@ -80,6 +80,41 @@ func newWorldWith(t *testing.T, m *manifest.Manifest, path, placement string) *w
 	return w
 }
 
+// A hub's page says which version the hub runs, so that a member reads
+// there whether the hub knows what a release brought. A hub that is given
+// none shows none, which is what the page of a hub from before does.
+func TestThePageSaysWhichVersionTheHubRuns(t *testing.T) {
+	m := demoManifest()
+	at := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	page := func(version string) (Status, string, string) {
+		t.Helper()
+		c, err := New(Config{Device: hubKey, Manifest: func() *manifest.Manifest { return m }, Placement: filepath.Join(t.TempDir(), "placement.sqlite"),
+			Started: at.Add(-time.Hour), Now: func() time.Time { return at }, Version: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetLive(func() hub.Status { return hub.Status{} })
+		html, js := httptest.NewRecorder(), httptest.NewRecorder()
+		c.Handler().ServeHTTP(html, httptest.NewRequest("GET", "/", nil))
+		c.Handler().ServeHTTP(js, httptest.NewRequest("GET", "/status.json", nil))
+		if html.Code != 200 || js.Code != 200 {
+			t.Fatalf("the page: %d, status.json: %d", html.Code, js.Code)
+		}
+		return c.Status(), html.Body.String(), js.Body.String()
+	}
+	st, html, js := page("3.9.9")
+	if st.HubVersion != "3.9.9" || !strings.Contains(html, "</code> · version 3.9.9 · up ") || !strings.Contains(js, `"hub_version":"3.9.9"`) {
+		t.Fatalf("a hub that runs 3.9.9 does not say so: status %q, on the page: %v, in status.json: %v",
+			st.HubVersion, strings.Contains(html, "version 3.9.9"), strings.Contains(js, "hub_version"))
+	}
+	st, html, js = page("")
+	if st.HubVersion != "" || strings.Contains(html, "</code> · version") || strings.Contains(js, "hub_version") {
+		t.Fatalf("a hub that is given no version shows one: status %q, on the page: %v, in status.json: %v",
+			st.HubVersion, strings.Contains(html, "</code> · version"), strings.Contains(js, "hub_version"))
+	}
+}
+
 func TestStatusPageAndJSON(t *testing.T) {
 	w := newWorld(t, "")
 	w.setLive(hub.Status{Clients: []hub.ClientStatus{{Device: falcon.String(), Member: alice.String(), Carrier: "udp", Observed: "203.0.113.5:4000", Since: w.now.Add(-time.Minute), BytesIn: 2048, BytesOut: 4096}}})
@@ -373,6 +408,18 @@ func TestForget(t *testing.T) {
 	if n := c.Forget(); n != 1 || has(carolPC) {
 		t.Fatalf("a device of a member the manifest does not list: dropped %d, still there %v", n, has(carolPC))
 	}
+	// Bob ends one certificate of a device, by its serial: the device goes
+	// on with another, as a storage node that gave up its member's key
+	// does, and stays in the census, on a channel or off it, from the
+	// agents' word or from the manifest's.
+	revoked = []*identity.SignedRevocation{
+		{Revocation: identity.Revocation{Network: "demo", Member: bob, Device: bobOld, Serial: 7}},
+	}
+	m.Revocations = []manifest.RevocationRecord{{Member: bob, Device: bobPhone, Serial: 7}}
+	if n := c.Forget(); n != 0 || !has(bobOld) || !has(bobPhone) {
+		t.Fatalf("one certificate of a device revoked: dropped %d, there %v %v", n, has(bobOld), has(bobPhone))
+	}
+	m.Revocations = nil
 	// Bob revokes two devices; the phone is on a channel now (it carries a
 	// later certificate) and stays, the old one goes.
 	revoked = []*identity.SignedRevocation{

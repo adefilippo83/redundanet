@@ -188,21 +188,35 @@ func TestRevokedRootsStopCountingAfterTheWindow(t *testing.T) {
 	}
 	var seed identity.Seed
 	seed[0] = 1
-	rev, err := identity.Revoke(seed, identity.Revocation{Network: "testnet", Device: old, Serial: 1, RevokedAt: w.now.Add(-time.Hour)})
-	if err != nil {
-		t.Fatal(err)
+	revoked := func(serial uint64) func() []*identity.SignedRevocation {
+		rev, err := identity.Revoke(seed, identity.Revocation{Network: "testnet", Device: old, Serial: serial, RevokedAt: w.now.Add(-time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev.Revocation.Member = w.member // the fake member key is not derived from a seed
+		return func() []*identity.SignedRevocation { return []*identity.SignedRevocation{rev} }
 	}
-	rev.Revocation.Member = w.member // the fake member key is not derived from a seed
-	revs := func() []*identity.SignedRevocation { return []*identity.SignedRevocation{rev} }
-	cfg := Config{Grid: w.f, Member: w.member, Revocations: revs, Now: func() time.Time { return w.now }}
-	rep, err := Run(ctx, cfg)
-	if err != nil || rep.Roots != 2 || rep.Garbage != 0 {
-		t.Fatalf("within the window the revoked root still counts: %+v %v", rep, err)
+	// One certificate of the device was revoked, by its serial: the device
+	// goes on with another, as a storage node that gave up its member's
+	// key does. What it backed up counts, within the window and past it.
+	one := Config{Grid: w.f, Member: w.member, Revocations: revoked(7), Now: func() time.Time { return w.now }}
+	// Every certificate of the device was revoked: the member no longer
+	// has it.
+	all := Config{Grid: w.f, Member: w.member, Revocations: revoked(0), Now: func() time.Time { return w.now }}
+	for name, cfg := range map[string]Config{"one certificate": one, "the device": all} {
+		rep, err := Run(ctx, cfg)
+		if err != nil || rep.Roots != 2 || rep.Garbage != 0 {
+			t.Fatalf("%s revoked, within the window the root still counts: %+v %v", name, rep, err)
+		}
 	}
 	w.now = w.now.Add(31 * 24 * time.Hour)
-	rep, err = Run(ctx, cfg)
+	rep, err := Run(ctx, one)
+	if err != nil || rep.Roots != 2 || rep.RootsSkipped != 0 || rep.Garbage != 0 || w.f.Tombstoned(lost) {
+		t.Fatalf("one certificate revoked, past the window: %+v %v", rep, err)
+	}
+	rep, err = Run(ctx, all)
 	if err != nil || rep.Roots != 1 || rep.RootsSkipped != 1 || rep.Garbage != 3 || !w.f.Tombstoned(lost) {
-		t.Fatalf("past the window: %+v %v", rep, err)
+		t.Fatalf("the device revoked, past the window: %+v %v", rep, err)
 	}
 }
 

@@ -46,9 +46,13 @@ type Grid interface {
 type Config struct {
 	Grid   Grid
 	Member identity.Key
-	// Revocations lists the member's revoked devices; a root of a device
+	// Revocations lists the member's revocations; a root of a device
 	// revoked longer ago than the tombstone window no longer keeps its
-	// objects alive.
+	// objects alive. That is a device every certificate of which was
+	// revoked, serial 0: one the member no longer has. A revocation that
+	// names a serial ends one certificate of a device that goes on with
+	// another, a storage node that gave up its member's key (RFC 0006,
+	// step 4), and what that node backed up is counted as before.
 	Revocations func() []*identity.SignedRevocation
 	DryRun      bool // compute and count, send nothing
 	// Force lifts the bound on how much one run may delete.
@@ -181,7 +185,7 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	revokedAt := map[identity.Key]time.Time{}
 	if cfg.Revocations != nil {
 		for _, r := range cfg.Revocations() {
-			if r.Revocation.Member == cfg.Member {
+			if r.Revocation.Member == cfg.Member && r.Revocation.Serial == 0 {
 				revokedAt[r.Revocation.Device] = r.Revocation.RevokedAt
 			}
 		}

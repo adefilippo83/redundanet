@@ -87,9 +87,18 @@ func devicePair(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	pd, err := pairDevice(ctx, d, *network, code, seed, *storage, *withKey, *serial)
+	pd, replaced, err := pairDevice(ctx, d, *network, code, seed, *storage, *withKey, *serial, true)
 	if err != nil {
 		return err
+	}
+	if replaced != nil {
+		// A storage node that held the key and goes on without it: the
+		// certificate with the key ends here, by its serial.
+		fmt.Printf("storage node %s of member %s goes on without your key: it has a certificate with the roles %s, and its identity file holds no key of yours any more\n", short(pd.Device), seed.MemberKey().Short(), strings.Join(pd.Roles, ", "))
+		fmt.Println("what it backed up of its own stays on the network, and your other devices read it: the node itself does not. The key was on its disk until now: this takes it from the file, not from what was copied before")
+		fmt.Fprintf(os.Stderr, "the certificate it had, serial %d, is revoked\n", replaced.Revocation.Serial)
+		spreadRevocation(*dir, replaced)
+		return nil
 	}
 	fmt.Printf("paired device %s for member %s (%s); it holds its identity and the network now, and can install its service\n", short(pd.Device), seed.MemberKey().Short(), strings.Join(pd.Roles, ", "))
 	if *storage && !*withKey {
@@ -146,7 +155,15 @@ func short(key string) string {
 // that holds no key (RFC 0006), with the roles storage and keyless and an
 // identity that has no secret of the member in it; or, withKey, a storage
 // node that is both, as every storage node was before.
-func pairDevice(ctx context.Context, dd, network, code string, seed identity.Seed, storage, withKey bool, serial uint64) (pairedDevice, error) {
+//
+// With again, the pairing of a storage node without the key also answers
+// a storage node of the member that holds the key and asks to go on
+// without it (RFC 0006, step 4; againFits says which). It is handed the
+// same identity a new node is, for the key it has, and the revocation of
+// the certificate it had comes back with the device: by that
+// certificate's serial, so that it ends the one certificate. The caller
+// sends it. Without again such a node is told where that is done.
+func pairDevice(ctx context.Context, dd, network, code string, seed identity.Seed, storage, withKey bool, serial uint64, again bool) (pairedDevice, *identity.SignedRevocation, error) {
 	// The descriptor handed over: the one this device joined with, else the
 	// network built into this binary when that is the one.
 	descriptor := ""
@@ -169,15 +186,21 @@ func pairDevice(ctx context.Context, dd, network, code string, seed identity.See
 		serial = uint64(time.Since(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)).Seconds())
 	}
 	roles, keyless := pairedRoles(storage, withKey)
-	var issued *identity.SignedCertificate
-	exchange := pairExchange
-	if keyless {
-		// The exchange says what is being made, and a device that runs
-		// a version from before such a node does not answer it.
-		exchange = pairExchangeWithoutKey
-	}
-	dev, name, err := exchange(ctx, code, network, func(device identity.Key, _ string) (*pairing.Offer, error) {
-		st, err := certifiedState(seed, network, device, roles, serial)
+	var issued, had *identity.SignedCertificate
+	certify := func(h pairing.Hello) (*pairing.Offer, error) {
+		if h.Again != nil {
+			if !again {
+				return nil, errors.New("the device that shows this code is a storage node that has an identity and asks to go on without your key: that is answered from a terminal, with `redundanet device pair --storage`")
+			}
+			if err := againFits(seed, network, h); err != nil {
+				return nil, err
+			}
+			had = h.Again
+			if serial == had.Certificate.Serial {
+				serial++ // a new serial: the revocation names the old one alone
+			}
+		}
+		st, err := certifiedState(seed, network, h.Device, roles, serial)
 		if err != nil {
 			return nil, err
 		}
@@ -187,19 +210,74 @@ func pairDevice(ctx context.Context, dd, network, code string, seed identity.See
 			return nil, err
 		}
 		return &pairing.Offer{State: b, Descriptor: descriptor}, nil
-	})
+	}
+	var dev identity.Key
+	var name string
+	if keyless {
+		// The exchange says what is being made, and a device that runs
+		// a version from before such a node does not answer it.
+		dev, name, err = pairExchangeWithoutKey(ctx, code, network, certify)
+	} else {
+		dev, name, err = pairExchange(ctx, code, network, func(device identity.Key, name string) (*pairing.Offer, error) {
+			return certify(pairing.Hello{Device: device, Name: name})
+		})
+	}
 	if errors.Is(err, pairing.ErrKeylessUnanswered) {
-		return pairedDevice{}, fmt.Errorf("%w. If the code is right, the new device runs a version before %s, which does not run a storage node without the key: update it and pair again, or pair it as a storage node that holds your key (--storage --with-key; on the page, the second box)", err, keylessRuns)
+		return pairedDevice{}, nil, fmt.Errorf("%w. If the code is right, the new device runs a version before %s, which does not run a storage node without the key: update it and pair again, or pair it as a storage node that holds your key (--storage --with-key; on the page, the second box)", err, keylessRuns)
+	}
+	if errors.Is(err, pairing.ErrAgain) {
+		return pairedDevice{}, nil, fmt.Errorf("%w: that is asked of `device pair --storage`, without --with-key. A storage node is not given the key in place, and a device that is no storage node keeps it", err)
+	}
+	if had != nil && errors.Is(err, pairing.ErrUnconfirmed) {
+		return pairedDevice{}, nil, fmt.Errorf("%w. The node may have put its new identity in force or not: `identity show` on it says which. If it says that the node holds no key, end the certificate it had: redundanet device revoke --device %s --serial %d", err, had.Certificate.Device, had.Certificate.Serial)
 	}
 	if err != nil {
-		return pairedDevice{}, err
+		return pairedDevice{}, nil, err
 	}
 	cert, _ := encodeCertificate(issued)
 	pd := pairedDevice{Device: dev.String(), Name: name, Roles: roles, Certificate: cert, PairedAt: time.Now()}
 	if err := recordDevice(dd, pd); err != nil {
 		fmt.Fprintln(os.Stderr, "could not record the device:", err)
 	}
-	return pd, nil
+	if had == nil {
+		return pd, nil, nil
+	}
+	rv, err := identity.Revoke(seed, identity.Revocation{Network: network, Device: dev, Serial: had.Certificate.Serial})
+	if err != nil {
+		return pd, nil, fmt.Errorf("the node has its new identity, and the certificate it had was not revoked: %w. End it with: redundanet device revoke --device %s --serial %d", err, dev, had.Certificate.Serial)
+	}
+	return pd, rv, nil
+}
+
+// againFits says whether a device that shows a code and has an identity
+// is one this member's phrase gives a certificate without the key, for
+// the key it has (RFC 0006, step 4): a storage node of this member, on
+// this network, whose certificate says that it holds the key, and whose
+// certificate a revocation can name alone. Nothing else is answered: a
+// node of another member, a device that is no storage node, a seat, a
+// hub, and a node that holds no key already.
+func againFits(seed identity.Seed, network string, h pairing.Hello) error {
+	if err := h.Again.Verify(); err != nil {
+		return fmt.Errorf("the certificate the device says it has does not hold: %w", err)
+	}
+	c := h.Again.Certificate
+	switch {
+	case c.Member != seed.MemberKey():
+		return errors.New("the device that shows this code is another member's: its certificate was not made with this phrase")
+	case c.Device != h.Device:
+		return errors.New("the certificate the device says it has is another device's")
+	case c.Network != network:
+		return fmt.Errorf("the certificate the device has is for network %q", c.Network)
+	case h.Again.Seat() || h.Again.HasRole(identity.RoleHub):
+		return errors.New("the device that shows this code is no storage node of yours: a seat and a hub are given no certificate in place")
+	case h.Again.Keyless():
+		return errors.New("the storage node that shows this code holds no key of yours already")
+	case !h.Again.HasRole(identity.RoleStorage):
+		return errors.New("the device that shows this code is no storage node: a device that backs up keeps your key, and is given no other certificate in place")
+	case c.Serial == 0:
+		return errors.New("the certificate the node has is of serial 0, which a revocation cannot name alone: reset the node and pair it again")
+	}
+	return nil
 }
 
 // The two exchanges of a pairing. They are variables so that a test can
@@ -207,7 +285,7 @@ func pairDevice(ctx context.Context, dd, network, code string, seed identity.See
 // node without the key, which no test can start.
 var (
 	pairExchange           = pairing.Pair
-	pairExchangeWithoutKey = pairing.PairWithoutKey
+	pairExchangeWithoutKey = pairing.PairNode
 )
 
 // keylessRuns is the first version that runs a storage node which holds
@@ -295,10 +373,18 @@ func deviceRevoke(args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "revocation of device %s signed by member %s\n", device.Short(), rv.Revocation.Member.Short())
+	spreadRevocation(*dir, rv)
+	return nil
+}
+
+// spreadRevocation hands a signed revocation to the agent that runs
+// here, which applies it and sends it on, and prints the lines that put
+// it in the manifest for good.
+func spreadRevocation(dir string, rv *identity.SignedRevocation) {
 	// The direct path first: the running agent applies the record here and
 	// hands it to every storage server and hub, seconds instead of the next
 	// signed manifest. Without an agent the record still goes by hand.
-	if c, err := localClient(*dir); err == nil {
+	if c, err := localClient(dir); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		if rep, err := c.Revoke(ctx, rv); err != nil {
@@ -312,5 +398,4 @@ func deviceRevoke(args []string) error {
 	fmt.Fprintln(os.Stderr, "for the record, add this under `revocations:` in manifests/manifest.yaml, raise the revision by one and open a pull request; the operator signs and merges.")
 	fmt.Printf("revocations:\n  - member: %s\n    device: %s\n    serial: %d\n    revoked_at: %s\n    signature: %s\n",
 		rv.Revocation.Member, rv.Revocation.Device, rv.Revocation.Serial, rv.Revocation.RevokedAt.UTC().Format(time.RFC3339), base64.StdEncoding.EncodeToString(rv.Signature))
-	return nil
 }
