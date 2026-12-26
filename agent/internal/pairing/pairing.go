@@ -123,15 +123,31 @@ type Offer struct {
 // that and for nothing else, and a message is read strictly: a device
 // from before the field does not read such an open and gives no answer,
 // so it is offered no identity that it would not take.
+// Again, in the hello, is the certificate the device has: a storage node
+// that holds its member's key and asks for a certificate without it, for
+// the key it has (RFC 0006, step 4). It is set for that and for nothing
+// else. A device from before the field does not read such a hello and
+// hangs up, which is what should happen: it would certify the node and
+// leave the certificate with the key in force.
 type message struct {
-	Type    string       `cbor:"type"`
-	Keyless bool         `cbor:"keyless,omitempty"`
-	Nonce   []byte       `cbor:"nonce,omitempty"`
-	Network string       `cbor:"network,omitempty"`
-	Device  identity.Key `cbor:"device,omitempty"`
-	Name    string       `cbor:"name,omitempty"`
-	Proof   []byte       `cbor:"proof,omitempty"`
-	Offer   *Offer       `cbor:"offer,omitempty"`
+	Type    string                      `cbor:"type"`
+	Keyless bool                        `cbor:"keyless,omitempty"`
+	Nonce   []byte                      `cbor:"nonce,omitempty"`
+	Network string                      `cbor:"network,omitempty"`
+	Device  identity.Key                `cbor:"device,omitempty"`
+	Name    string                      `cbor:"name,omitempty"`
+	Proof   []byte                      `cbor:"proof,omitempty"`
+	Again   *identity.SignedCertificate `cbor:"again,omitempty"`
+	Offer   *Offer                      `cbor:"offer,omitempty"`
+}
+
+// Hello is what the device that shows the code says of itself: its key,
+// its host name, and with Again the certificate it has, when it asks for
+// a new one for the same key.
+type Hello struct {
+	Device identity.Key
+	Name   string
+	Again  *identity.SignedCertificate
 }
 
 // Listener is the new device's side: one code, one exchange.
@@ -141,7 +157,26 @@ type Listener struct {
 	network string
 	dev     *identity.DeviceKey
 	name    string
+	again   *identity.SignedCertificate
+	take    func(*Offer) error
 }
+
+// Again makes the listener that of a device which has an identity and
+// asks for a new certificate for the key it has (RFC 0006, step 4): its
+// hello says the certificate it has, and take is given the offer before
+// the exchange is confirmed. The other side acts on that confirmation,
+// so it is sent only when take has put the offer in force; an offer that
+// take refuses is not confirmed, and the wait ends with take's error.
+// It is called before Wait.
+func (l *Listener) Again(has *identity.SignedCertificate, take func(*Offer) error) {
+	l.again, l.take = has, take
+}
+
+// NotTaken is an offer that the device which asked for it refused.
+type NotTaken struct{ Err error }
+
+func (e *NotTaken) Error() string { return e.Err.Error() }
+func (e *NotTaken) Unwrap() error { return e.Err }
 
 // Listen binds a TCP port and makes the code. bind is ":0" for every
 // interface, whose addresses then go into the code; a specific address,
@@ -242,6 +277,11 @@ func (l *Listener) Wait(ctx context.Context) (*Offer, error) {
 				results <- result{offer, nil}
 				return
 			}
+			var refused *NotTaken
+			if errors.As(err, &refused) {
+				results <- result{nil, err}
+				return
+			}
 			attempts++
 			if attempts >= maxAttempts {
 				results <- result{nil, fmt.Errorf("%d connections failed the code (last: %v); make a new code", attempts, err)}
@@ -260,6 +300,11 @@ func (l *Listener) Wait(ctx context.Context) (*Offer, error) {
 				}
 				if ctx.Err() != nil {
 					results <- result{nil, ctx.Err()}
+					return
+				}
+				var refused *NotTaken
+				if errors.As(err, &refused) {
+					results <- result{nil, err}
 					return
 				}
 				if errors.Is(err, errRelayUnavailable) || errors.Is(err, errUnreachable) {
@@ -282,6 +327,10 @@ func (l *Listener) Wait(ctx context.Context) (*Offer, error) {
 		case r := <-results:
 			if r.err == nil {
 				return r.offer, nil
+			}
+			var refused *NotTaken
+			if errors.As(r.err, &refused) {
+				return nil, r.err
 			}
 			last = r.err
 		}
@@ -323,7 +372,7 @@ func (l *Listener) serve(conn net.Conn) (*Offer, error) {
 		return nil, errors.New("the exchange did not start with an open")
 	}
 	proof := l.dev.Sign(domainExchange, append(append([]byte{}, theirs...), mine.PublicKey().Bytes()...))
-	if err := s.write(conn, dirToExisting, &message{Type: "hello", Nonce: open.Nonce, Network: l.network, Device: l.dev.ID(), Name: l.name, Proof: proof}); err != nil {
+	if err := s.write(conn, dirToExisting, &message{Type: "hello", Nonce: open.Nonce, Network: l.network, Device: l.dev.ID(), Name: l.name, Proof: proof, Again: l.again}); err != nil {
 		return nil, err
 	}
 	m, err := s.read(conn, dirToNew)
@@ -332,6 +381,11 @@ func (l *Listener) serve(conn net.Conn) (*Offer, error) {
 	}
 	if m.Type != "offer" || m.Offer == nil || len(m.Offer.State) == 0 {
 		return nil, errors.New("no offer came back")
+	}
+	if l.take != nil {
+		if err := l.take(m.Offer); err != nil {
+			return nil, &NotTaken{err}
+		}
 	}
 	_ = s.write(conn, dirToExisting, &message{Type: "done"})
 	return m.Offer, nil
@@ -343,7 +397,22 @@ func (l *Listener) serve(conn net.Conn) (*Offer, error) {
 // over. It returns the device key that was paired and the name the new
 // device gave (its host name, possibly empty).
 func Pair(ctx context.Context, code string, network string, certify func(device identity.Key, name string) (*Offer, error)) (identity.Key, string, error) {
-	return pair(ctx, code, network, false, certify)
+	return pair(ctx, code, network, false, newOnly(certify))
+}
+
+// ErrAgain is a device that shows a code, has an identity and asks for a
+// new certificate for the key it has, met by a pairing that makes a new
+// device: nothing was offered.
+var ErrAgain = errors.New("the device that shows this code has an identity and asks for a certificate without its member's key")
+
+// newOnly is certify for a pairing that makes a new device and no other.
+func newOnly(certify func(identity.Key, string) (*Offer, error)) func(Hello) (*Offer, error) {
+	return func(h Hello) (*Offer, error) {
+		if h.Again != nil {
+			return nil, ErrAgain
+		}
+		return certify(h.Device, h.Name)
+	}
 }
 
 // PairWithoutKey is Pair for a storage node that is to hold no key of
@@ -351,6 +420,15 @@ func Pair(ctx context.Context, code string, network string, certify func(device 
 // that runs a version from before such a node does not answer that open:
 // the error is then ErrKeylessUnanswered, and nothing was offered.
 func PairWithoutKey(ctx context.Context, code string, network string, certify func(device identity.Key, name string) (*Offer, error)) (identity.Key, string, error) {
+	return pair(ctx, code, network, true, newOnly(certify))
+}
+
+// PairNode is PairWithoutKey for a caller that also answers a storage
+// node which has an identity and asks to go on without its member's key
+// (RFC 0006, step 4): certify is given the whole hello, with the
+// certificate such a node has. The confirmation that comes back says
+// that the node put the offer in force.
+func PairNode(ctx context.Context, code string, network string, certify func(Hello) (*Offer, error)) (identity.Key, string, error) {
 	return pair(ctx, code, network, true, certify)
 }
 
@@ -359,7 +437,7 @@ func PairWithoutKey(ctx context.Context, code string, network string, certify fu
 // device runs a version that does not know such a node.
 var ErrKeylessUnanswered = errors.New("no answer to a pairing for a storage node that holds no key")
 
-func pair(ctx context.Context, code string, network string, keyless bool, certify func(device identity.Key, name string) (*Offer, error)) (identity.Key, string, error) {
+func pair(ctx context.Context, code string, network string, keyless bool, certify func(Hello) (*Offer, error)) (identity.Key, string, error) {
 	c, err := Parse(code)
 	if err != nil {
 		return identity.Key{}, "", err
@@ -407,7 +485,11 @@ func pair(ctx context.Context, code string, network string, keyless bool, certif
 
 var errUnreachable = errors.New("unreachable")
 
-func pairOver(conn net.Conn, c *Code, network string, keyless bool, certify func(identity.Key, string) (*Offer, error)) (identity.Key, string, error) {
+// ErrUnconfirmed is an offer that was handed over and not confirmed: the
+// device may have it or not.
+var ErrUnconfirmed = errors.New("the new device did not confirm the offer")
+
+func pairOver(conn net.Conn, c *Code, network string, keyless bool, certify func(Hello) (*Offer, error)) (identity.Key, string, error) {
 	_ = conn.SetDeadline(time.Now().Add(connTimeout))
 	var s *sealer
 	var shares []byte // the two one-time keys, what the new device signs
@@ -466,7 +548,11 @@ func pairOver(conn net.Conn, c *Code, network string, keyless bool, certify func
 	if hello.Device.IsZero() {
 		return identity.Key{}, "", errors.New("the new device sent no key")
 	}
-	offer, err := certify(hello.Device, hello.Name)
+	if hello.Again != nil && !c.Bound() {
+		// The certificate it has is held to the key the code names.
+		return identity.Key{}, "", errors.New("the code does not name the device's key, and the device asks for a certificate for the key it has")
+	}
+	offer, err := certify(Hello{Device: hello.Device, Name: hello.Name, Again: hello.Again})
 	if err != nil {
 		return identity.Key{}, "", err
 	}
@@ -474,7 +560,7 @@ func pairOver(conn net.Conn, c *Code, network string, keyless bool, certify func
 		return identity.Key{}, "", err
 	}
 	if done, err := s.read(conn, dirToExisting); err != nil || done.Type != "done" {
-		return identity.Key{}, "", errors.New("the new device did not confirm the offer")
+		return identity.Key{}, "", ErrUnconfirmed
 	}
 	return hello.Device, hello.Name, nil
 }

@@ -356,8 +356,9 @@ that chain.
   the certificate and with no member secret in it (`acceptState`).
   `node init`, `setup --storage` and `identity init --storage` have the
   phrase on the node, so they make a node with the key and take no flag
-  that says otherwise. Nothing changes a node from one kind to the
-  other in place: that is RFC 0006's step 4, which is not built.
+  that says otherwise. A node that holds the key gives it up in place
+  by the rule below, and nothing goes the other way: a node without
+  the key is given it by a reset and a new start.
 - **A pairing without the key says so in its first sealed frame, and
   nothing else of the exchange changed.** The open carries `keyless`
   only then (`PairWithoutKey` in `internal/pairing`); every other frame,
@@ -370,6 +371,58 @@ that chain.
   `TestADeviceFromBeforeIsNotPairedWithoutTheKey`). A new word in a
   frame is a device from before that hangs up: it is added only where
   that is what should happen.
+- **One command writes an identity over another, and it is held to one
+  change** (RFC 0006, step 4). `identity drop-key`, on a node `node
+  drop-key`, has a storage node that holds its member's key go on
+  without it. `withoutKey` in `cmd/redundanet` is the one place that
+  says what is taken: a certificate for the device's own key, by its
+  own member, on its network, with `storage` and `keyless` and no
+  other role, with another serial that is not 0, and nothing offered
+  that carries a member secret. What comes out is the old identity
+  with that certificate and without the secret
+  (`TestAnIdentityIsWrittenAgainForOneChange`). `takeWithoutKey`
+  writes it after that and before the node confirms the exchange, and
+  an identity is written in no fifth place
+  (`TestTheIdentityIsWrittenWhereTheListSays`). The command is refused
+  on a seat, a hub, a node without the key and a device with no
+  storage role (`holdsKeyAsNode`), and while the node keeps a bucket
+  or has a seat that is not ended, or when the running agent cannot
+  say (`keyInUseOf`). Every other command still replaces no identity
+  (`hasIdentity`).
+- **A node that asks again says so in its hello, and one pairing
+  answers it.** The hello carries the certificate the device has
+  (`again`) only then; every other frame is byte for byte what it was,
+  and a computer from before hangs up on it, which is what should
+  happen: it would certify the node and leave the certificate with
+  the key in force (`TestTheHelloSaysANodeThatAsksAgainAndNothingElse`,
+  `TestAComputerFromBeforeHangsUpOnANodeThatAsksAgain`).
+  `pairing.PairNode` is the one exchange that takes such a hello;
+  `Pair` and `PairWithoutKey` answer `ErrAgain` and certify nothing.
+  `againFits` in `cmd/redundanet` holds the node to a storage device
+  of the member that holds the key, and the page's pairing does not
+  answer it. The node confirms only an identity it put in force
+  (`Listener.Again`, `NotTaken`), and the computer revokes the
+  certificate the node had only after that, by its serial and never
+  by serial 0, which would end the new one too.
+- **A revocation that names a serial ends a certificate, not a
+  device.** A cleanup stops counting a device's root, and a hub drops
+  a device from its census, only for a revocation of every
+  certificate of the device, serial 0 (`internal/cleanup`, `Forget`
+  in `internal/collector`): a node that gave up its key goes on with
+  another certificate, and what it backed up is counted as before. A
+  hub from before reads such a revocation as the end of the node and
+  repairs what it stores, so the hub is updated before a node gives up
+  its key, and a hub's page says the version the hub runs
+  (`TestThePageSaysWhichVersionTheHubRuns`): no frame says it.
+- **What a device with the key kept is removed at the agent's start,
+  by a list of what stays.** `finishWithoutKey` in `cmd/redundanet`
+  runs before anything in the data directory is opened, on the note
+  `key-dropped` beside an identity without the key. `reset.ClearKey`
+  keeps what `keptWithoutKey` names, the store and the two caps on
+  the device's traffic, and removes everything else: a new file in
+  the data directory goes until that list names it
+  (`TestTheAgentFinishesAtItsStart`). The note beside an identity
+  with the key is removed and nothing else.
 - **No bucket name and no key on the status page, in the log or in the
   diagnostics bundle.** `internal/s3` logs counts and codes
   (`TestTheLogNamesNoBucketAndNoKey` reads the log after every kind of

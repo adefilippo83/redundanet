@@ -416,7 +416,7 @@ func runHub(args []string) error {
 	start := func() (*bundle, error) {
 		bctx, cancel := context.WithCancel(ctx)
 		col, err := collector.New(collector.Config{Device: rc.device, Signer: hubKey, Manifest: rc.current, Path: filepath.Join(rc.dataDir, "census.json"),
-			Placement: filepath.Join(rc.dataDir, "placement.sqlite"), Started: rc.started, Log: rc.log,
+			Placement: filepath.Join(rc.dataDir, "placement.sqlite"), Started: rc.started, Version: version.Version, Log: rc.log,
 			Pair: pairRelay, Revocations: revocations, Day: *trialDay})
 		if err != nil {
 			cancel()
@@ -788,6 +788,19 @@ func runAgent(args []string) error {
 	// says so, and the storage servers, hubs and devices would refuse
 	// it each anyway.
 	isKeyless := keylessNode(rc.state)
+	if !*probation {
+		// A storage node that gave up its member's key (RFC 0006, step 4)
+		// has what it kept with the key removed here, before anything in
+		// the data directory is opened. A candidate on probation leaves
+		// it to the agent it runs beside.
+		var keep []string
+		if rel, err := filepath.Rel(rc.dataDir, *storagePath); *storagePath != "" && err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			keep = append(keep, strings.Split(filepath.ToSlash(rel), "/")[0])
+		}
+		if err := finishWithoutKey(rc.dataDir, rc.state, rc.log, keep...); err != nil {
+			return err
+		}
+	}
 	if isKeyless {
 		if *s3On || len(attachAtStart) > 0 || *s3Credentials != "" {
 			return errors.New("a storage node that holds no key has no S3 interface: --s3, --s3-attach and --s3-credentials are not for it")
@@ -2006,7 +2019,9 @@ func pairFromPage(ctx context.Context, rc *runtimeConfig, code, phrase string, s
 	if seed.MemberKey() != rc.state.Member {
 		return api.Device{}, errors.New("these twelve words are not the recovery phrase of this device's member")
 	}
-	pd, err := pairDevice(ctx, rc.dataDir, rc.state.Network, strings.TrimSpace(code), seed, storage, withKey, 0)
+	// A storage node that asks to go on without the key is answered from
+	// a terminal, where the revocation of its certificate is shown.
+	pd, _, err := pairDevice(ctx, rc.dataDir, rc.state.Network, strings.TrimSpace(code), seed, storage, withKey, 0, false)
 	if err != nil {
 		return api.Device{}, err
 	}

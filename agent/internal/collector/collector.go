@@ -64,6 +64,11 @@ type Config struct {
 	Signer  *identity.DeviceKey
 	Started time.Time
 	Now     func() time.Time
+	// Version is the version this hub runs, which its page says: a member
+	// reads there whether the hub knows what a release brought (a storage
+	// node that gives up its key is converted once the hub does, RFC 0006
+	// step 4). Empty shows none, as the page of a hub from before does.
+	Version string
 	// Day is how long a day is taken to be where the hub counts in days
 	// what a storage device counts by its own day: how long a server must
 	// have been listed before a surplus hint is weighed on its word. Zero
@@ -378,15 +383,24 @@ func (c *Collector) Forget() int {
 	if m == nil {
 		return 0
 	}
+	// A device is revoked when every certificate of it is, serial 0. A
+	// revocation that names a serial ends one certificate of a device
+	// that goes on with another (a storage node that gave up its
+	// member's key, RFC 0006 step 4): that device stays in the census.
 	type pair struct{ member, device identity.Key }
 	revoked := map[pair]bool{}
-	if c.cfg.Revocations != nil {
-		for _, r := range c.cfg.Revocations() {
+	note := func(r *identity.SignedRevocation) {
+		if r.Revocation.Serial == 0 {
 			revoked[pair{r.Revocation.Member, r.Revocation.Device}] = true
 		}
 	}
+	if c.cfg.Revocations != nil {
+		for _, r := range c.cfg.Revocations() {
+			note(r)
+		}
+	}
 	for _, r := range m.SignedRevocations() {
-		revoked[pair{r.Revocation.Member, r.Revocation.Device}] = true
+		note(r)
 	}
 	listed := map[identity.Key]bool{}
 	for _, s := range m.Storage {
@@ -496,6 +510,7 @@ func (c *Collector) Save() error {
 type Status struct {
 	Network          string    `json:"network"`
 	Hub              string    `json:"hub"`
+	HubVersion       string    `json:"hub_version,omitempty"`
 	HubUptime        string    `json:"hub_uptime"`
 	ManifestRevision uint64    `json:"manifest_revision"`
 	GeneratedAt      time.Time `json:"generated_at"`
@@ -628,7 +643,7 @@ func (c *Collector) Status() Status {
 	}
 	c.mu.Unlock()
 
-	st := Status{Hub: c.cfg.Device.String(), HubUptime: now.Sub(c.cfg.Started).Round(time.Second).String(), GeneratedAt: now}
+	st := Status{Hub: c.cfg.Device.String(), HubVersion: c.cfg.Version, HubUptime: now.Sub(c.cfg.Started).Round(time.Second).String(), GeneratedAt: now}
 	deadAfter := defaultDeadAfter
 	type listed struct{ name, member string }
 	storage := map[identity.Key]listed{}

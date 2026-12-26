@@ -25,7 +25,7 @@ import (
 
 func runNode(args []string) error {
 	if len(args) == 0 {
-		return errors.New("node: a subcommand is needed: install, init, reset, uninstall, status")
+		return errors.New("node: a subcommand is needed: install, init, reset, drop-key, uninstall, status")
 	}
 	if runtime.GOOS != "linux" {
 		return errors.New("node: a storage node is a Linux machine; on a laptop use `service install`")
@@ -38,6 +38,8 @@ func runNode(args []string) error {
 		return nodeInit(rest)
 	case "reset":
 		return nodeReset(rest)
+	case "drop-key":
+		return nodeDropKey(rest)
 	case "uninstall":
 		return nodeUninstall(rest)
 	case "status":

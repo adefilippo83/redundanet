@@ -4,9 +4,9 @@ A member's storage node stores other members' shares and repairs them.
 None of that needs the key that reads the member's own backups, and until
 3.0.92 every node held it all the same. A node can now be without it.
 
-- Status: Implemented for steps 1 to 3. They are built and released: release A (the network knows a storage node that holds no key) in 3.0.91, and release B (pairing makes one, and the agent runs on it) in 3.0.92, both on 25 December 2026. Each was tried with one build on one machine; neither exit has run with released binaries. Step 4, a node that holds the key made keyless in place, is not built. The seven questions are decided, each as recommended.
-- Version: 4
-- Date: 2026-12-25; brought up to the released agent 3.0.92 on 2026-12-26
+- Status: Implemented for steps 1 to 3. They are built and released: release A (the network knows a storage node that holds no key) in 3.0.91, and release B (pairing makes one, and the agent runs on it) in 3.0.92, both on 25 December 2026. Their exits ran on 26 December 2026 with the released binaries, on a test network of three machines ("The exits of steps 2 and 3"); two parts of step 3's exit did not run, a node's signed statements and a Raspberry Pi. Step 4, a node that holds the key made keyless in place, is built, was tried on that network with a build of the change, and is not released ("Step 4 as built"). The seven questions are decided, each as recommended.
+- Version: 5
+- Date: 2026-12-25; brought up to the released agent 3.0.92 on 2026-12-26; the exits of steps 2 and 3 and step 4 as built added the same day
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -45,10 +45,12 @@ agent from 3.0.92:
 3. **A node paired from a computer is keyless unless the member says
    otherwise** (question 2). A node that makes its own identity from the
    phrase holds the key, as it must: the phrase was on it.
-4. **A node that already holds the key is made keyless by starting it
-   over**: `node reset`, and it is paired again. Doing it in place, with
-   the node's key kept, is step 4 and is not built. Either way the limit
-   is that the key was once on its disk.
+4. **A node that already holds the key gives it up in place** (step 4,
+   built and not released): `node drop-key` on the node, answered by
+   `device pair --storage` on a computer of the member. The node keeps
+   its device key and its place in the manifest. It can also be started
+   over, `node reset`, and paired again as a new device. Either way the
+   limit is that the key was once on its disk.
 
 The pages already say which devices hold the key and that their disks
 should be encrypted ([security.md](../docs/security.md#which-devices-hold-the-key-and-their-disks)).
@@ -257,21 +259,22 @@ key. The manifest names a storage node by its key, so that is a join
 request, a revision the operator signs, and a node that is away from the
 network in between.
 
-The other way is step 4 and is not built. What follows is its design. It
-keeps the node's key, and with it the manifest:
+The other way is step 4, built as "Step 4 as built" says. It keeps the
+node's key, and with it the manifest:
 
 1. The node asks for a new certificate for the key it has, with a
-   pairing code.
+   pairing code (`node drop-key`).
 2. The computer, with the phrase, makes a certificate with `storage` and
-   `keyless` and a new serial, and hands it over with no member secret.
+   `keyless` and a new serial, and hands it over with no member secret
+   (`device pair --storage`).
 3. The node writes its identity again, without the member secret, and
    starts as a keyless node.
 4. The computer revokes the node's old certificate by its serial. The
    revocation is not one of serial 0, which would end the new one too.
 
-No command replaces an identity in place, and the agent says so where one
-is asked to (`hasIdentity`). This would be the one that does, and it would
-be held narrowly: the same device key, the same member, the same
+No other command replaces an identity in place, and the agent says so
+where one is asked to (`hasIdentity`). This is the one that does, and it
+is held narrowly: the same device key, the same member, the same
 network, a certificate with `storage` and `keyless`, and a file that
 differs from the old one in the certificate and in the secret that is no
 longer there. It gives a device nothing it did not have. Nothing goes
@@ -327,6 +330,31 @@ released once the devices of the network are at A, which the hub's page
 shows, and a keyless node that meets a straggler is refused by that one
 device until it updates itself.
 
+**After B: a node gives the key up in place** (step 4, built and not
+released). Three kinds of earlier agent meet it:
+
+- A computer from before does not read the node's hello and hangs up.
+  Nothing changes, and the node goes on waiting with its code.
+- A storage server from release A on takes the node's new certificate
+  as it takes that of any keyless node, and the revocation by serial as
+  it took every revocation.
+- A hub and a computer from before the step read a revocation by serial
+  as the end of the device, where it is the end of one certificate. Such
+  a hub drops the node from its census whenever the node is off its
+  channel, has everything the node stores repaired onto other servers
+  at once, without the wait a server that is down is given, and lists
+  the node again when it reports. Nothing is lost by it, and the network
+  pays for it in traffic and space ("Step 4 as built" has the run). Such
+  a computer stops
+  counting the node's own backups 30 days after the revocation, and its
+  cleanup would then delete what only they name. A cleanup on a computer
+  with the step brings back what a root references and is under a delete
+  token, within the 30 days a deletion waits, so nothing is lost while
+  one computer of the member is up to date. The hubs are updated first,
+  and a member's computers update themselves. From this step on a hub's
+  page says which version the hub runs, and the page of a hub from
+  before says none: a node is converted once the page says a version.
+
 Version 2 said here that a node is not made keyless beside an earlier
 agent kept on it (`redundanet.old`), as the seats' guards refuse. As
 built it is a note and not a refusal, and "Step 3 as built" says why:
@@ -338,7 +366,7 @@ hand stops with a line and harms nothing.
 - **A node that held the key once may still hold it.** Writing a file
   over does not clean a disk, and on flash the old bytes can stay for a
   long time. A node that held the key and is started over without it, or
-  converted in place once step 4 is built, is a node whose disk had the
+  converted in place, is a node whose disk had the
   member secret on it. Whoever reads the old bytes holds what a lost
   device's holder holds ([security.md](../docs/security.md), "What a
   lost device can do"): the member secret is never changed, and the only
@@ -459,8 +487,9 @@ with the `client` role, which are taken.
 rule on `client` in force and no change to any of them: no fixture gave
 a device a certificate without `client` and asked for a client's due.
 
-Not tried: a network of separate machines, and an agent from before this
-release beside one of it. Both are step 2's exit, with released binaries.
+Not tried then: a network of separate machines, and an agent from before
+this release beside one of it. Both were step 2's exit, with released
+binaries, which ran on 26 December 2026 ("The exits of steps 2 and 3").
 
 ## Step 3 as built
 
@@ -572,8 +601,285 @@ paired with `device pair --storage`. The network asks for 2 of 3.
   key, and neither device had written anything. The same code then
   paired it with `--storage --with-key`, with `client` and `storage`.
 
-Not tried: released binaries, separate machines, Linux, a Raspberry Pi
-and the Windows page. Those are step 3's exit, and it has not run.
+Not tried then: released binaries, separate machines, Linux, a Raspberry
+Pi and the Windows page. Those were step 3's exit, which ran on 26
+December 2026, but for the last two ("The exits of steps 2 and 3").
+
+## The exits of steps 2 and 3
+
+Run on 26 December 2026 with the released binaries, each archive held to
+the hash the signed index gives. A test network of its own on three
+machines: two servers (Debian 13, amd64) and a virtual machine (Ubuntu
+26.04, arm64). It asks for 2 of 3 and sets `repair_after_hours: 1`.
+
+At first it had a hub and two storage servers on 3.0.92 and a third
+storage server on 3.0.91, release A's agent, on the first machine, each
+storage server of a member of its own and with that member's key; a
+laptop on 3.0.92 in the virtual machine; and on the second machine a
+node on 3.0.92 that the laptop paired with `device pair --storage`.
+
+**Step 3.**
+
+- The node's certificate has `storage` and `keyless`. The member secret
+  in its identity file is 32 zero bytes. Its log and its `status` say
+  that it holds no key, and the hub's page lists it with the two roles.
+- The laptop backed up 12 files and restored them, 12 of 12 equal. The
+  node took 12 shares of that backup, placed there by the laptop as on
+  any storage server, and so did release A's server.
+- On the node, `backup run`, `backup list`, `backup verify`, `restore
+  list`, `s3 on`, `s3 status` and `seats` answered the one line, `object
+  put` and `hub` did not start, and `device pair`, `identity check`,
+  `device revoke` and `identity certify` stopped before the phrase.
+  `backup limit` set both caps. The node's log named no object's key, no
+  secret and no phrase.
+- One storage server with the key, which held 15 shares, was stopped. An
+  hour later the hub counted it as gone and issued 15 repair tasks to
+  the three storage servers left, five to each. All 15 were reported
+  done within two minutes and none failed. The node without the key did
+  its five as the worker, storing shares on the two others, release A's
+  server among them, and stored four that the two others sent it with a
+  task. The hub's page then showed all 16 objects placed on the three
+  servers left, and the laptop restored the 12 files again, equal, with
+  the server still stopped.
+- From a copy of the node's identity file, a trial tool asked for
+  everything. It is the released source with the three places taken out
+  where an agent refuses to sign with such a certificate, as whoever
+  holds a copy of the node would do. Each of the three storage servers
+  refused it what the member holds, the list of the member's objects,
+  the member's roots, a root that the node signed, a share under a
+  descriptor that the node signed, a revocation, a share without a
+  repair task, a delete with a token that the node signed and an
+  undelete. Each gave it what a device of another member is given:
+  whether an object is there, a share's descriptor and hashes, and the
+  share's bytes, which are ciphertext. The hub took its channel and
+  passed on no revocation: no device kept one. The member's laptop, and
+  a second storage node of the member that holds the key, refused it
+  the device's status, a backup run, a check for an update and a
+  question about a bucket.
+- A device on 3.0.91, shown a pairing without the key, gave no answer.
+  The laptop said to update it or to pair it with the key, and neither
+  device had written anything. The same code then paired it with
+  `--storage --with-key`, with `client` and `storage`.
+
+Two parts of this exit did not run. A node's signed statements: a
+storage device signs a statement only for a hub that asks for it, and
+the hub of this program asks for none, so the node signed none here. And
+a Raspberry Pi, since none was at hand. The Windows page was not tried
+either.
+
+**Step 2.** Release A had no maker, so its exit names a certificate made
+by a trial tool. With release B the certificate was a paired node's, and
+the tool spoke with a copy of it.
+
+- Release A's agent took the node as the lists say. The storage server
+  on 3.0.91 stored the shares the laptop placed on it beside the node's,
+  stored the shares the node sent it with a repair task, and answered
+  the tool's requests one for one as the servers on 3.0.92 did. A device
+  on 3.0.91 that holds the member's key refused the tool every question.
+  No hub ran 3.0.91: the hub ran 3.0.92.
+- A second revision added a second hub and a storage server of a fifth
+  member, both on 3.0.90, the agent from before release A. Both refused
+  the node whole, at the handshake (`tls: bad certificate`): the node's
+  own agent got no channel to that hub, and the tool no channel and no
+  answer to any request of that server. That hub listed the node as
+  never seen and counted the objects with a share on it as under-placed,
+  21 of 30. It issued no repair task in the twelve minutes it ran; what
+  it does after the hour the manifest sets was not waited for.
+- Every device worked as before beside them. With six storage servers
+  listed, on 3.0.90, 3.0.91 and 3.0.92, the laptop backed up a second
+  set of 10 files, with shares on the server on 3.0.90 and on the node,
+  and restored it, 10 of 10 equal. Its cleanup read the roots from all
+  six servers.
+
+## Step 4 as built
+
+Built on 26 December 2026, after 3.0.92, tried on a test network that day, and not released.
+
+**On the node.** `identity drop-key`, and for root on a storage node
+`node drop-key`, which runs it as the service user and starts the service
+again. It is refused on a seat, on a hub, on a node that holds no key, on
+a device with no storage role, on an identity sealed with a passphrase,
+and on a certificate of serial 0, which a revocation cannot name alone.
+It asks the running agent whether the node keeps a bucket or has a seat
+that is not ended, and is refused while it does. It is refused too when
+that cannot be said: no agent runs, fewer than a majority of the storage
+servers answered, the node's own index did not read, or the book of
+seats did not. Only then does it show a pairing code, made with the
+device key the node has.
+
+**The exchange.** It is the pairing's, with one word added: the node's
+hello carries the certificate it has (`again`). Every other frame, and
+the hello of every new device, is byte for byte what it was. A computer
+from before does not read that hello and hangs up, which is what should
+happen: it would certify the node as a new one and leave the certificate
+with the key in force. Of the pairings a computer makes, one answers
+such a hello, the one that makes a storage node without the key
+(`device pair --storage`). A pairing with the key and the page's say
+what they met and certify nothing.
+
+**On the computer.** `device pair --storage` holds the certificate in
+the hello to its member: the signature is the member's, the device is
+the one the code names, the network is this one, and the certificate is
+that of a storage node that holds the key, with a serial. A seat, a hub,
+a keyless node and a device that only backs up are not answered. It makes
+a certificate with `storage` and `keyless` for the same device key, with
+a serial that is not the old one, and hands it over with no member
+secret, as it does for a new node.
+
+**The one write.** The node holds what it is handed to one change before
+it writes anything (`withoutKey`): the same device key, the same member,
+the same network, the two roles and no other, another serial, and no
+member secret offered. What it writes is its old identity with that
+certificate and without the secret; nothing else of the offer is taken.
+It writes before it confirms the exchange, and it confirms nothing that
+it refused: the computer is then told that the offer was not confirmed,
+and revokes nothing.
+
+**The revocation.** Once the node confirmed, the computer signs a
+revocation of the certificate the node had, by its serial, hands it to
+its agent, which sends it to every storage server and hub, and prints
+the lines for the manifest. Without it the old certificate would still
+be good. It is in the node's own root on every storage server, and the
+node still has the device key, so whoever took the node later could act
+as a device with `client`: write a root, sign a delete. If the
+confirmation was lost on the way, the command prints the `device revoke
+--device KEY --serial N` to run once `identity show` on the node says
+that it holds no key.
+
+**A revocation by serial ends a certificate, not a device.** Two places
+took any revocation of a device for the end of the device, and were
+changed. A cleanup stops counting a device's root 30 days after the
+device was revoked, and a hub's census drops a revoked device that is
+off its channel. Both now do so for a revocation of every certificate,
+serial 0, which is what `device revoke` signs for a lost device. So the
+node's backups, made while it had the key, stay counted, and the node
+stays in the hub's census across its restart.
+
+**The hub's page says which version the hub runs**, beside the hub's
+key, and `status.json` has it as `hub_version`. It was added after the
+trial below: a hub from before the step repairs what a converted node
+stores, and nothing told a member which hub they have. The page of a hub
+from before says no version.
+
+**What the node no longer keeps.** The command writes a note beside the
+identity, and the agent finishes at its next start, before it opens
+anything. It goes by a list of what stays: the identity, the network's
+list with its operators, the revocations, the local API's address and
+token, the statements no hub has yet, the paired devices, the store with
+its record, and what a reset keeps. Everything else in the data
+directory is removed: the local database, which names the keys of what
+the node backed up, the spool, the backup settings and the records of
+its runs, and the S3 interface's key pair, settings and listings. The
+two caps on the device's traffic are kept. A file of a later version
+goes too, until the list names it. A note beside an identity that holds
+the key is one the change left when it did not write the identity: it is
+removed, and nothing else.
+
+**Held by tests.** The one write and each of its refusals; the change end
+to end between a node and a computer, with the identity file read back
+and the revocation held to the old certificate alone; a serial that is
+never the old one; every other pairing leaving the node as it was, the
+page's included; the hello pinned byte for byte, and a computer from
+before that hangs up on it; an offer the node refuses not confirmed; the
+refusals while a bucket is kept or a seat is not ended, and when that
+cannot be said; the start with the note, without it, and beside an
+identity with the key; the cleanup and the census for a revocation by
+serial; and a list of the places that write an identity, which a fifth
+place fails. Each rule was changed in turn, 44 changes, and each failed
+a test. So did the hub's version on its page, left out of the page and
+of `status.json` in turn.
+
+**Tried on a test network**, the one of "The exits of steps 2 and 3", on
+26 December 2026, with a build of this change on the node, on the
+member's laptop and on one hub. The rest ran released agents: storage
+servers on 3.0.92, 3.0.91 and 3.0.90, a node without the key on 3.0.92,
+and a second hub on 3.0.92.
+
+- The node was the member's second storage node: paired with the key
+  under 3.0.91, listed under `storage:`, holding 13 shares, with a
+  backup of its own of 8 files that the released agent made.
+- A laptop on 3.0.92 answered the node's code first. It did not read the
+  hello and hung up. Its words were that the node gave no answer and
+  should be updated, where it was the laptop that should. Nothing
+  changed, and the node went on waiting with its code.
+- `device pair --storage --with-key` from the build said what it met and
+  certified nothing.
+- `device pair --storage` made the change. The node's certificate has
+  `storage` and `keyless` and another serial, and the member secret in
+  its file is 32 zero bytes. The laptop revoked the old serial: its
+  agent applied it and sent it to five of the six storage servers and to
+  both hubs, and within the minute all six servers and both hubs kept
+  it.
+- The node's agent ran on with the old certificate for sixteen seconds.
+  Both hubs hung up on it, and so did five peers: the node without the
+  key, the storage servers on 3.0.92, 3.0.91 and 3.0.90, and the laptop.
+  A copy of the old identity file was given no channel by either hub
+  afterwards, and so reached no device.
+- Started again, the agent removed the backup settings, the records of
+  its runs and of its cleanup, the local database and the spool, and
+  nothing else. The store and its record stayed.
+- Each hub's page was read every second across the change. On both, the
+  node's row stayed, online, with its 13 shares; nothing was
+  under-placed and no repair was scheduled. The roles on the row changed
+  when the agent started again.
+- The laptop restored the node's own backup after the change, 8 of 8
+  files, equal to the files on the node. Its cleanup read both roots,
+  the laptop's and the node's, and deleted nothing of the node's, and
+  the restore passed again after it.
+- The node then answered `backup run`, `backup list`, `restore list`,
+  `s3 status` and `seats` with the one line, took a cap from `backup
+  limit`, and refused the command a second time. It took 7 shares of a
+  third backup of the laptop, and gave another device of the network a
+  share that it held from before the change.
+- A third revision carried the `revocations:` lines as the laptop
+  printed them. `validate` of this build, of 3.0.92 and of 3.0.90 took
+  it, and every device applied it.
+- A hub from before the step did what "Older agents" says of it, which
+  is more than this document said before the trial. The converted node
+  was stopped for 80 seconds. The hub on 3.0.92 dropped it from its
+  census eight seconds after it left the channel, as a device that its
+  member revoked, and thirty seconds later issued ten repair tasks for
+  what the node stores. Eight were done and two failed. It listed the
+  node again when it came back, and the network then held eight shares
+  more than it needs. The hub with the step dropped nothing and issued
+  no task. The hub's page was given the hub's version after that: on
+  the same network the hub with the step said its version and the hub
+  on 3.0.92 said none.
+- Root's command was tried on a node laid out by `node install` in the
+  virtual machine, under its service user and its unit, with the unit's
+  local port moved because another agent of that machine has it. `sudo
+  redundanet3 node drop-key` ran the command as the service user, the
+  laptop answered the code, and the service was started again within
+  the second. The cap on its traffic that was set before was in its
+  settings afterwards and its backup set was not, and the laptop
+  restored the node's own backup, its 14 files and 3 links, equal.
+
+Not tried: a node that keeps a bucket or has a seat, whose refusals the
+tests hold; a code that goes through a hub's relay; a computer on macOS
+or Windows; and a Raspberry Pi.
+
+Limits of this step:
+
+- **The node's own backups are frozen.** They stay as they were at that
+  moment. The member's other devices list and restore them, a cleanup
+  counts them, and nothing prunes them: retention is applied by the
+  device that backs up, and this one no longer does. No command removes
+  them later, so they count against the member's allocation for as long
+  as the node is the member's device. A revocation of the whole device
+  ends that, and the node with it.
+- **The order between the revocation and the node's restart is not
+  fixed.** For the seconds between the two the node holds a certificate
+  that is refused, and is off its channels. A hub with the step keeps
+  it in its census for that long, with its shares.
+- **A hub from before the step repairs what the node stores**, each
+  time the node is off its channel, for as long as that hub is not
+  updated ("Older agents"). No command checks the hub: a hub's welcome
+  says no version, and the page that says it is read by a person.
+- **The page does not offer it.** It is a command on the node and a
+  command on a computer.
+- **The key was on that disk**, as "Limits" says. The command takes it
+  out of the identity file and removes the files that name what the node
+  backed up. It cleans no disk and reaches no copy made before.
 
 ## The steps, in order
 
@@ -589,15 +895,19 @@ Step 4 comes after release B, as its own step (question 3).
 Where they stand on 26 December 2026:
 
 - Step 1 is done.
-- Step 2 is released in 3.0.91 and step 3 in 3.0.92. Each was tried with
-  one build on one machine ("Step 2 as built", "Step 3 as built").
-- Neither exit has run: released binaries on a test network of separate
-  machines, an agent from before release A beside one of it, Linux, a
-  Raspberry Pi and the Windows page are not tried.
-- Step 4 is not built. A node that holds the key is made keyless by
-  `node reset` and a new pairing, which is a new device and a join
-  request.
-- No storage node of the live network has been paired without the key.
+- Step 2 is released in 3.0.91 and step 3 in 3.0.92.
+- Both exits ran with the released binaries on a test network of three
+  machines, with an agent from before release A beside them ("The exits
+  of steps 2 and 3"). Of step 3's exit two parts are open: a node's
+  signed statements, which need a hub that asks for them, and a
+  Raspberry Pi. The Windows page is not tried.
+- Step 4 is built and was tried on that network with a build of the
+  change, root's command on a node laid out by the installer included
+  ("Step 4 as built"). It is not released. Until it is, a node that
+  holds the key is made keyless by `node reset` and a new pairing, which
+  is a new device and a join request.
+- No storage node of the live network has been paired without the key,
+  and none has given it up.
 
 ## The questions, as decided
 

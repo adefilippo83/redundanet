@@ -65,6 +65,56 @@ func Clear(dir string, store bool) ([]string, error) {
 	return removed, nil
 }
 
+// keptWithoutKey is what stays in the data directory of a storage node
+// that held its member's key and goes on without it (RFC 0006, step 4),
+// beside what a reset keeps: the identity, which was written again
+// without the key before this is asked; the network's list as the device
+// holds it, with its operators and the revocations it was told; the local
+// API's address and token; what the device signed as a storage device
+// and no hub has yet; the devices it paired and its member's word that
+// it is a storage server. Everything else was a device's with the key and
+// goes: the local database, which names the keys of what the node backed
+// up, the spool, the backup settings and the records of its runs, the S3
+// interface's key pair, settings and listings, and the book of seats. A
+// new file in the data directory goes too, until this list names it.
+var keptWithoutKey = map[string]bool{
+	"identity":      true,
+	"manifest.yaml": true, "manifest.sig": true, "operators.yaml": true, "anchor.yaml": true, "revocations.cbor": true,
+	"api.addr": true, "api.token": true,
+	"statements.json": true,
+	"devices.yaml":    true, "storage-server": true,
+}
+
+// ClearKey removes from the data directory of a storage node everything
+// that a node without its member's key does not keep, and returns the
+// names it removed, sorted. The store and its record stay always, and so
+// does every name in keep: a store that the device was told to hold in
+// its data directory under another name, and the note that this is to be
+// done, which the caller removes last. The agent must not have opened
+// anything in the directory yet.
+func ClearKey(dir string, keep ...string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	also := map[string]bool{StoreRecord: true, StoreDir: true}
+	for _, k := range keep {
+		also[k] = true
+	}
+	var removed []string
+	for _, e := range entries {
+		if kept[e.Name()] || keptWithoutKey[e.Name()] || also[e.Name()] {
+			continue
+		}
+		if err := removeAll(filepath.Join(dir, e.Name())); err != nil {
+			return removed, err
+		}
+		removed = append(removed, e.Name())
+	}
+	sort.Strings(removed)
+	return removed, nil
+}
+
 // Empty removes what a directory holds and keeps the directory, with its
 // owner and mode: a store's directory is made by root for the service
 // user, who could not make it again.

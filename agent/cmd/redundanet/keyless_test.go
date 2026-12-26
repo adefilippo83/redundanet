@@ -538,12 +538,12 @@ func TestADeviceFromBeforeIsNotPairedWithoutTheKey(t *testing.T) {
 		asked["as before"]++
 		return identity.Key{}, "", errors.New("the stand-in pairs nothing")
 	}
-	pairExchangeWithoutKey = func(context.Context, string, string, certify) (identity.Key, string, error) {
+	pairExchangeWithoutKey = func(context.Context, string, string, func(pairing.Hello) (*pairing.Offer, error)) (identity.Key, string, error) {
 		asked["without the key"]++
 		return identity.Key{}, "", fmt.Errorf("%w: the device did not answer the code", pairing.ErrKeylessUnanswered)
 	}
 	dd := t.TempDir()
-	_, err := pairDevice(ctx, dd, "testnet", "a code", seed, true, false, 7)
+	_, _, err := pairDevice(ctx, dd, "testnet", "a code", seed, true, false, 7, true)
 	if !errors.Is(err, pairing.ErrKeylessUnanswered) {
 		t.Fatalf("a storage node from before, paired without the key: %v", err)
 	}
@@ -559,7 +559,7 @@ func TestADeviceFromBeforeIsNotPairedWithoutTheKey(t *testing.T) {
 		t.Fatalf("a device that gave no answer is on record: %+v %v", devices, err)
 	}
 	for _, c := range []struct{ storage, withKey bool }{{true, true}, {false, false}} {
-		_, err := pairDevice(ctx, dd, "testnet", "a code", seed, c.storage, c.withKey, 7)
+		_, _, err := pairDevice(ctx, dd, "testnet", "a code", seed, c.storage, c.withKey, 7, true)
 		if err == nil || errors.Is(err, pairing.ErrKeylessUnanswered) || strings.Contains(err.Error(), "--with-key") {
 			t.Errorf("a device that holds the key (storage %v) is paired as before, and the command says: %v", c.storage, err)
 		}
