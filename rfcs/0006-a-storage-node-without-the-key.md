@@ -4,9 +4,9 @@ A member's storage node stores other members' shares and repairs them.
 None of that needs the key that reads the member's own backups, and until
 3.0.92 every node held it all the same. A node can now be without it.
 
-- Status: Implemented for steps 1 to 3. They are built and released: release A (the network knows a storage node that holds no key) in 3.0.91, and release B (pairing makes one, and the agent runs on it) in 3.0.92, both on 25 December 2026. Their exits ran on 26 December 2026 with the released binaries, on a test network of three machines ("The exits of steps 2 and 3"); two parts of step 3's exit did not run, a node's signed statements and a Raspberry Pi. Step 4, a node that holds the key made keyless in place, is built, was tried on that network with a build of the change, and is not released ("Step 4 as built"). The seven questions are decided, each as recommended.
-- Version: 5
-- Date: 2026-12-25; brought up to the released agent 3.0.92 on 2026-12-26; the exits of steps 2 and 3 and step 4 as built added the same day
+- Status: Implemented. Its four steps are built and released: release A (the network knows a storage node that holds no key) in 3.0.91, and release B (pairing makes one, and the agent runs on it) in 3.0.92, both on 25 December 2026. Their exits ran on 26 December 2026 with the released binaries, on a test network of three machines ("The exits of steps 2 and 3"); two parts of step 3's exit did not run, a node's signed statements and a Raspberry Pi. Step 4, a node that holds the key made keyless in place, was tried on that network with a build of the change and is released in 3.0.93, on 26 December 2026 ("Step 4 as built"). The seven questions are decided, each as recommended.
+- Version: 6
+- Date: 2026-12-25; brought up to the released agent 3.0.92 on 2026-12-26; the exits of steps 2 and 3 and step 4 as built added the same day, and step 4's release in 3.0.93
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -46,7 +46,7 @@ agent from 3.0.92:
    otherwise** (question 2). A node that makes its own identity from the
    phrase holds the key, as it must: the phrase was on it.
 4. **A node that already holds the key gives it up in place** (step 4,
-   built and not released): `node drop-key` on the node, answered by
+   released in 3.0.93): `node drop-key` on the node, answered by
    `device pair --storage` on a computer of the member. The node keeps
    its device key and its place in the manifest. It can also be started
    over, `node reset`, and paired again as a new device. Either way the
@@ -693,7 +693,7 @@ the tool spoke with a copy of it.
 
 ## Step 4 as built
 
-Built on 26 December 2026, after 3.0.92, tried on a test network that day, and not released.
+Built on 26 December 2026, tried on a test network that day, and released in 3.0.93 the same day.
 
 **On the node.** `identity drop-key`, and for root on a storage node
 `node drop-key`, which runs it as the service user and starts the service
@@ -903,9 +903,9 @@ Where they stand on 26 December 2026:
   Raspberry Pi. The Windows page is not tried.
 - Step 4 is built and was tried on that network with a build of the
   change, root's command on a node laid out by the installer included
-  ("Step 4 as built"). It is not released. Until it is, a node that
-  holds the key is made keyless by `node reset` and a new pairing, which
-  is a new device and a join request.
+  ("Step 4 as built"). It is released in 3.0.93. A node is converted
+  once the hub's page says that the hub runs that version or a later
+  one: a hub from before it repairs what a converted node stores.
 - No storage node of the live network has been paired without the key,
   and none has given it up.
 
