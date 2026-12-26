@@ -6,131 +6,21 @@
     <title>Install | RedundaNet</title>
     <meta name="description" content="Install RedundaNet 3 in a few steps: a computer with a Linux server or a Raspberry Pi as its storage node, or a storage node on its own. Then your first backup and a restore.">
     <link rel="canonical" href="https://redundanet.com/installation.html">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta property="og:image" content="https://redundanet.com/img/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>document.documentElement.className += " js";</script>
+    <link rel="stylesheet" href="/site.css">
     <style>
-        :root {
-            --primary: #6366f1;
-            --primary-dark: #4f46e5;
-            --secondary: #22c55e;
-            --bg-dark: #0f172a;
-            --bg-card: #1e293b;
-            --text: #f8fafc;
-            --text-muted: #94a3b8;
-            --border: #334155;
-            --error: #ef4444;
-        }
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
-        body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background: var(--bg-dark);
-            color: var(--text);
-            line-height: 1.6;
-            min-height: 100vh;
-        }
 
         .container {
             max-width: 860px;
             margin: 0 auto;
             padding: 0 24px;
-        }
-
-        /* Navigation */
-        nav.top {
-            padding: 20px 0;
-            border-bottom: 1px solid var(--border);
-        }
-
-        nav.top .nav-container {
-            max-width: 1200px;
-            margin: 0 auto;
-            padding: 0 24px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 24px;
-            flex-wrap: wrap;
-        }
-
-        .logo {
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: var(--text);
-            text-decoration: none;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .logo-icon {
-            width: 36px;
-            height: 36px;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            border-radius: 8px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 20px;
-        }
-
-        .nav-links {
-            display: flex;
-            gap: 22px;
-            list-style: none;
-            flex-wrap: wrap;
-        }
-
-        .nav-links a {
-            color: var(--text-muted);
-            text-decoration: none;
-            font-weight: 500;
-            font-size: 0.95rem;
-            white-space: nowrap;
-            transition: color 0.2s;
-        }
-
-        .nav-links a:hover {
-            color: var(--text);
-        }
-
-        .btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 10px 20px;
-            border-radius: 8px;
-            font-weight: 600;
-            text-decoration: none;
-            transition: all 0.2s;
-            border: none;
-            cursor: pointer;
-            font-size: 1rem;
-        }
-
-        .btn-primary {
-            background: var(--primary);
-            color: white;
-        }
-
-        .btn-primary:hover {
-            background: var(--primary-dark);
-        }
-
-        .btn-secondary {
-            background: transparent;
-            color: var(--text);
-            border: 1px solid var(--border);
-        }
-
-        .btn-secondary:hover {
-            background: var(--bg-card);
         }
 
         /* Header */
@@ -205,7 +95,7 @@
         }
 
         .guide a {
-            color: var(--primary);
+            color: var(--link);
             text-decoration: none;
         }
 
@@ -284,27 +174,6 @@
             color: var(--text);
         }
 
-        /* Footer */
-        footer {
-            padding: 40px 0;
-            border-top: 1px solid var(--border);
-            text-align: center;
-            color: var(--text-muted);
-        }
-
-        .footer-links {
-            display: flex;
-            justify-content: center;
-            gap: 24px;
-            margin-bottom: 16px;
-            flex-wrap: wrap;
-        }
-
-        footer a {
-            color: var(--primary);
-            text-decoration: none;
-        }
-
         /* Choose a path */
         .pick {
             margin-bottom: 48px;
@@ -381,7 +250,7 @@
         }
 
         .choice .go {
-            color: var(--primary);
+            color: var(--link);
             font-weight: 600;
             font-size: 0.95rem;
         }
@@ -408,7 +277,7 @@
         }
 
         .pick .all a {
-            color: var(--primary);
+            color: var(--link);
             text-decoration: none;
         }
 
@@ -608,58 +477,40 @@
 
         @media (max-width: 768px) {
             .page-header h1 { font-size: 2rem; }
-            .nav-links { gap: 12px 18px; order: 3; width: 100%; }
             .steps > li { padding-left: 48px; }
             .js .cmd pre { padding: 44px 16px 16px; }
         }
-
-        /* The language picker keeps its place at the right of the first row:
-           where a language's links do not fit beside it, they wrap among
-           themselves and the picker stays where it is. */
-        nav.top .nav-container { flex-wrap: nowrap; }
-        .logo, .lang-switcher { flex: 0 0 auto; }
-        .nav-links { flex: 0 1 auto; min-width: 0; justify-content: center; gap: 8px 22px; }
-        @media (max-width: 1100px) {
-            .nav-links { gap: 8px 14px; }
-            .nav-links a { font-size: 0.9rem; }
-            nav .lang-switcher { margin-left: 0; }
-        }
-        @media (max-width: 768px) {
-            nav.top .nav-container { flex-wrap: wrap; }
-            .nav-links { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 12px 18px; }
-        }
-        /* A button's text wraps where its box is narrower than the text, and
-           a long word breaks before it leaves the screen. */
-        .btn { white-space: normal; max-width: 100%; text-align: center; }
         h1, h2, h3, h4, summary { overflow-wrap: break-word; }
 
         /* A long path in a line of text breaks where the screen ends. */
         .guide li code, .guide p code, .guide td code { overflow-wrap: anywhere; }
     </style>
-    <script>document.documentElement.className += " js";</script>
 </head>
 <body>
-    <nav class="top">
-        <div class="nav-container">
-            <a href="./" class="logo">
-                <div class="logo-icon">R</div>
+    <a class="skip" href="#main" data-i18n="nav.skip">Skip to the content</a>
+    <nav class="site-nav">
+        <div class="nav-inner">
+            <a href="/" class="logo">
+                <span class="logo-icon" aria-hidden="true">R</span>
                 RedundaNet
             </a>
-            <ul class="nav-links">
-                <li><a href="./" data-i18n="nav.home">Home</a></li>
-                <li><a href="download.html" data-i18n="nav.download">Download</a></li>
-                <li><a href="installation.html" data-i18n="nav.install">Install</a></li>
-                <li><a href="join.html" data-i18n="nav.join">Join</a></li>
-                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+            <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                <span class="sr-only" data-i18n="nav.menu">Menu</span>
+            </button>
+            <ul class="nav-links" id="nav-links">
+                <li><a href="/how-it-works.html" data-i18n="nav.how">How it works</a></li>
+                <li><a href="/installation.html" data-i18n="nav.install">Install</a></li>
                 <li><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="nav.docs">Docs</a></li>
-                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="nav.privacy">Privacy</a></li>
-                <li><a href="https://github.com/adefilippo83/redundanet" data-i18n="nav.source">Source</a></li>
+                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+                <li><a href="/news/" data-i18n="nav.news">News</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg><span class="sr-only" data-i18n="nav.source">Source</span></a></li>
             </ul>
             <span data-lang-switcher class="lang-switcher"></span>
         </div>
     </nav>
 
-    <main class="container">
+    <main id="main" class="container">
         <div class="page-header">
             <h1 data-i18n="ig.header.title">Install</h1>
             <p data-i18n="ig.header.subtitle">Pick what you have. Each path is a handful of steps, and each step is one line to paste or one button to press.</p>
@@ -703,7 +554,7 @@
                         <h3 data-i18n="ig.step.install.title">Install RedundaNet</h3>
                         <p data-i18n="ig.step.install.unix">macOS or Linux, in a terminal:</p>
                         <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sh</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
-                        <p data-i18n="ig.step.install.win">Windows, in PowerShell:</p>
+                        <p data-i18n="ig.step.install.win">Windows, in PowerShell opened as administrator:</p>
                         <div class="cmd"><pre><code>irm https://redundanet.com/install.ps1 | iex</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
                         <p data-i18n="ig.step.install.done">When it finishes, your browser opens the RedundaNet page.</p>
                     </li>
@@ -745,7 +596,7 @@
                         <h3 data-i18n="ig.step.install.title">Install RedundaNet</h3>
                         <p data-i18n="ig.step.install.unix">macOS or Linux, in a terminal:</p>
                         <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sh</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
-                        <p data-i18n="ig.step.install.win">Windows, in PowerShell:</p>
+                        <p data-i18n="ig.step.install.win">Windows, in PowerShell opened as administrator:</p>
                         <div class="cmd"><pre><code>irm https://redundanet.com/install.ps1 | iex</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
                         <p data-i18n="ig.step.install.done">When it finishes, your browser opens the RedundaNet page.</p>
                     </li>
@@ -872,7 +723,7 @@ redundanet restore status</code></pre>
 
                 <details id="windows">
                     <summary>Windows</summary>
-                    <p data-i18n="ig.win.intro">The Windows build passes the test suite but has not run on the live network yet. The one line above, in Windows PowerShell 5.1 (every Windows 10 and 11 has it) or PowerShell 7, needs no administrator rights: the binary goes to <code>bin\redundanet.exe</code> in your data directory, that folder joins your user PATH (terminals opened from then on find <code>redundanet</code>), the service is a logon task that restarts on failure, and the page opens. By hand instead: the zip from the <a href="download.html">download page</a>, its sha256 checked as that page shows, the folder on your PATH, then two commands in a terminal.</p>
+                    <p data-i18n="ig.win.intro">The Windows build passes the test suite and has had a short trial on the live network, as a client. Run the one line above in PowerShell opened as administrator (right-click PowerShell and choose "Run as administrator"); it does not work in a window without those rights. Windows PowerShell 5.1, which every Windows 10 and 11 has, and PowerShell 7 are both fine. The binary goes to <code>bin\redundanet.exe</code> in your data directory, that folder joins your user PATH (terminals opened from then on find <code>redundanet</code>), the service is a logon task that restarts on failure, and the page opens. By hand instead: the zip from the <a href="download.html">download page</a>, its sha256 checked as that page shows, the folder on your PATH, then two commands in a terminal.</p>
                     <pre><code>redundanet service install
 redundanet open</code></pre>
                     <ul>
@@ -964,23 +815,35 @@ redundanet version</code></pre>
     <footer>
         <div class="container">
             <div class="footer-links">
-                <a href="./" data-i18n="nav.home">Home</a>
-                <a href="download.html" data-i18n="footer.download">Download</a>
-                <a href="installation.html" data-i18n="footer.install">Install</a>
-                <a href="join.html" data-i18n="footer.join">Join</a>
-                <a href="news/" data-i18n="footer.news">News</a>
+                <a href="/download.html" data-i18n="footer.download">Download</a>
+                <a href="/installation.html" data-i18n="footer.install">Install</a>
+                <a href="/join.html" data-i18n="footer.join">Join</a>
+                <a href="/how-it-works.html" data-i18n="nav.how">How it works</a>
+                <a href="/s3.html">S3</a>
+                <a href="/kubernetes.html">Kubernetes</a>
+                <a href="/security.html" data-i18n="footer.security">Security</a>
+                <a href="/compare.html" data-i18n="footer.compare">Compare</a>
+                <a href="/news/" data-i18n="footer.news">News</a>
+                <a href="/news/feed.xml">RSS</a>
                 <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
                 <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
+                <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="footer.releases">Releases</a>
+                <a href="https://github.com/adefilippo83/redundanet/discussions" data-i18n="footer.discuss">Questions</a>
+                <a href="https://github.com/adefilippo83/redundanet/issues" data-i18n="footer.issues">Issues</a>
+                <a href="/legacy.html" data-i18n="footer.legacy">RedundaNet 2</a>
             </div>
-            <p data-i18n="ig.footer">RedundaNet is open source software licensed under GPL-3.0. Questions? <a href="https://github.com/adefilippo83/redundanet/issues" target="_blank" rel="noopener">Open an issue</a>.</p>
+            <p class="footer-copy" data-i18n="footer.copy">
+                RedundaNet is open source software licensed under GPL-3.0.
+            </p>
+            <p class="footer-copy" data-i18n="footer.hosted">This site sets no cookies and counts no visits. It is served by GitHub Pages, which sees the address you come from.</p>
         </div>
     </footer>
 
     <script>
-    // The chosen path alone is shown, an old link still lands where it
-    // pointed, and a command is copied with its button.
+    // The chosen path alone is shown, and an old link still lands where it
+    // pointed. The copy buttons are in site.js.
     (function () {
         var paths = ["server", "pi", "alone"];
         function show(id) {
@@ -1000,27 +863,11 @@ redundanet version</code></pre>
             if (fold) { fold.open = true; }
             if (path || fold) { el.scrollIntoView(); }
         }
-        function select(code) {
-            var range = document.createRange();
-            range.selectNodeContents(code);
-            var sel = window.getSelection();
-            sel.removeAllRanges();
-            sel.addRange(range);
-        }
         window.addEventListener("hashchange", route);
         route();
-        document.addEventListener("click", function (e) {
-            var button = e.target.closest(".copy");
-            if (!button) { return; }
-            var code = button.parentNode.querySelector("code");
-            if (!navigator.clipboard || !navigator.clipboard.writeText) { select(code); return; }
-            navigator.clipboard.writeText(code.textContent).then(function () {
-                button.classList.add("done");
-                setTimeout(function () { button.classList.remove("done"); }, 1600);
-            }, function () { select(code); });
-        });
     })();
     </script>
+    <script src="/site.js" defer></script>
     <script src="/i18n/i18n.js"></script>
 </body>
 </html>

@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://redundanet.com/</loc><lastmod>2026-12-23</lastmod></url>
-  <url><loc>https://redundanet.com/download.html</loc><lastmod>2026-12-23</lastmod></url>
-  <url><loc>https://redundanet.com/installation.html</loc><lastmod>2026-12-23</lastmod></url>
-  <url><loc>https://redundanet.com/join.html</loc></url>
-  <url><loc>https://redundanet.com/legacy.html</loc></url>
-  <url><loc>https://redundanet.com/news/</loc></url>
-  <url><loc>https://redundanet.com/news/kubernetes-backup-after-an-attack.html</loc></url>
-  <url><loc>https://redundanet.com/news/redundanet-3-0-0.html</loc></url>
-  <url><loc>https://redundanet.com/news/your-backup-is-someone-elses-computer.html</loc></url>
+  <url><loc>https://redundanet.com/</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/how-it-works.html</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/installation.html</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/download.html</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/join.html</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/s3.html</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/kubernetes.html</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/security.html</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/compare.html</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/news/</loc><lastmod>2026-12-26</lastmod></url>
+  <url><loc>https://redundanet.com/news/kubernetes-backup-after-an-attack.html</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://redundanet.com/news/redundanet-3-0-0.html</loc><lastmod>2026-11-06</lastmod></url>
+  <url><loc>https://redundanet.com/news/your-backup-is-someone-elses-computer.html</loc><lastmod>2026-08-30</lastmod></url>
+  <url><loc>https://redundanet.com/legacy.html</loc><lastmod>2026-11-13</lastmod></url>
 </urlset>

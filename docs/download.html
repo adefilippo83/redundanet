@@ -6,131 +6,21 @@
     <title>Download | RedundaNet</title>
     <meta name="description" content="Download RedundaNet: one static binary for Linux, macOS and Windows, verified against the signed release index.">
     <link rel="canonical" href="https://redundanet.com/download.html">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta property="og:image" content="https://redundanet.com/img/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>document.documentElement.className += " js";</script>
+    <link rel="stylesheet" href="/site.css">
     <style>
-        :root {
-            --primary: #6366f1;
-            --primary-dark: #4f46e5;
-            --secondary: #22c55e;
-            --bg-dark: #0f172a;
-            --bg-card: #1e293b;
-            --text: #f8fafc;
-            --text-muted: #94a3b8;
-            --border: #334155;
-            --error: #ef4444;
-        }
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
-        body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background: var(--bg-dark);
-            color: var(--text);
-            line-height: 1.6;
-            min-height: 100vh;
-        }
 
         .container {
             max-width: 860px;
             margin: 0 auto;
             padding: 0 24px;
-        }
-
-        /* Navigation */
-        nav.top {
-            padding: 20px 0;
-            border-bottom: 1px solid var(--border);
-        }
-
-        nav.top .nav-container {
-            max-width: 1200px;
-            margin: 0 auto;
-            padding: 0 24px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 24px;
-            flex-wrap: wrap;
-        }
-
-        .logo {
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: var(--text);
-            text-decoration: none;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .logo-icon {
-            width: 36px;
-            height: 36px;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            border-radius: 8px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 20px;
-        }
-
-        .nav-links {
-            display: flex;
-            gap: 22px;
-            list-style: none;
-            flex-wrap: wrap;
-        }
-
-        .nav-links a {
-            color: var(--text-muted);
-            text-decoration: none;
-            font-weight: 500;
-            font-size: 0.95rem;
-            white-space: nowrap;
-            transition: color 0.2s;
-        }
-
-        .nav-links a:hover {
-            color: var(--text);
-        }
-
-        .btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 10px 20px;
-            border-radius: 8px;
-            font-weight: 600;
-            text-decoration: none;
-            transition: all 0.2s;
-            border: none;
-            cursor: pointer;
-            font-size: 1rem;
-        }
-
-        .btn-primary {
-            background: var(--primary);
-            color: white;
-        }
-
-        .btn-primary:hover {
-            background: var(--primary-dark);
-        }
-
-        .btn-secondary {
-            background: transparent;
-            color: var(--text);
-            border: 1px solid var(--border);
-        }
-
-        .btn-secondary:hover {
-            background: var(--bg-card);
         }
 
         /* Header */
@@ -176,13 +66,15 @@
         }
 
         .toc a {
+            display: inline-block;
+            padding: 3px 0;
             color: var(--text);
             text-decoration: none;
             font-size: 0.95rem;
         }
 
         .toc a:hover {
-            color: var(--primary);
+            color: var(--link);
         }
 
         /* Guide sections */
@@ -223,7 +115,7 @@
         }
 
         .guide a {
-            color: var(--primary);
+            color: var(--link);
             text-decoration: none;
         }
 
@@ -291,6 +183,7 @@
             font-family: 'JetBrains Mono', monospace;
             font-size: 0.75rem;
             word-break: break-all;
+            min-width: 15em;
         }
 
         /* Callout */
@@ -316,77 +209,39 @@
             color: var(--text);
         }
 
-        /* Footer */
-        footer {
-            padding: 40px 0;
-            border-top: 1px solid var(--border);
-            text-align: center;
-            color: var(--text-muted);
-        }
-
-        .footer-links {
-            display: flex;
-            justify-content: center;
-            gap: 24px;
-            margin-bottom: 16px;
-            flex-wrap: wrap;
-        }
-
-        footer a {
-            color: var(--primary);
-            text-decoration: none;
-        }
-
         @media (max-width: 768px) {
             .page-header h1 { font-size: 2rem; }
-            .nav-links { gap: 12px 18px; order: 3; width: 100%; }
         }
-
-        /* The language picker keeps its place at the right of the first row:
-           where a language's links do not fit beside it, they wrap among
-           themselves and the picker stays where it is. */
-        nav.top .nav-container { flex-wrap: nowrap; }
-        .logo, .lang-switcher { flex: 0 0 auto; }
-        .nav-links { flex: 0 1 auto; min-width: 0; justify-content: center; gap: 8px 22px; }
-        @media (max-width: 1100px) {
-            .nav-links { gap: 8px 14px; }
-            .nav-links a { font-size: 0.9rem; }
-            nav .lang-switcher { margin-left: 0; }
-        }
-        @media (max-width: 768px) {
-            nav.top .nav-container { flex-wrap: wrap; }
-            .nav-links { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 12px 18px; }
-        }
-        /* A button's text wraps where its box is narrower than the text, and
-           a long word breaks before it leaves the screen. */
-        .btn { white-space: normal; max-width: 100%; text-align: center; }
         h1, h2, h3, h4, summary { overflow-wrap: break-word; }
     </style>
 </head>
 <body>
-    <nav class="top">
-        <div class="nav-container">
-            <a href="./" class="logo">
-                <div class="logo-icon">R</div>
+    <a class="skip" href="#main" data-i18n="nav.skip">Skip to the content</a>
+    <nav class="site-nav">
+        <div class="nav-inner">
+            <a href="/" class="logo">
+                <span class="logo-icon" aria-hidden="true">R</span>
                 RedundaNet
             </a>
-            <ul class="nav-links">
-                <li><a href="./" data-i18n="nav.home">Home</a></li>
-                <li><a href="download.html" data-i18n="nav.download">Download</a></li>
-                <li><a href="installation.html" data-i18n="nav.install">Install</a></li>
-                <li><a href="join.html" data-i18n="nav.join">Join</a></li>
-                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+            <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                <span class="sr-only" data-i18n="nav.menu">Menu</span>
+            </button>
+            <ul class="nav-links" id="nav-links">
+                <li><a href="/how-it-works.html" data-i18n="nav.how">How it works</a></li>
+                <li><a href="/installation.html" data-i18n="nav.install">Install</a></li>
                 <li><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="nav.docs">Docs</a></li>
-                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="nav.privacy">Privacy</a></li>
-                <li><a href="https://github.com/adefilippo83/redundanet" data-i18n="nav.source">Source</a></li>
+                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+                <li><a href="/news/" data-i18n="nav.news">News</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg><span class="sr-only" data-i18n="nav.source">Source</span></a></li>
             </ul>
             <span data-lang-switcher class="lang-switcher"></span>
         </div>
     </nav>
 
-    <main class="container">
+    <main id="main" class="container">
         <div class="page-header">
-            <h1><span data-i18n="dl.header.title">Download RedundaNet</span> <span data-rn-version>3.0.92</span></h1>
+            <h1><span data-i18n="dl.header.title">Download RedundaNet</span> <span data-rn-version>3.0.93</span></h1>
             <p data-i18n="dl.header.subtitle">One static binary per platform. No containers, no runtime to add. One line installs it on macOS and Linux, or take the archive here and verify it against the signed release index yourself. Then it updates itself.</p>
         </div>
 
@@ -408,11 +263,10 @@
                 <h2 data-i18n="dl.quick.title">One line</h2>
                 <p data-i18n="dl.quick.desc">One line finds your platform, downloads the newest stable release, refuses it unless its sha256 and size match the signed index, and installs it where the agent can update it: in a terminal on macOS and Linux, in PowerShell on Windows. The <a href="installation.html">install page</a> continues from there; the scripts are <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/install.sh">docs/install.sh</a> and <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/install.ps1">docs/install.ps1</a>.</p>
                 <p data-i18n="dl.quick.trust">A first install trusts GitHub and this website: the script does not check the index's signature. The installed agent does, and every update after that is verified.</p>
-                <pre><code># macOS and Linux
-curl -fsSL https://redundanet.com/install.sh | sh
-
-# Windows, in PowerShell
-irm https://redundanet.com/install.ps1 | iex</code></pre>
+                <p class="os" data-i18n="ig.step.install.unix">macOS or Linux, in a terminal:</p>
+                <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sh</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                <p class="os" data-i18n="ig.step.install.win">Windows, in PowerShell opened as administrator:</p>
+                <div class="cmd"><pre><code>irm https://redundanet.com/install.ps1 | iex</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
             </section>
 
             <section id="builds">
@@ -430,45 +284,45 @@ irm https://redundanet.com/install.ps1 | iex</code></pre>
                     <tbody>
                         <tr>
                             <td data-i18n="dl.builds.linuxAmd">Linux x86-64</td>
-                            <td><a data-rn-asset="linux/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.92/redundanet-3.0.92-linux-amd64.tar.gz"><code>redundanet-3.0.92-linux-amd64.tar.gz</code></a></td>
+                            <td><a data-rn-asset="linux/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.93/redundanet-3.0.93-linux-amd64.tar.gz"><code>redundanet-3.0.93-linux-amd64.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="linux/amd64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr>
                             <td data-i18n="dl.builds.linuxArm">Linux ARM64 (including Raspberry Pi 5)</td>
-                            <td><a data-rn-asset="linux/arm64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.92/redundanet-3.0.92-linux-arm64.tar.gz"><code>redundanet-3.0.92-linux-arm64.tar.gz</code></a></td>
+                            <td><a data-rn-asset="linux/arm64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.93/redundanet-3.0.93-linux-arm64.tar.gz"><code>redundanet-3.0.93-linux-arm64.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="linux/arm64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr data-rn-row="linux/arm">
                             <td data-i18n="dl.builds.linuxArm32">Linux ARMv7, 32-bit (Raspberry Pi 2 and later)</td>
-                            <td><a data-rn-asset="linux/arm" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.92/redundanet-3.0.92-linux-arm.tar.gz"><code>redundanet-3.0.92-linux-arm.tar.gz</code></a></td>
+                            <td><a data-rn-asset="linux/arm" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.93/redundanet-3.0.93-linux-arm.tar.gz"><code>redundanet-3.0.93-linux-arm.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="linux/arm"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr>
                             <td data-i18n="dl.builds.macArm">macOS, Apple silicon</td>
-                            <td><a data-rn-asset="darwin/arm64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.92/redundanet-3.0.92-darwin-arm64.tar.gz"><code>redundanet-3.0.92-darwin-arm64.tar.gz</code></a></td>
+                            <td><a data-rn-asset="darwin/arm64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.93/redundanet-3.0.93-darwin-arm64.tar.gz"><code>redundanet-3.0.93-darwin-arm64.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="darwin/arm64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr>
                             <td data-i18n="dl.builds.macIntel">macOS, Intel</td>
-                            <td><a data-rn-asset="darwin/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.92/redundanet-3.0.92-darwin-amd64.tar.gz"><code>redundanet-3.0.92-darwin-amd64.tar.gz</code></a></td>
+                            <td><a data-rn-asset="darwin/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.93/redundanet-3.0.93-darwin-amd64.tar.gz"><code>redundanet-3.0.93-darwin-amd64.tar.gz</code></a></td>
                             <td class="sha" data-rn-sha="darwin/amd64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                         <tr>
                             <td data-i18n="dl.builds.windows">Windows x86-64</td>
-                            <td><a data-rn-asset="windows/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.92/redundanet-3.0.92-windows-amd64.zip"><code>redundanet-3.0.92-windows-amd64.zip</code></a></td>
+                            <td><a data-rn-asset="windows/amd64" href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.93/redundanet-3.0.93-windows-amd64.zip"><code>redundanet-3.0.93-windows-amd64.zip</code></a></td>
                             <td class="sha" data-rn-sha="windows/amd64"><span data-i18n="dl.builds.shaStatic">in sha256sums.txt and the index</span></td>
                         </tr>
                     </tbody>
                 </table>
                 </div>
                 <p>
-                    <a data-rn-sums href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.92/sha256sums.txt"><code>sha256sums.txt</code></a>
+                    <a data-rn-sums href="https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.93/sha256sums.txt"><code>sha256sums.txt</code></a>
                     &middot;
-                    <a data-rn-release href="https://github.com/adefilippo83/redundanet/releases/tag/agent%2Fv3.0.92" data-i18n="dl.builds.releasePage">Release page on GitHub</a>
+                    <a data-rn-release href="https://github.com/adefilippo83/redundanet/releases/tag/agent%2Fv3.0.93" data-i18n="dl.builds.releasePage">Release page on GitHub</a>
                     &middot;
                     <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="dl.builds.allReleases">All releases</a>
                 </p>
-                <div class="statement" data-i18n="platform.statement">Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems. Linux (including Raspberry Pi 5) and Apple-silicon Macs run on the live network; Windows and Intel Macs do not yet.</div>
+                <div class="statement" data-i18n="platform.statement">Runs on Linux (x86-64, ARM64 and 32-bit ARMv7, including Raspberry Pi), macOS (Apple silicon and Intel) and Windows. Every build passes the same test suite on all three systems. Linux (including Raspberry Pi 5) and Apple-silicon Macs run on the live network every day. Windows has had a short trial there, as a client; Intel Macs have not run there yet.</div>
                 <p data-i18n="dl.builds.next">Downloaded by hand? The <a href="installation.html">install page</a> takes it from here: put the binary where the agent can update it, create your identity, install the service.</p>
             </section>
 
@@ -539,6 +393,11 @@ sudo systemctl restart redundanet-agent</code></pre>
             <section id="signing">
                 <h2 data-i18n="dl.signing.title">Code signing</h2>
                 <p data-i18n="info.signing.desc">Windows signing through SignPath and macOS notarization are set up in the release workflow but not active yet: every binary released so far is unsigned, and the signed release index is the way to verify a download on every platform. Linux binaries are never code-signed; the index covers them.</p>
+                <p data-i18n="dl.signing.warn">What you may see until then:</p>
+                <ul>
+                    <li data-i18n="ig.mac.gatekeeper">Notarization is not active yet. A copy the script fetched carries no quarantine mark and runs at once; one a browser downloaded makes macOS ask you to allow it under Privacy &amp; Security first.</li>
+                    <li data-i18n="ig.win.unsigned">The binary is not code-signed yet, so Windows may warn before it runs. The script checks the sha256 against the signed index for you; a zip taken by hand, check yourself first.</li>
+                </ul>
                 <p data-i18n="dl.signing.policy">The policy, the team and what a signature would say are in the <a href="https://github.com/adefilippo83/redundanet#code-signing-policy">code signing policy</a> of the README. Each release page states whether its binaries are signed.</p>
             </section>
 
@@ -553,20 +412,33 @@ sudo systemctl restart redundanet-agent</code></pre>
     <footer>
         <div class="container">
             <div class="footer-links">
-                <a href="./" data-i18n="nav.home">Home</a>
-                <a href="download.html" data-i18n="footer.download">Download</a>
-                <a href="installation.html" data-i18n="footer.install">Install</a>
-                <a href="join.html" data-i18n="footer.join">Join</a>
-                <a href="news/" data-i18n="footer.news">News</a>
+                <a href="/download.html" data-i18n="footer.download">Download</a>
+                <a href="/installation.html" data-i18n="footer.install">Install</a>
+                <a href="/join.html" data-i18n="footer.join">Join</a>
+                <a href="/how-it-works.html" data-i18n="nav.how">How it works</a>
+                <a href="/s3.html">S3</a>
+                <a href="/kubernetes.html">Kubernetes</a>
+                <a href="/security.html" data-i18n="footer.security">Security</a>
+                <a href="/compare.html" data-i18n="footer.compare">Compare</a>
+                <a href="/news/" data-i18n="footer.news">News</a>
+                <a href="/news/feed.xml">RSS</a>
                 <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
                 <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
+                <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="footer.releases">Releases</a>
+                <a href="https://github.com/adefilippo83/redundanet/discussions" data-i18n="footer.discuss">Questions</a>
+                <a href="https://github.com/adefilippo83/redundanet/issues" data-i18n="footer.issues">Issues</a>
+                <a href="/legacy.html" data-i18n="footer.legacy">RedundaNet 2</a>
             </div>
-            <p data-i18n="ig.footer">RedundaNet is open source software licensed under GPL-3.0. Questions? <a href="https://github.com/adefilippo83/redundanet/issues" target="_blank" rel="noopener">Open an issue</a>.</p>
+            <p class="footer-copy" data-i18n="footer.copy">
+                RedundaNet is open source software licensed under GPL-3.0.
+            </p>
+            <p class="footer-copy" data-i18n="footer.hosted">This site sets no cookies and counts no visits. It is served by GitHub Pages, which sees the address you come from.</p>
         </div>
     </footer>
 
+    <script src="/site.js" defer></script>
     <script src="/i18n/i18n.js"></script>
     <script>
     // Reads the signed release index from the repository and shows the

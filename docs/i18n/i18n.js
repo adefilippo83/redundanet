@@ -105,23 +105,6 @@
       });
   }
 
-  function injectStyles() {
-    var css =
-      ".lang-switcher{position:relative;display:inline-flex;align-items:center;margin-left:16px}" +
-      ".lang-switcher::after{content:'\\25BE';position:absolute;right:9px;top:50%;" +
-      "transform:translateY(-50%);pointer-events:none;color:var(--text-muted,#94a3b8);font-size:0.7rem}" +
-      ".lang-select{appearance:none;-webkit-appearance:none;background:var(--bg-card,#1e293b);" +
-      "color:var(--text,#f8fafc);border:1px solid var(--border,#334155);border-radius:6px;" +
-      "padding:6px 26px 6px 10px;font:600 0.8rem/1 inherit;cursor:pointer;transition:border-color .15s}" +
-      ".lang-select:hover{border-color:var(--primary,#6366f1)}" +
-      ".lang-select:focus{outline:none;border-color:var(--primary,#6366f1)}" +
-      ".lang-select option{background:var(--bg-card,#1e293b);color:var(--text,#f8fafc)}" +
-      "@media(max-width:768px){.lang-switcher{margin-left:0}}";
-    var style = document.createElement("style");
-    style.textContent = css;
-    document.head.appendChild(style);
-  }
-
   function buildSwitcher() {
     var host = document.querySelector("[data-lang-switcher]");
     if (!host) return;
@@ -143,7 +126,6 @@
 
   function init() {
     cacheOriginals();
-    injectStyles();
     buildSwitcher();
     setLang(initialLang());
   }

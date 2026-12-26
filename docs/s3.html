@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en" data-i18n-title="s3p.meta">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The S3 interface of RedundaNet</title>
+    <meta name="description" content="RedundaNet speaks S3 with no gateway: restic, rclone and other S3 tools store through the agent on your own machine, which encrypts every object before it leaves.">
+    <link rel="canonical" href="https://redundanet.com/s3.html">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://redundanet.com/s3.html">
+    <meta property="og:title" content="The S3 interface of RedundaNet">
+    <meta property="og:description" content="RedundaNet speaks S3 with no gateway: restic, rclone and other S3 tools store through the agent on your own machine, which encrypts every object before it leaves.">
+    <link rel="alternate" type="application/rss+xml" title="RedundaNet news" href="/news/feed.xml">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta property="og:image" content="https://redundanet.com/img/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>document.documentElement.className += " js";</script>
+    <link rel="stylesheet" href="/site.css">
+</head>
+<body class="wide">
+    <a class="skip" href="#main" data-i18n="nav.skip">Skip to the content</a>
+    <nav class="site-nav">
+        <div class="nav-inner">
+            <a href="/" class="logo">
+                <span class="logo-icon" aria-hidden="true">R</span>
+                RedundaNet
+            </a>
+            <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                <span class="sr-only" data-i18n="nav.menu">Menu</span>
+            </button>
+            <ul class="nav-links" id="nav-links">
+                <li><a href="/how-it-works.html" data-i18n="nav.how">How it works</a></li>
+                <li><a href="/installation.html" data-i18n="nav.install">Install</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="nav.docs">Docs</a></li>
+                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+                <li><a href="/news/" data-i18n="nav.news">News</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg><span class="sr-only" data-i18n="nav.source">Source</span></a></li>
+            </ul>
+            <span data-lang-switcher class="lang-switcher"></span>
+        </div>
+    </nav>
+
+    <main id="main">
+    <section class="page-hero">
+        <div class="container">
+            <h1 data-i18n="s3.title">It speaks S3, with no gateway</h1>
+            <p data-i18n="s3.subtitle">restic, rclone and other S3 tools store straight into the network</p>
+        </div>
+    </section>
+
+    <section class="band alt" id="s3">
+        <div class="container">
+            <p class="sr-only" data-i18n="s3.flow.alt">Your tool talks S3 to the agent on your own machine. The agent encrypts and splits every object before anything leaves, and other members' storage servers hold encrypted pieces only.</p>
+            <div class="s3-flow" aria-hidden="true">
+                <div class="s3-machine">
+                    <span class="s3-label" data-i18n="s3.flow.machine">Your machine</span>
+                    <div class="flow-row">
+                        <div class="flow-box">
+                            <b data-i18n="s3.flow.tool">Your tool</b>
+                            <p>restic, rclone</p>
+                        </div>
+                        <span class="flow-arrow">&#8594;</span>
+                        <div class="flow-box">
+                            <b data-i18n="s3.flow.agent">The agent answers S3</b>
+                            <p><code>127.0.0.1:4471</code></p>
+                        </div>
+                        <span class="flow-arrow">&#8594;</span>
+                        <div class="flow-box highlight">
+                            <b data-i18n="s3.flow.encrypt">Encrypt and split</b>
+                            <p data-i18n="s3.flow.encryptDesc">Before anything leaves</p>
+                        </div>
+                    </div>
+                </div>
+                <span class="flow-arrow">&#8595;</span>
+                <div class="flow-box">
+                    <b data-i18n="s3.flow.grid">Other members' storage servers</b>
+                    <p data-i18n="s3.flow.gridDesc">Encrypted pieces only</p>
+                </div>
+            </div>
+            <div class="grid-3">
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+                    <h2 data-i18n="s3.none.title">No gateway</h2>
+                    <p data-i18n="s3.none.desc">No server in the middle speaks S3 for you. The endpoint is the agent itself, listening on your own machine only, so every object is encrypted with your keys before it leaves.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
+                    <h2 data-i18n="s3.same.title">A bucket is a backup</h2>
+                    <p data-i18n="s3.same.desc">What a tool stores is split, repaired and restore-tested like any backup, counts against the same allocation, and can be restored on any of your devices.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="5"/><circle cx="16" cy="12" r="2.5"/></svg></div>
+                    <h2 data-i18n="s3.on.title">On in one step</h2>
+                    <p data-i18n="s3.on.desc">It is off until you turn it on, with one command or on the agent's page, which shows the lines for restic and rclone already filled in.</p>
+                </div>
+            </div>
+<pre><code>redundanet s3 on    # prints the address and the key pair for your tool
+restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
+            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/s3.md" data-i18n="s3.link">The S3 interface, in detail</a></p>
+        </div>
+    </section>
+    </main>
+
+    <footer>
+        <div class="container">
+            <div class="footer-links">
+                <a href="/download.html" data-i18n="footer.download">Download</a>
+                <a href="/installation.html" data-i18n="footer.install">Install</a>
+                <a href="/join.html" data-i18n="footer.join">Join</a>
+                <a href="/how-it-works.html" data-i18n="nav.how">How it works</a>
+                <a href="/s3.html">S3</a>
+                <a href="/kubernetes.html">Kubernetes</a>
+                <a href="/security.html" data-i18n="footer.security">Security</a>
+                <a href="/compare.html" data-i18n="footer.compare">Compare</a>
+                <a href="/news/" data-i18n="footer.news">News</a>
+                <a href="/news/feed.xml">RSS</a>
+                <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
+                <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
+                <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="footer.releases">Releases</a>
+                <a href="https://github.com/adefilippo83/redundanet/discussions" data-i18n="footer.discuss">Questions</a>
+                <a href="https://github.com/adefilippo83/redundanet/issues" data-i18n="footer.issues">Issues</a>
+                <a href="/legacy.html" data-i18n="footer.legacy">RedundaNet 2</a>
+            </div>
+            <p class="footer-copy" data-i18n="footer.copy">
+                RedundaNet is open source software licensed under GPL-3.0.
+            </p>
+            <p class="footer-copy" data-i18n="footer.hosted">This site sets no cookies and counts no visits. It is served by GitHub Pages, which sees the address you come from.</p>
+        </div>
+    </footer>
+
+    <script src="/site.js" defer></script>
+    <script src="/i18n/i18n.js"></script>
+</body>
+</html>

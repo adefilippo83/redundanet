@@ -11,729 +11,76 @@
     <meta property="og:title" content="RedundaNet: give disk, get backup">
     <meta property="og:description" content="Backup run by its members. Every file is encrypted on your device and kept on other members' machines. Open source, no company, no subscription.">
     <link rel="alternate" type="application/rss+xml" title="RedundaNet news" href="/news/feed.xml">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --primary: #6366f1;
-            --primary-dark: #4f46e5;
-            --secondary: #22c55e;
-            --bg-dark: #0f172a;
-            --bg-card: #1e293b;
-            --text: #f8fafc;
-            --text-muted: #94a3b8;
-            --border: #334155;
-        }
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
-        body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background: var(--bg-dark);
-            color: var(--text);
-            line-height: 1.6;
-        }
-
-        .container {
-            max-width: 1200px;
-            margin: 0 auto;
-            padding: 0 24px;
-        }
-
-        /* Navigation */
-        nav {
-            padding: 20px 0;
-            border-bottom: 1px solid var(--border);
-        }
-
-        nav .container {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 24px;
-            flex-wrap: wrap;
-        }
-
-        .logo {
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: var(--text);
-            text-decoration: none;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .logo-icon {
-            width: 36px;
-            height: 36px;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            border-radius: 8px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 20px;
-        }
-
-        .nav-links {
-            display: flex;
-            gap: 22px;
-            list-style: none;
-            flex-wrap: wrap;
-        }
-
-        .nav-links a {
-            color: var(--text-muted);
-            text-decoration: none;
-            font-weight: 500;
-            font-size: 0.95rem;
-            white-space: nowrap;
-            transition: color 0.2s;
-        }
-
-        .nav-links a:hover {
-            color: var(--text);
-        }
-
-        .btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 10px 20px;
-            border-radius: 8px;
-            font-weight: 600;
-            text-decoration: none;
-            transition: all 0.2s;
-            border: none;
-            cursor: pointer;
-            font-size: 1rem;
-            white-space: nowrap;
-        }
-
-        .btn-primary {
-            background: var(--primary);
-            color: white;
-        }
-
-        .btn-primary:hover {
-            background: var(--primary-dark);
-        }
-
-        .btn-secondary {
-            background: transparent;
-            color: var(--text);
-            border: 1px solid var(--border);
-        }
-
-        .btn-secondary:hover {
-            background: var(--bg-card);
-        }
-
-        /* Hero */
-        .hero {
-            padding: 100px 0;
-            text-align: center;
-        }
-
-        .hero-badge {
-            display: inline-block;
-            padding: 6px 16px;
-            background: rgba(99, 102, 241, 0.1);
-            border: 1px solid var(--primary);
-            border-radius: 50px;
-            font-size: 0.875rem;
-            color: var(--primary);
-            margin-bottom: 24px;
-        }
-
-        .hero h1 {
-            font-size: 3.5rem;
-            font-weight: 700;
-            margin-bottom: 24px;
-            background: linear-gradient(135deg, var(--text) 0%, var(--text-muted) 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
-        }
-
-        .hero p {
-            font-size: 1.25rem;
-            color: var(--text-muted);
-            max-width: 640px;
-            margin: 0 auto 40px;
-        }
-
-        .hero-buttons {
-            display: flex;
-            gap: 16px;
-            justify-content: center;
-            flex-wrap: wrap;
-        }
-
-        /* Features */
-        .features {
-            padding: 100px 0;
-        }
-
-        .section-title {
-            text-align: center;
-            margin-bottom: 60px;
-        }
-
-        .section-title h2 {
-            font-size: 2.5rem;
-            margin-bottom: 16px;
-        }
-
-        .section-title p {
-            color: var(--text-muted);
-            font-size: 1.125rem;
-        }
-
-        .features-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 24px;
-        }
-
-        .feature-card {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: 16px;
-            padding: 32px;
-            transition: transform 0.2s, border-color 0.2s;
-        }
-
-        .feature-card:hover {
-            transform: translateY(-4px);
-            border-color: var(--primary);
-        }
-
-        .feature-icon {
-            width: 48px;
-            height: 48px;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            border-radius: 12px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 24px;
-            margin-bottom: 20px;
-        }
-
-        .feature-card h3 {
-            font-size: 1.25rem;
-            margin-bottom: 12px;
-        }
-
-        .feature-card p {
-            color: var(--text-muted);
-        }
-
-        /* How It Works */
-        .how-it-works {
-            padding: 100px 0;
-            background: var(--bg-card);
-        }
-
-        .how-video {
-            display: block;
-            width: 100%;
-            max-width: 960px;
-            aspect-ratio: 16 / 9;
-            margin: 0 auto 60px;
-            border: 1px solid var(--border);
-            border-radius: 16px;
-            background: var(--bg-dark);
-        }
-
-        .process-steps {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 32px;
-            margin-top: 60px;
-        }
-
-        .process-step {
-            text-align: center;
-            position: relative;
-        }
-
-        .step-number {
-            width: 64px;
-            height: 64px;
-            background: var(--primary);
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 1.5rem;
-            font-weight: 700;
-            margin: 0 auto 20px;
-        }
-
-        .process-step h4 {
-            font-size: 1.125rem;
-            margin-bottom: 12px;
-        }
-
-        .process-step p {
-            color: var(--text-muted);
-            font-size: 0.9375rem;
-        }
-
-        /* Data Flow Diagram */
-        .data-flow {
-            background: var(--bg-dark);
-            border: 1px solid var(--border);
-            border-radius: 16px;
-            padding: 40px;
-            margin-top: 60px;
-        }
-
-        .data-flow h3 {
-            text-align: center;
-            margin-bottom: 32px;
-        }
-
-        .flow-diagram {
-            display: flex;
-            flex-direction: column;
-            gap: 24px;
-            max-width: 800px;
-            margin: 0 auto;
-        }
-
-        .flow-row {
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            gap: 16px;
-            flex-wrap: wrap;
-        }
-
-        .flow-box {
-            background: var(--bg-card);
-            border: 2px solid var(--primary);
-            border-radius: 12px;
-            padding: 16px 24px;
-            text-align: center;
-            min-width: 120px;
-        }
-
-        .flow-box.highlight {
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            border: none;
-        }
-
-        .flow-box h5 {
-            font-size: 0.875rem;
-            margin-bottom: 4px;
-        }
-
-        .flow-box p {
-            font-size: 0.75rem;
-            color: var(--text-muted);
-        }
-
-        .flow-box.highlight p {
-            color: rgba(255,255,255,0.8);
-        }
-
-        .flow-arrow {
-            font-size: 24px;
-            color: var(--primary);
-        }
-
-        .flow-nodes {
-            display: flex;
-            justify-content: center;
-            gap: 12px;
-            flex-wrap: wrap;
-        }
-
-        .flow-node {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 12px 16px;
-            text-align: center;
-            font-size: 0.875rem;
-        }
-
-        /* Platform */
-        .platform {
-            padding: 100px 0;
-        }
-
-        .statement {
-            background: var(--bg-card);
-            border: 1px solid var(--primary);
-            border-radius: 16px;
-            padding: 32px;
-            font-size: 1.125rem;
-            text-align: center;
-            max-width: 860px;
-            margin: 0 auto;
-        }
-
-        /* Join Process */
-        .join-process {
-            padding: 100px 0;
-            background: var(--bg-card);
-        }
-
-        .join-steps {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 32px;
-            margin-top: 40px;
-        }
-
-        .join-step {
-            background: var(--bg-dark);
-            border: 1px solid var(--border);
-            border-radius: 16px;
-            padding: 32px;
-        }
-
-        .join-step-header {
-            display: flex;
-            align-items: center;
-            gap: 16px;
-            margin-bottom: 20px;
-        }
-
-        .join-step-number {
-            width: 40px;
-            height: 40px;
-            background: var(--primary);
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 700;
-            flex-shrink: 0;
-        }
-
-        .join-step h4 {
-            font-size: 1.125rem;
-        }
-
-        .join-step p {
-            color: var(--text-muted);
-            margin-bottom: 16px;
-        }
-
-        /* Status, legacy, signing, privacy */
-        .info {
-            padding: 100px 0;
-        }
-
-        .info-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-            gap: 24px;
-            margin-top: 40px;
-        }
-
-        .info-item {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 24px;
-            display: flex;
-            flex-direction: column;
-        }
-
-        .info-item h4 {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-            margin-bottom: 12px;
-        }
-
-        .info-item p {
-            color: var(--text-muted);
-            font-size: 0.9375rem;
-            margin-bottom: 16px;
-            flex: 1;
-        }
-
-        .info-item a.btn {
-            align-self: flex-start;
-        }
-
-        .info-item a:not(.btn) {
-            color: var(--primary);
-            text-decoration: none;
-        }
-
-        .info-item a:not(.btn):hover {
-            text-decoration: underline;
-        }
-
-        pre {
-            background: var(--bg-dark);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 16px;
-            overflow-x: auto;
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.875rem;
-        }
-
-        code {
-            font-family: 'JetBrains Mono', monospace;
-            color: var(--secondary);
-        }
-
-        /* Footer */
-        footer {
-            padding: 60px 0;
-            border-top: 1px solid var(--border);
-            text-align: center;
-        }
-
-        .footer-links {
-            display: flex;
-            justify-content: center;
-            gap: 32px;
-            margin-bottom: 24px;
-            flex-wrap: wrap;
-        }
-
-        .footer-links a {
-            color: var(--text-muted);
-            text-decoration: none;
-            transition: color 0.2s;
-        }
-
-        .footer-links a:hover {
-            color: var(--text);
-        }
-
-        .footer-copy {
-            color: var(--text-muted);
-            font-size: 0.875rem;
-        }
-
-        /* Responsive */
-        @media (max-width: 768px) {
-            .hero h1 {
-                font-size: 2.5rem;
-            }
-
-            .nav-links {
-                gap: 12px 18px;
-                order: 3;
-                width: 100%;
-            }
-
-            .data-flow {
-                padding: 24px;
-            }
-        }
-
-        /* Homepage sections (December 2026) */
-        .hero h1 { font-size: 3.75rem; letter-spacing: -0.02em; }
-        .hero-meta { font-size: 0.95rem !important; margin: 28px auto 0 !important; color: var(--text-muted); }
-
-        .band { padding: 88px 0; }
-        .band.alt { background: var(--bg-card); }
-        .band.alt .card { background: var(--bg-dark); }
-        .narrow { max-width: 860px; }
-        .center { text-align: center; }
-        .muted { color: var(--text-muted); }
-
-        .grid-4, .grid-3 { display: grid; gap: 24px; }
-        .grid-4 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-        .grid-3 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-        .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px; padding: 28px; }
-        .card h3 { font-size: 1.15rem; margin-bottom: 10px; }
-        .card p { color: var(--text-muted); }
-
-        .icon { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; margin-bottom: 18px;
-                background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.35); color: #a5b4fc; }
-        .icon svg, svg.ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-        svg.ico { color: #a5b4fc; flex-shrink: 0; }
-
-        .give { display: grid; grid-template-columns: 1.2fr 1fr; gap: 48px; align-items: center; }
-        .give h2 { font-size: 2.25rem; margin-bottom: 20px; }
-        .give p { margin-bottom: 14px; color: var(--text); }
-        .give p.muted { color: var(--text-muted); }
-        .calc { background: var(--bg-dark); border: 1px solid var(--primary); border-radius: 16px; padding: 28px; }
-        .calc-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 1.05rem; }
-        .calc-row strong { font-size: 1.35rem; }
-        .calc-row.big { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
-        .calc-row.big strong { font-size: 2.2rem; color: var(--secondary); }
-        .calc input[type=range] { width: 100%; margin: 18px 0 4px; accent-color: var(--primary); }
-        .calc-note { color: var(--text-muted); font-size: 0.85rem; margin-top: 12px; margin-bottom: 0 !important; }
-
-        .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 28px; margin-bottom: 56px; }
-        .step { text-align: center; }
-        .step h4 { font-size: 1.125rem; margin-bottom: 10px; }
-        .step p { color: var(--text-muted); font-size: 0.95rem; }
-        .flow-note { text-align: center; margin-top: 24px; color: var(--text-muted); }
-
-        details.under-hood { margin-top: 40px; border: 1px solid var(--border); border-radius: 16px; padding: 20px 28px; background: var(--bg-dark); }
-        details.under-hood summary { cursor: pointer; font-weight: 600; font-size: 1.05rem; }
-        details.under-hood .process-steps { margin-top: 28px; }
-        details.under-hood .process-step { text-align: left; }
-        .hood-link { margin-top: 24px; }
-        .hood-link a, .see-links a, .card a, p.talks a, .maker a { color: #a5b4fc; }
-
-        .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 16px; }
-        table.see, table.cmp { width: 100%; border-collapse: collapse; font-size: 0.97rem; }
-        table.see th, table.see td, table.cmp th, table.cmp td { padding: 16px 18px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
-        table.see thead th, table.cmp thead th { color: var(--text-muted); font-weight: 600; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; background: rgba(255,255,255,0.02); }
-        table.see tbody th, table.cmp tbody th { font-weight: 600; width: 24%; }
-        table.see td, table.cmp td { color: var(--text-muted); }
-        table.see tr:last-child th, table.see tr:last-child td, table.cmp tr:last-child th, table.cmp tr:last-child td { border-bottom: none; }
-        table.cmp tr.us th, table.cmp tr.us td { color: var(--text); background: rgba(34, 197, 94, 0.08); }
-        table.cmp { min-width: 760px; }
-        #see p.center, #s3 p.center, #many p.center { margin-top: 24px; }
-        #see p.center a, #s3 p.center a, #many p.center a { color: #a5b4fc; }
-
-        .s3-flow { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-bottom: 48px; }
-        .s3-machine { position: relative; max-width: 100%; border: 2px dashed rgba(99, 102, 241, 0.6); border-radius: 16px; padding: 34px 24px 24px; }
-        .s3-label { position: absolute; top: -11px; left: 24px; padding: 0 10px; background: var(--bg-dark); color: #a5b4fc; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
-        .s3-flow code { font-size: 0.75rem; }
-        #s3 pre { max-width: 860px; margin: 32px auto 0; }
-        @media (max-width: 640px) {
-            .s3-machine .flow-row { flex-direction: column; }
-            .s3-machine .flow-arrow { transform: rotate(90deg); }
-        }
-
-        ul.limits { list-style: none; display: grid; gap: 14px; }
-        ul.limits li { position: relative; padding: 16px 20px 16px 52px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; color: var(--text); }
-        ul.limits li::before { content: ""; position: absolute; left: 20px; top: 20px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fbbf24; }
-
-        .trust { display: grid; grid-template-columns: 1fr 1.3fr; gap: 24px; align-items: stretch; }
-        .trust .card p { margin-bottom: 14px; }
-        .maker { display: flex; gap: 24px; align-items: flex-start; }
-        .maker img { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 2px solid var(--primary); flex-shrink: 0; }
-        .maker p.talks { font-size: 0.95rem; }
-        .info-more { margin-top: 12px; margin-bottom: 0 !important; }
-
-        @media (max-width: 900px) {
-            .give, .trust { grid-template-columns: 1fr; }
-        }
-        @media (max-width: 768px) {
-            .hero h1 { font-size: 2.5rem; }
-            .band { padding: 64px 0; }
-            .maker { flex-direction: column; }
-        }
-        #join.join-process { background: var(--bg-dark); }
-        #join .join-step { background: var(--bg-card); }
-        #more.info { background: var(--bg-card); }
-        #more .info-item { background: var(--bg-dark); }
-
-        /* The language picker keeps its place at the right of the first row:
-           where a language's links do not fit beside it, they wrap among
-           themselves and the picker stays where it is. */
-        nav .container { flex-wrap: nowrap; }
-        .logo, .lang-switcher { flex: 0 0 auto; }
-        .nav-links { flex: 0 1 auto; min-width: 0; justify-content: center; gap: 8px 22px; }
-        @media (max-width: 1100px) {
-            .nav-links { gap: 8px 14px; }
-            .nav-links a { font-size: 0.9rem; }
-            nav .lang-switcher { margin-left: 0; }
-        }
-        @media (max-width: 768px) {
-            nav .container { flex-wrap: wrap; }
-            .nav-links { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 12px 18px; }
-        }
-        /* A button's text wraps where its box is narrower than the text, and
-           a long word breaks before it leaves the screen. */
-        .btn { white-space: normal; max-width: 100%; text-align: center; }
-        h1, h2, h3, h4, summary { overflow-wrap: break-word; }
-
-        @media (max-width: 768px) {
-            .section-title h2, .give h2 { font-size: 2rem; }
-        }
-        @media (max-width: 480px) {
-            .section-title h2, .give h2 { font-size: 1.75rem; }
-            .hero-badge { border-radius: 18px; }
-        }
-        /* On a phone the first row of the diagram is a column, as the S3 one is. */
-        @media (max-width: 640px) {
-            .flow-diagram > .flow-row:first-child { flex-direction: column; }
-            .flow-diagram > .flow-row:first-child .flow-arrow { transform: rotate(90deg); }
-        }
-        /* On a phone a row of "what each part can see" is a block, with the
-           column's name over each cell. */
-        .cell-label { display: none; }
-        @media (max-width: 640px) {
-            table.see thead { display: none; }
-            table.see, table.see tbody, table.see tr, table.see tbody th, table.see td { display: block; width: auto; }
-            table.see tr { padding: 14px 0; border-bottom: 1px solid var(--border); }
-            table.see tr:last-child { border-bottom: none; }
-            table.see tbody th, table.see td { border-bottom: none; padding: 4px 18px; }
-            table.see tbody th { font-size: 1.05rem; }
-            .cell-label { display: block; margin-top: 8px; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #a5b4fc; }
-        }
-        /* The install lines wrap in the card: at a space, or after the site's name. */
-        .join-step pre { white-space: pre-wrap; overflow-wrap: break-word; font-size: 0.8rem; padding: 14px; }
-        .info-item a:not(.btn) { color: #a5b4fc; text-decoration: underline; }
-
-        /* Kubernetes */
-        .hero p.hero-also { margin: 28px auto 0; font-size: 0.95rem; max-width: none; }
-        .hero-also a { display: inline-block; padding: 8px 18px; border-radius: 18px; background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.5); color: var(--text); text-decoration: none; transition: background 0.2s; }
-        .hero-also a:hover { background: rgba(34, 197, 94, 0.2); }
-        .hero-also strong { color: var(--secondary); margin-right: 6px; }
-        .hero-also + .hero-meta { margin-top: 20px !important; }
-        .band.feature { background: #131a36; border-top: 1px solid rgba(99, 102, 241, 0.4); border-bottom: 1px solid rgba(99, 102, 241, 0.4); }
-        .band.feature .s3-label { background: #131a36; }
-        #kubernetes pre { max-width: 860px; margin: 32px auto 0; }
-        #kubernetes p.center { margin-top: 24px; }
-        #kubernetes p.center a { color: #a5b4fc; }
-        #kubernetes p.note { max-width: 760px; margin-left: auto; margin-right: auto; }
-        #kubernetes .grid-3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
-    </style>
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta property="og:image" content="https://redundanet.com/img/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>document.documentElement.className += " js";</script>
+    <link rel="stylesheet" href="/site.css">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "RedundaNet",
+      "applicationCategory": "UtilitiesApplication",
+      "applicationSubCategory": "Backup",
+      "operatingSystem": "Linux, macOS, Windows",
+      "description": "Backup run by its members. Every file is encrypted on its owner's device and kept as pieces on other members' machines.",
+      "url": "https://redundanet.com/",
+      "downloadUrl": "https://redundanet.com/download.html",
+      "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+      "author": { "@type": "Person", "name": "Alessandro De Filippo", "url": "https://github.com/adefilippo83" }
+    }
+    </script>
 </head>
-<body>
-    <nav>
-        <div class="container">
-            <a href="./" class="logo">
-                <div class="logo-icon">R</div>
+<body class="wide">
+    <a class="skip" href="#main" data-i18n="nav.skip">Skip to the content</a>
+    <nav class="site-nav">
+        <div class="nav-inner">
+            <a href="/" class="logo">
+                <span class="logo-icon" aria-hidden="true">R</span>
                 RedundaNet
             </a>
-            <ul class="nav-links">
-                <li><a href="./" data-i18n="nav.home">Home</a></li>
-                <li><a href="download.html" data-i18n="nav.download">Download</a></li>
-                <li><a href="installation.html" data-i18n="nav.install">Install</a></li>
-                <li><a href="join.html" data-i18n="nav.join">Join</a></li>
-                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+            <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                <span class="sr-only" data-i18n="nav.menu">Menu</span>
+            </button>
+            <ul class="nav-links" id="nav-links">
+                <li><a href="/how-it-works.html" data-i18n="nav.how">How it works</a></li>
+                <li><a href="/installation.html" data-i18n="nav.install">Install</a></li>
                 <li><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="nav.docs">Docs</a></li>
-                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="nav.privacy">Privacy</a></li>
-                <li><a href="https://github.com/adefilippo83/redundanet" data-i18n="nav.source">Source</a></li>
+                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+                <li><a href="/news/" data-i18n="nav.news">News</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg><span class="sr-only" data-i18n="nav.source">Source</span></a></li>
             </ul>
             <span data-lang-switcher class="lang-switcher"></span>
         </div>
     </nav>
 
+    <main id="main">
     <section class="hero">
         <div class="container">
+            <p class="announce"><a href="https://fosdem.org/2027/schedule/event/fosdem-2027-10776-trust-your-friends-not-their-disks-inside-a-community-storage-network/" data-i18n="hero.fosdem"><strong>FOSDEM 2027</strong> We will be in Brussels on Sunday 31 January with the talk &ldquo;Trust your friends, not their disks&rdquo; &#8594;</a></p>
             <span class="hero-badge" data-i18n="hero.badge">Community encrypted backup, open source</span>
             <h1 data-i18n="hero.title">Give disk. Get backup.</h1>
-            <p data-i18n="hero.subtitle">Members give each other disk space. Every file is encrypted on its owner's device and split into pieces kept on other members' machines, and only some of the pieces are needed to rebuild it. No company holds your files. No subscription. Nothing collected.</p>
+            <p data-i18n="hero.subtitle">Back up to other members' disks instead of a cloud provider. Files are encrypted on your device before they leave. Open source, no subscription.</p>
             <div class="hero-buttons">
-                <a href="#join" class="btn btn-primary" data-i18n="hero.installBtn">Install in one line</a>
+                <a href="#join" class="btn btn-primary btn-install" data-i18n="hero.installBtn">Install in one line</a>
                 <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="hero.statusBtn">See the live network</a>
-                <a href="#how-it-works" class="btn btn-secondary" data-i18n="hero.howBtn">How it works</a>
+                <a href="#how-it-works" class="btn btn-secondary btn-how" data-i18n="hero.howBtn">How it works</a>
             </div>
-            <p class="hero-also"><a href="#kubernetes" data-i18n="hero.k8s"><strong>Kubernetes</strong> Back up a cluster with its volumes, and get it back &#8594;</a></p>
-            <p class="hero-meta" data-i18n="hero.meta">GPL-3.0 &middot; Linux, macOS, Windows, Raspberry Pi, Kubernetes &middot; S3 for restic, rclone and Velero &middot; one program that updates itself</p>
+            <p class="hero-later"><button type="button" data-copy="https://redundanet.com/installation.html" data-i18n="hero.later">On a phone? Copy the install link for your computer</button></p>
+            <p class="hero-also"><a href="/kubernetes.html" data-i18n="hero.k8s"><strong>Kubernetes</strong> Back up a cluster with its volumes, and get it back &#8594;</a></p>
+            <p class="hero-meta" data-i18n="hero.meta">Peer-to-peer, decentralized, self-hosted by its members &middot; GPL-3.0 &middot; Linux, macOS, Windows, Raspberry Pi, Kubernetes &middot; S3 for restic, rclone and Velero</p>
         </div>
     </section>
 
-    <section class="band" id="who">
+    <section class="band alt" id="who">
         <div class="container">
             <div class="section-title">
                 <h2 data-i18n="who.title">Who it is for</h2>
@@ -741,26 +88,68 @@
             </div>
             <div class="grid-4">
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21H3z"/><path d="M9 21v-6h6v6"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21H3z"/><path d="M9 21v-6h6v6"/></svg></div>
                     <h3 data-i18n="who.homelab.title">Home labs</h3>
                     <p data-i18n="who.homelab.desc">A spare disk on a home server or a Raspberry Pi becomes your off-site backup, and someone else's.</p>
                 </div>
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M16.5 14.2c2.9.4 5 2.5 5 5.8"/></svg></div>
-                    <h3 data-i18n="who.family.title">Families</h3>
-                    <p data-i18n="who.family.desc">Install it once on each laptop. It backs up every day, tests itself every week, and restores to any of your devices.</p>
-                </div>
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.8 7.2 6.2 15.8M13.2 7.2l4.6 8.6M7.5 18h9"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.8 7.2 6.2 15.8M13.2 7.2l4.6 8.6M7.5 18h9"/></svg></div>
                     <h3 data-i18n="who.groups.title">Associations and user groups</h3>
                     <p data-i18n="who.groups.desc">Members pool their disks and back each other up. Nobody pays a provider, and nobody can read the others' files.</p>
                 </div>
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M2 21h20M8 7h4M8 11h4M8 15h4"/></svg></div>
+                    <h3 data-i18n="who.orgs.title">Organisations with a network of their own</h3>
+                    <p data-i18n="who.orgs.desc">A company, a school or a club can run its own network with the same program: its own hub, its own member list, its own rules.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg></div>
                     <h3 data-i18n="who.pros.title">Privacy-minded professionals</h3>
                     <p data-i18n="who.pros.desc">Your clients' files are encrypted before they leave your laptop. No account to create, nothing collected.</p>
                 </div>
             </div>
+        </div>
+    </section>
+
+    <section class="band" id="how-it-works">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="how.title">How it works</h2>
+                <p data-i18n="how.subtitle">Four steps, then it runs by itself</p>
+            </div>
+
+            <div class="how-steps">
+                <div class="how-step">
+                    <div class="step-number" aria-hidden="true">1</div>
+                    <h3 data-i18n="how.u1.title">Install</h3>
+                    <p data-i18n="how.u1.desc">One line on macOS or Linux, one in PowerShell opened as administrator on Windows. The agent runs in the background and opens its page in your browser.</p>
+                </div>
+                <div class="how-step">
+                    <div class="step-number" aria-hidden="true">2</div>
+                    <h3 data-i18n="how.u2.title">Write down 12 words</h3>
+                    <p data-i18n="how.u2.desc">Your identity is a phrase shown once. With it you recover everything on a new computer; without it nobody can, by design.</p>
+                </div>
+                <div class="how-step">
+                    <div class="step-number" aria-hidden="true">3</div>
+                    <h3 data-i18n="how.u3.title">Choose your folders</h3>
+                    <p data-i18n="how.u3.desc">Every day the agent encrypts what changed, splits it into pieces and sends them to other members' storage servers.</p>
+                </div>
+                <div class="how-step">
+                    <div class="step-number" aria-hidden="true">4</div>
+                    <h3 data-i18n="how.u4.title">Give a disk</h3>
+                    <p data-i18n="how.u4.desc">One line on a Linux machine or a Raspberry Pi turns a spare disk into a storage server for the network, and earns your allocation.</p>
+                </div>
+            </div>
+
+            <video class="how-video" controls playsinline preload="metadata" poster="video/poster.jpg">
+                <source src="video/how-it-works.mp4" type="video/mp4">
+                <track kind="captions" srclang="en" label="English" src="video/how-it-works.en.vtt">
+            </video>
+            <details class="transcript">
+                <summary data-i18n="how.transcript">The film's words</summary>
+                <p lang="en">Disks fail, and companies change their minds. Your files are encrypted on your own device, and only your twelve words can open them. Each file is split into pieces and spread across servers run by other members. When some of those servers disappear, the pieces that remain still bring everything back. You share some disk space, you get backup space in return, and the network repairs itself.</p>
+            </details>
+            <p class="center"><a href="/how-it-works.html" data-i18n="how.more">How it works, in detail &#8594;</a></p>
         </div>
     </section>
 
@@ -776,7 +165,7 @@
                 <label for="give-gb" class="calc-row"><span data-i18n="give.calc.give">You give</span> <strong><output id="give-out">1000</output> GB</strong></label>
                 <input type="range" id="give-gb" min="100" max="4000" step="100" value="1000">
                 <div class="calc-row big"><span data-i18n="give.calc.get">You can back up</span> <strong><output id="get-out">425</output> GB</strong></div>
-                <p class="calc-note" data-i18n="give.calc.note">With the live network's settings today. They change as it grows.</p>
+                <p class="calc-note" data-i18n="give.calc.note">With the live network's settings today: 15% is kept in reserve, and any 2 of 4 pieces rebuild a file. They change as it grows.</p>
             </div>
         </div>
     </section>
@@ -784,37 +173,37 @@
     <section class="band" id="proof">
         <div class="container">
             <div class="section-title">
-                <h2 data-i18n="proof.title">It proves itself</h2>
+                <h2 data-i18n="proof.title">It tests your backup for you</h2>
                 <p data-i18n="proof.subtitle">A backup you do not have to take on trust</p>
             </div>
             <div class="grid-3">
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M9 15l2 2 4-4"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M9 15l2 2 4-4"/></svg></div>
                     <h3 data-i18n="proof.tests.title">A restore test every week</h3>
                     <p data-i18n="proof.tests.desc">The agent reads files back and compares them with the originals. In 90 days it has gone through everything you back up.</p>
                 </div>
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
                     <h3 data-i18n="proof.scrub.title">Every piece checked monthly</h3>
                     <p data-i18n="proof.scrub.desc">Storage servers re-read every piece they hold against its signed hashes, and drop what is damaged so that it is rebuilt.</p>
                 </div>
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg></div>
                     <h3 data-i18n="proof.repair.title">Repair while you are away</h3>
                     <p data-i18n="proof.repair.desc">When a machine goes quiet, its pieces are rebuilt on other servers, with your laptop off.</p>
                 </div>
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></div>
                     <h3 data-i18n="proof.undo.title">Deletion is slow, and can be undone</h3>
-                    <p data-i18n="proof.undo.desc">Nothing can be deleted in its first 7 days, a deletion becomes final only 30 days later, and anything a snapshot still uses is brought back on its own.</p>
+                    <p data-i18n="proof.undo.desc">Nothing can be deleted in its first 7 days, a deletion becomes final only 30 days later, and anything a snapshot still uses is brought back on its own. A network can add a lock: for a set number of days no storage server drops anything, whoever asks.</p>
                 </div>
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4M7 13h10M7 17h7"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4M7 13h10M7 17h7"/></svg></div>
                     <h3 data-i18n="proof.snap.title">Go back in time</h3>
                     <p data-i18n="proof.snap.desc">Every day is a snapshot: kept for a week, then one a day for a month, one a week for three months, one a month for a year. Restore a file, a folder or everything.</p>
                 </div>
                 <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
                     <h3 data-i18n="proof.status.title">In the open</h3>
                     <p data-i18n="proof.status.desc">The public status page shows the network's health and, for each member, the last backup and how many weeks in a row the restore tests have passed.</p>
                 </div>
@@ -822,289 +211,49 @@
         </div>
     </section>
 
-    <section class="how-it-works" id="how-it-works">
+    <section class="band alt" id="more">
         <div class="container">
             <div class="section-title">
-                <h2 data-i18n="how.title">How it works</h2>
-                <p data-i18n="how.subtitle">Four steps, then it runs by itself</p>
-            </div>
-
-            <div class="steps">
-                <div class="step">
-                    <div class="step-number">1</div>
-                    <h4 data-i18n="how.u1.title">Install</h4>
-                    <p data-i18n="how.u1.desc">One line on macOS or Linux, one in PowerShell on Windows. The agent runs in the background and opens its page in your browser.</p>
-                </div>
-                <div class="step">
-                    <div class="step-number">2</div>
-                    <h4 data-i18n="how.u2.title">Write down 12 words</h4>
-                    <p data-i18n="how.u2.desc">Your identity is a phrase shown once. With it you recover everything on a new computer; without it nobody can, by design.</p>
-                </div>
-                <div class="step">
-                    <div class="step-number">3</div>
-                    <h4 data-i18n="how.u3.title">Choose your folders</h4>
-                    <p data-i18n="how.u3.desc">Every day the agent encrypts what changed, splits it into pieces and sends them to other members' storage servers.</p>
-                </div>
-                <div class="step">
-                    <div class="step-number">4</div>
-                    <h4 data-i18n="how.u4.title">Give a disk</h4>
-                    <p data-i18n="how.u4.desc">One line on a Linux machine or a Raspberry Pi turns a spare disk into a storage server for the network, and earns your allocation.</p>
-                </div>
-            </div>
-
-            <video class="how-video" controls playsinline preload="metadata" poster="video/poster.jpg">
-                <source src="video/how-it-works.mp4" type="video/mp4">
-            </video>
-
-            <div class="data-flow">
-                <h3 data-i18n="how.flow.title">A backup, from your folder to the grid</h3>
-                <div class="flow-diagram">
-                    <div class="flow-row">
-                        <div class="flow-box">
-                            <h5 data-i18n="how.flow.file">Your folder</h5>
-                            <p data-i18n="how.flow.fileDesc">Scanned daily</p>
-                        </div>
-                        <span class="flow-arrow">&#8594;</span>
-                        <div class="flow-box highlight">
-                            <h5 data-i18n="how.flow.encrypt">Encrypt</h5>
-                            <p data-i18n="how.flow.encryptDesc">On your device</p>
-                        </div>
-                        <span class="flow-arrow">&#8594;</span>
-                        <div class="flow-box highlight">
-                            <h5 data-i18n="how.flow.split">Split</h5>
-                            <p data-i18n="how.flow.splitDesc">Erasure coding</p>
-                        </div>
-                    </div>
-                    <div class="flow-row">
-                        <span class="flow-arrow">&#8595;</span>
-                    </div>
-                    <div class="flow-row">
-                        <div class="flow-nodes">
-                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 1<br><span data-i18n="how.flow.member">Member</span> A</div>
-                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 2<br><span data-i18n="how.flow.member">Member</span> B</div>
-                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 3<br><span data-i18n="how.flow.member">Member</span> C</div>
-                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 4<br><span data-i18n="how.flow.member">Member</span> D</div>
-                        </div>
-                    </div>
-                    <p class="flow-note" data-i18n="how.flow.note"><strong>Only some of the pieces are needed to rebuild a file</strong>; how many is a setting of each network. Storage servers hold ciphertext only; file names and folder structure are inside encrypted objects too.</p>
-                </div>
-            </div>
-
-            <details class="under-hood">
-                <summary data-i18n="how.hood">Under the hood</summary>
-                <div class="process-steps">
-                    <div class="process-step">
-                        <h4 data-i18n="how.step1.title">Identity from a 12-word phrase</h4>
-                        <p data-i18n="how.step1.desc">The twelve words are shown once. Your member key comes from them, and each of your devices gets a certificate signed with it, so a lost device can be shut out without changing the words.</p>
-                    </div>
-                    <div class="process-step">
-                        <h4 data-i18n="how.step2.title">A signed member list</h4>
-                        <p data-i18n="how.step2.desc">Who is a member and which machines store is a public list, signed offline by the network's maintainers: as many of them as the network asks for. Every device fetches it and applies a newer one only with those signatures.</p>
-                    </div>
-                    <div class="process-step">
-                        <h4 data-i18n="how.step3.title">Hubs to meet through</h4>
-                        <p data-i18n="how.step3.desc">Devices reach the network's hubs with outgoing connections only. They connect to each other directly when they can, and through a hub's relay when they cannot. Nothing to open on your router.</p>
-                    </div>
-                    <div class="process-step">
-                        <h4 data-i18n="how.step4.title">Every connection authenticated</h4>
-                        <p data-i18n="how.step4.desc">Devices prove who they are to each other with their own keys, and everything between them is encrypted in transit, on top of the encryption of the files themselves.</p>
-                    </div>
-                    <div class="process-step">
-                        <h4 data-i18n="how.step5.title">Self-update with probation and rollback</h4>
-                        <p data-i18n="how.step5.desc">The agent looks for new releases by itself and takes one only with the signatures its own source asks for. It runs the new version on probation, keeps the old one, and goes back to it by itself if the new one does not connect.</p>
-                    </div>
-                </div>
-                <p class="hood-link"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/architecture.md" data-i18n="how.archLink">The architecture, in detail</a></p>
-            </details>
-        </div>
-    </section>
-
-    <section class="band" id="s3">
-        <div class="container">
-            <div class="section-title">
-                <h2 data-i18n="s3.title">It speaks S3, with no gateway</h2>
-                <p data-i18n="s3.subtitle">restic, rclone and other S3 tools store straight into the network</p>
-            </div>
-            <div class="s3-flow">
-                <div class="s3-machine">
-                    <span class="s3-label" data-i18n="s3.flow.machine">Your machine</span>
-                    <div class="flow-row">
-                        <div class="flow-box">
-                            <h5 data-i18n="s3.flow.tool">Your tool</h5>
-                            <p>restic, rclone</p>
-                        </div>
-                        <span class="flow-arrow">&#8594;</span>
-                        <div class="flow-box">
-                            <h5 data-i18n="s3.flow.agent">The agent answers S3</h5>
-                            <p><code>127.0.0.1:4471</code></p>
-                        </div>
-                        <span class="flow-arrow">&#8594;</span>
-                        <div class="flow-box highlight">
-                            <h5 data-i18n="s3.flow.encrypt">Encrypt and split</h5>
-                            <p data-i18n="s3.flow.encryptDesc">Before anything leaves</p>
-                        </div>
-                    </div>
-                </div>
-                <span class="flow-arrow">&#8595;</span>
-                <div class="flow-box">
-                    <h5 data-i18n="s3.flow.grid">Other members' storage servers</h5>
-                    <p data-i18n="s3.flow.gridDesc">Encrypted pieces only</p>
-                </div>
+                <h2 data-i18n="deeper.title">Go deeper</h2>
+                <p data-i18n="deeper.subtitle">One page for each part</p>
             </div>
             <div class="grid-3">
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
-                    <h3 data-i18n="s3.none.title">No gateway</h3>
-                    <p data-i18n="s3.none.desc">No server in the middle speaks S3 for you. The endpoint is the agent itself, listening on your own machine only, so every object is encrypted with your keys before it leaves.</p>
-                </div>
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
-                    <h3 data-i18n="s3.same.title">A bucket is a backup</h3>
-                    <p data-i18n="s3.same.desc">What a tool stores is split, repaired and restore-tested like any backup, counts against the same allocation, and can be restored on any of your devices.</p>
-                </div>
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="5"/><circle cx="16" cy="12" r="2.5"/></svg></div>
-                    <h3 data-i18n="s3.on.title">On in one step</h3>
-                    <p data-i18n="s3.on.desc">It is off until you turn it on, with one command or on the agent's page, which shows the lines for restic and rclone already filled in.</p>
-                </div>
-            </div>
-<pre><code>redundanet s3 on    # prints the address and the key pair for your tool
-restic -r s3:http://127.0.0.1:4471/my-backups init</code></pre>
-            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/s3.md" data-i18n="s3.link">The S3 interface, in detail</a></p>
-        </div>
-    </section>
-
-    <section class="band feature" id="kubernetes">
-        <div class="container">
-            <div class="section-title">
-                <h2 data-i18n="k8s.title">It backs up Kubernetes</h2>
-                <p data-i18n="k8s.subtitle">Lose a namespace or the whole cluster, and get it back with its volumes</p>
-            </div>
-            <div class="s3-flow">
-                <div class="s3-machine">
-                    <span class="s3-label" data-i18n="k8s.flow.pod">A pod in your cluster</span>
-                    <div class="flow-row">
-                        <div class="flow-box">
-                            <h5 data-i18n="k8s.flow.tool">The backup tool</h5>
-                            <p>restic, Velero</p>
-                        </div>
-                        <span class="flow-arrow">&#8594;</span>
-                        <div class="flow-box">
-                            <h5 data-i18n="k8s.flow.agent">The agent, in the same pod</h5>
-                            <p><code>127.0.0.1:4471</code></p>
-                        </div>
-                        <span class="flow-arrow">&#8594;</span>
-                        <div class="flow-box highlight">
-                            <h5 data-i18n="s3.flow.encrypt">Encrypt and split</h5>
-                            <p data-i18n="k8s.flow.encryptDesc">Before anything leaves the pod</p>
-                        </div>
-                    </div>
-                </div>
-                <span class="flow-arrow">&#8595;</span>
-                <div class="flow-box">
-                    <h5 data-i18n="s3.flow.grid">Other members' storage servers</h5>
-                    <p data-i18n="s3.flow.gridDesc">Encrypted pieces only</p>
-                </div>
-            </div>
-            <div class="grid-3">
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg></div>
-                    <h3 data-i18n="k8s.ns.title">A namespace, with its volumes</h3>
-                    <p data-i18n="k8s.ns.desc">A Helm chart runs the agent and restic in one pod. On a schedule it stores the namespace's objects, Secrets included, and the files of the volumes you name.</p>
-                </div>
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7"/></svg></div>
-                    <h3 data-i18n="k8s.velero.title">A whole cluster, with Velero</h3>
-                    <p data-i18n="k8s.velero.desc">Velero keeps its backups in a bucket of the agent: the objects of every namespace and of the cluster itself, and the files of volumes. The agent runs beside Velero's server and in every pod Velero makes.</p>
-                </div>
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3M13 10l2 2"/></svg></div>
-                    <h3 data-i18n="k8s.back.title">No key of yours in the cluster</h3>
-                    <p data-i18n="k8s.back.desc">The cluster holds seats: identities with no key of yours, lent by a device of yours that stays outside it, and ended when you say. Your twelve words never enter the cluster. In a trial, a test cluster wiped whole came back on a new one with every file of its volumes the same, and nobody typed the words.</p>
-                </div>
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
-                    <h3 data-i18n="k8s.taken.title">If the cluster is taken</h3>
-                    <p data-i18n="k8s.taken.desc">Whoever takes the cluster holds its seats: they can read the bucket and empty it. They cannot reach its history, which your device outside the cluster keeps, with a state from before each deletion. You end the seats, set the bucket back with one command and lend new ones. In a drill, a seat in an attacker's hands deleted every backup two seconds after one was made, and all of it came back.</p>
-                </div>
-            </div>
-<pre><code>git clone https://github.com/adefilippo83/redundanet
-helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
-  --set backup.bucket=web --set 'backup.volumes={web-data}'</code></pre>
-            <p class="center muted note" data-i18n="k8s.note">Tried on a small test cluster of one node, up to the loss of the whole cluster. What a cluster stores counts against its member's allocation, and it stores and reads only while the device that lends the seats is on. What was read from a taken cluster stays read. The later an attack is seen the more it costs, and after the bucket's history, seven days unless you set more, there is nothing to go back to.</p>
-            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/kubernetes.md" data-i18n="k8s.link">Back up a cluster, step by step</a></p>
-        </div>
-    </section>
-
-    <section class="band alt" id="many">
-        <div class="container">
-            <div class="section-title">
-                <h2 data-i18n="many.title">Room for more than one</h2>
-                <p data-i18n="many.subtitle">The pieces, the hubs and the maintainers are numbers, and they can grow</p>
-            </div>
-            <div class="grid-3">
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
-                    <h3 data-i18n="many.code.title">Any k of n pieces</h3>
-                    <p data-i18n="many.code.desc">How many pieces a file is split into, and how many rebuild it, is a choice of each network, written in its signed member list. The live network keeps few pieces today, because it is still small. With 3 of 10, for example, any three of ten pieces rebuild a file, so seven of the ten machines that hold them can be lost at once, at the price of more disk for each gigabyte backed up. When the numbers change, every device converts its own data by itself.</p>
-                </div>
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.5 6h7M7.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"/></svg></div>
-                    <h3 data-i18n="many.hubs.title">Several hubs</h3>
-                    <p data-i18n="many.hubs.desc">A hub helps devices find each other and relays for those that cannot connect directly. It never holds your files or a key to them. The member list can name several: every device keeps a channel to each, and when one is down they meet through another. The live network has one today.</p>
-                </div>
-                <div class="card">
-                    <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M5 16c2-5 3.5-9 5-9s1.5 7 3 7 1.5-4 3-4 2 3 3 6"/></svg></div>
-                    <h3 data-i18n="many.sign.title">Several maintainers, one quorum</h3>
-                    <p data-i18n="many.sign.desc">The member list and the release index are signed offline, and each can ask for several signatures: two of three maintainers, or any number. For the member list the number is in the list, and a revision cannot lower it for itself. For releases the keys and the number are in the program's source. A device applies nothing that carries fewer. The live network has one key for each today.</p>
-                </div>
-            </div>
-            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/configuration.md" data-i18n="many.link">Where a network sets them</a></p>
-        </div>
-    </section>
-
-    <section class="band" id="see">
-        <div class="container">
-            <div class="section-title">
-                <h2 data-i18n="see.title">What each part can see</h2>
-                <p data-i18n="see.subtitle">The privacy policy lists every byte; this is the short version</p>
-            </div>
-            <div class="table-wrap">
-                <table class="see">
-                    <thead>
-                        <tr><th></th><th data-i18n="see.col.can">Can see</th><th data-i18n="see.col.cannot">Cannot see or do</th></tr>
-                    </thead>
-                    <tbody>
-                        <tr><th data-i18n="see.device.part">Your devices</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.device.can">Everything you back up, and your phrase only when you type it. A storage node paired from your computer holds no key and sees none of it.</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.device.cannot">Another member's files</span></td></tr>
-                        <tr><th data-i18n="see.servers.part">Other members' storage servers</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.servers.can">Encrypted pieces, their sizes, your member key, when you store</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.servers.cannot">File names, folders or contents; change a piece without it being noticed</span></td></tr>
-                        <tr><th data-i18n="see.hub.part">A hub</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.hub.can">Device keys, IP addresses, which devices are online, sizes and timing</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.hub.cannot">Your files, their names, or any key that opens them</span></td></tr>
-                        <tr><th data-i18n="see.maint.part">The maintainer</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.maint.can">The public list of members and storage servers, and the signature that admits them</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.maint.cannot">Read your data, or delete anything within the grace period</span></td></tr>
-                    </tbody>
-                </table>
-            </div>
-            <p class="center muted" data-i18n="see.links">The full story: the <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md">privacy policy</a> and the <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/security.md">security model</a>.</p>
-        </div>
-    </section>
-
-    <section class="band alt" id="compare">
-        <div class="container">
-            <div class="section-title">
-                <h2 data-i18n="cmp.title">Compared with the usual ways</h2>
-                <p data-i18n="cmp.subtitle">Each has its place. This is where RedundaNet differs.</p>
-            </div>
-            <div class="table-wrap">
-                <table class="cmp">
-                    <thead>
-                        <tr><th></th><th data-i18n="cmp.col.holds">Who holds your files</th><th data-i18n="cmp.col.pay">What it costs</th><th data-i18n="cmp.col.tests">Restore tests</th><th data-i18n="cmp.col.stops">If the provider stops</th></tr>
-                    </thead>
-                    <tbody>
-                        <tr><th data-i18n="cmp.cloud.name">A cloud backup service (Backblaze and the like)</th><td data-i18n="cmp.cloud.holds">A company</td><td data-i18n="cmp.cloud.pay">A subscription</td><td data-i18n="cmp.cloud.tests">Up to you</td><td data-i18n="cmp.cloud.stops">You move your data elsewhere</td></tr>
-                        <tr><th data-i18n="cmp.tool.name">A backup tool and cloud storage (restic, Borg or Kopia with a bucket)</th><td data-i18n="cmp.tool.holds">A storage company, encrypted by your tool</td><td data-i18n="cmp.tool.pay">A storage bill, and your time to set it up</td><td data-i18n="cmp.tool.tests">You script them</td><td data-i18n="cmp.tool.stops">You move your data elsewhere</td></tr>
-                        <tr><th data-i18n="cmp.friend.name">A disk at a friend's house</th><td data-i18n="cmp.friend.holds">Your friend</td><td data-i18n="cmp.friend.pay">A favour</td><td data-i18n="cmp.friend.tests">By hand</td><td data-i18n="cmp.friend.stops">You fetch your disk</td></tr>
-                        <tr><th data-i18n="cmp.sync.name">Sync (Dropbox, Syncthing and the like)</th><td data-i18n="cmp.sync.holds">A company, or your own devices</td><td data-i18n="cmp.sync.pay">A subscription, or nothing</td><td data-i18n="cmp.sync.tests">Not a backup: a deletion reaches every copy</td><td data-i18n="cmp.sync.stops">You move your files elsewhere</td></tr>
-                        <tr class="us"><th>RedundaNet</th><td data-i18n="cmp.rn.holds">Members, encrypted on your device</td><td data-i18n="cmp.rn.pay">The disk you contribute</td><td data-i18n="cmp.rn.tests">Every week, by itself</td><td data-i18n="cmp.rn.stops">Open source: any group can run its own network</td></tr>
-                    </tbody>
-                </table>
+                <a class="card" href="/s3.html">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
+                    <h3 data-i18n="s3.title">It speaks S3, with no gateway</h3>
+                    <p data-i18n="s3.subtitle">restic, rclone and other S3 tools store straight into the network</p>
+                    <span class="more" data-i18n="deeper.more">Read more &#8594;</span>
+                </a>
+                <a class="card" href="/kubernetes.html">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg></div>
+                    <h3 data-i18n="k8s.title">It backs up Kubernetes</h3>
+                    <p data-i18n="k8s.subtitle">Lose a namespace or the whole cluster, and get it back with its volumes</p>
+                    <span class="more" data-i18n="deeper.more">Read more &#8594;</span>
+                </a>
+                <a class="card" href="/how-it-works.html#scale">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
+                    <h3 data-i18n="many.title">How the network scales</h3>
+                    <p data-i18n="many.subtitle">Redundancy, hubs and signers can all be increased</p>
+                    <span class="more" data-i18n="deeper.more">Read more &#8594;</span>
+                </a>
+                <a class="card" href="/security.html">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
+                    <h3 data-i18n="see.title">What each part can see</h3>
+                    <p data-i18n="deeper.see">Your devices, other members' servers, a hub and the maintainer: what each one sees, and what its holder can do if it is taken.</p>
+                    <span class="more" data-i18n="deeper.more">Read more &#8594;</span>
+                </a>
+                <a class="card" href="/compare.html">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M5 7l-3 7a3.5 3.5 0 0 0 6 0zM19 7l-3 7a3.5 3.5 0 0 0 6 0z"/></svg></div>
+                    <h3 data-i18n="cmp.title">Compared with the usual ways</h3>
+                    <p data-i18n="cmp.subtitle">Each has its place. This is where RedundaNet differs.</p>
+                    <span class="more" data-i18n="deeper.more">Read more &#8594;</span>
+                </a>
+                <a class="card" href="/how-it-works.html#built">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg></div>
+                    <h3 data-i18n="built.title">How it is built</h3>
+                    <p data-i18n="deeper.built">Tested on every change, rebuilt byte for byte, and designed in documents anyone can read.</p>
+                    <span class="more" data-i18n="deeper.more">Read more &#8594;</span>
+                </a>
             </div>
         </div>
     </section>
@@ -1116,9 +265,12 @@ helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
                 <p data-i18n="lim.subtitle">What to know before you join</p>
             </div>
             <ul class="limits">
+                <li data-i18n="lim.engine">The storage engine first shipped in November 2026. Keep it as a second copy of your files, not the only one.</li>
+                <li data-i18n="lim.audit">No independent security audit has been done yet.</li>
                 <li data-i18n="lim.disk">Giving disk takes a machine that stays on, with a spare disk.</li>
                 <li data-i18n="lim.github">Joining takes a GitHub account, and your member name and key are public.</li>
                 <li data-i18n="lim.phrase">Lose your phrase and your data is gone for good: there is no back door, for anyone.</li>
+                <li data-i18n="lim.stolen">A stolen device that holds your key can be shut out of the network, but the key itself cannot be changed: if it was copied, only a new identity ends that. Encrypt the disk of every device that holds it.</li>
             </ul>
         </div>
     </section>
@@ -1126,6 +278,7 @@ helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
     <section class="band alt" id="trust">
         <div class="container trust">
             <div class="card">
+                <h2 class="sr-only" data-i18n="maker.title">Who is behind it</h2>
                 <h3 data-i18n="cont.title">If we disappear</h3>
                 <p data-i18n="cont.body">RedundaNet is GPL-3.0. The program, the protocol and the network's signed files are public, and every release can be rebuilt from its source and checked byte for byte. Your data is on members' machines, not on ours, and a group can run its own hub and its own membership with the same program.</p>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/COMMUNITY.md#running-your-own-network" data-i18n="cont.link">How a community runs its own network</a>
@@ -1134,15 +287,22 @@ helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
                 <img src="img/maintainer.png" alt="Alessandro De Filippo" width="96" height="96">
                 <div>
                     <h3 data-i18n="maker.title">Who is behind it</h3>
-                    <p data-i18n="maker.body">RedundaNet is designed and maintained by Alessandro De Filippo. Parts of the code are written with AI assistance; every change is reviewed by the maintainer, tested on Linux, macOS and Windows, and proven on the live network before it is released.</p>
-                    <p class="talks"><span data-i18n="maker.talks">Talks:</span> <a href="redundanet3" data-i18n="maker.design">The design of RedundaNet 3</a></p>
+                    <p data-i18n="maker.body">RedundaNet is designed and maintained by Alessandro De Filippo. Parts of the code are written with AI assistance; every change is reviewed by the maintainer and tested on Linux, macOS and Windows, and a release is built only from a commit that passed. Each device takes a new release on probation, and goes back to the one before by itself if it fails.</p>
+                    <div class="talks">
+                        <strong data-i18n="maker.talks">Talks:</strong>
+                        <ul>
+                            <li><a href="https://fosdem.org/2027/schedule/event/fosdem-2027-10776-trust-your-friends-not-their-disks-inside-a-community-storage-network/" data-i18n="maker.fosdem">FOSDEM 2027, Brussels, 31 January: Trust your friends, not their disks</a></li>
+                            <li><a href="/overcode26" data-i18n="maker.overcode">Overcode 2026 (in Italian)</a></li>
+                            <li><a href="/redundanet3" data-i18n="maker.design">The design of RedundaNet 3</a></li>
+                        </ul>
+                    </div>
                     <p><a href="https://github.com/adefilippo83">@adefilippo83</a></p>
                 </div>
             </div>
         </div>
     </section>
 
-    <section class="join-process" id="join">
+    <section class="band" id="join">
         <div class="container">
             <div class="section-title">
                 <h2 data-i18n="joinp.title">Join in three steps</h2>
@@ -1152,97 +312,64 @@ helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
             <div class="join-steps">
                 <div class="join-step">
                     <div class="join-step-header">
-                        <div class="join-step-number">1</div>
-                        <h4 data-i18n="joinp.s1.title">Install and create your identity</h4>
+                        <div class="join-step-number" aria-hidden="true">1</div>
+                        <h3 data-i18n="joinp.s1.title">Install and create your identity</h3>
                     </div>
                     <p data-i18n="joinp.s1.desc">One line installs the agent on your laptop and opens its page; the page creates your identity and links to the join form filled in. The phrase is shown once; write it down. The network is built in: nothing to paste.</p>
-                    <pre><code># macOS and Linux
-curl -fsSL https://redundanet.com/<wbr>install.sh | sh
-
-# Windows, in PowerShell
-irm https://redundanet.com/<wbr>install.ps1 | iex</code></pre>
+                    <p class="os" data-i18n="ig.step.install.unix">macOS or Linux, in a terminal:</p>
+                    <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/<wbr>install.sh | sh</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                    <p class="os" data-i18n="ig.step.install.win">Windows, in PowerShell opened as administrator:</p>
+                    <div class="cmd"><pre><code>irm https://redundanet.com/<wbr>install.ps1 | iex</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
                 </div>
 
                 <div class="join-step">
                     <div class="join-step-header">
-                        <div class="join-step-number">2</div>
-                        <h4 data-i18n="joinp.s2.title">Prepare a storage node, if you contribute disk</h4>
+                        <div class="join-step-number" aria-hidden="true">2</div>
+                        <h3 data-i18n="joinp.s2.title">Prepare a storage node, if you contribute disk</h3>
                     </div>
                     <p data-i18n="joinp.s2.desc">A Linux machine or a Raspberry Pi with a disk to share. One line on it and one step on your computer pair the two, and the node holds no key to your backups.</p>
-                    <a href="installation.html#node" class="btn btn-secondary" data-i18n="joinp.s2.btn">Storage node setup &#8594;</a>
+                    <a href="/installation.html#node" class="btn btn-secondary" data-i18n="joinp.s2.btn">Storage node setup &#8594;</a>
                 </div>
 
                 <div class="join-step">
                     <div class="join-step-header">
-                        <div class="join-step-number">3</div>
-                        <h4 data-i18n="joinp.s3.title">Send the join request</h4>
+                        <div class="join-step-number" aria-hidden="true">3</div>
+                        <h3 data-i18n="joinp.s3.title">Send the join request</h3>
                     </div>
                     <p data-i18n="joinp.s3.desc">The form opens a public request on GitHub. It is checked automatically, the maintainer signs the new member list offline, and within minutes every device on the network knows yours.</p>
-                    <a href="join.html" class="btn btn-primary" data-i18n="joinp.s3.btn">Join form &#8594;</a>
+                    <a href="/join.html" class="btn btn-primary" data-i18n="joinp.s3.btn">Join form &#8594;</a>
                 </div>
             </div>
         </div>
     </section>
-
-    <section class="info" id="more">
-        <div class="container">
-            <div class="section-title">
-                <h2 data-i18n="info.title">Status, privacy and the rest</h2>
-                <p data-i18n="info.subtitle">Where to look while the network runs</p>
-            </div>
-            <div class="info-grid">
-                <div class="info-item">
-                    <h4><svg class="ico" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg> <span data-i18n="info.status.title">Public status page</span></h4>
-                    <p data-i18n="info.status.desc">Members, devices, grid health, repair, and per member the day of the last backup and the restore-test streak. No IP addresses.</p>
-                    <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="info.status.btn">Open the status page &#8594;</a>
-                </div>
-                <div class="info-item">
-                    <h4><svg class="ico" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> <span data-i18n="info.privacy.title">Privacy</span></h4>
-                    <p data-i18n="info.privacy.desc">The project collects nothing: no accounts, no analytics, no telemetry. This site stores only your language choice in your browser. The policy lists exactly what the software sends, and to whom.</p>
-                    <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" class="btn btn-secondary" data-i18n="info.privacy.btn">Read the privacy policy &#8594;</a>
-                </div>
-                <div class="info-item">
-                    <h4><svg class="ico" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3M14 9l2 2"/></svg> <span data-i18n="info.signing.title">Code signing</span></h4>
-                    <p data-i18n="info.signing.desc">Windows signing through SignPath and macOS notarization are set up in the release workflow but not active yet: every binary released so far is unsigned, and the signed release index is the way to verify a download on every platform. Linux binaries are never code-signed; the index covers them.</p>
-                    <a href="https://github.com/adefilippo83/redundanet#code-signing-policy" data-i18n="info.signing.link">The code signing policy</a>
-                </div>
-                <div class="info-item">
-                    <h4><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9M10 13h4"/></svg> <span data-i18n="info.legacy.title">RedundaNet 2, the legacy product</span></h4>
-                    <p data-i18n="info.legacy.desc">The previous grid (Python CLI, Docker Compose, tinc VPN, Tahoe-LAFS) ended on 13 November 2026. Former members move to RedundaNet 3 and retire the old stack on their nodes with the migration guide.</p>
-                    <p class="info-more"><a href="legacy.html" data-i18n="info.legacy.pageLink">About RedundaNet 2</a></p>
-                </div>
-                <div class="info-item">
-                    <h4><svg class="ico" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/></svg> <span data-i18n="info.docs.title">Documentation</span></h4>
-                    <p data-i18n="info.docs.desc">Install, join, backups, the S3 interface, Kubernetes, configuration, operators, security, architecture, every command and the FAQ, as Markdown in the repository.</p>
-                    <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" class="btn btn-secondary" data-i18n="info.docs.btn">Docs index &#8594;</a>
-                </div>
-                <div class="info-item">
-                    <h4><svg class="ico" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg> <span data-i18n="info.source.title">Source</span></h4>
-                    <p data-i18n="info.source.desc">GPL-3.0, on GitHub. The agent is a Go module under <code>agent/</code>. Releases are built only from tags on main, and the maintainer reviews every change.</p>
-                    <a href="https://github.com/adefilippo83/redundanet" class="btn btn-secondary" data-i18n="info.source.btn">View the source &#8594;</a>
-                </div>
-            </div>
-        </div>
-    </section>
+    </main>
 
     <footer>
         <div class="container">
             <div class="footer-links">
-                <a href="download.html" data-i18n="footer.download">Download</a>
-                <a href="installation.html" data-i18n="footer.install">Install</a>
-                <a href="join.html" data-i18n="footer.join">Join</a>
-                <a href="legacy.html" data-i18n="footer.legacy">RedundaNet 2</a>
-                <a href="news/" data-i18n="footer.news">News</a>
+                <a href="/download.html" data-i18n="footer.download">Download</a>
+                <a href="/installation.html" data-i18n="footer.install">Install</a>
+                <a href="/join.html" data-i18n="footer.join">Join</a>
+                <a href="/how-it-works.html" data-i18n="nav.how">How it works</a>
+                <a href="/s3.html">S3</a>
+                <a href="/kubernetes.html">Kubernetes</a>
+                <a href="/security.html" data-i18n="footer.security">Security</a>
+                <a href="/compare.html" data-i18n="footer.compare">Compare</a>
+                <a href="/news/" data-i18n="footer.news">News</a>
+                <a href="/news/feed.xml">RSS</a>
                 <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
                 <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
                 <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="footer.releases">Releases</a>
+                <a href="https://github.com/adefilippo83/redundanet/discussions" data-i18n="footer.discuss">Questions</a>
                 <a href="https://github.com/adefilippo83/redundanet/issues" data-i18n="footer.issues">Issues</a>
+                <a href="/legacy.html" data-i18n="footer.legacy">RedundaNet 2</a>
             </div>
             <p class="footer-copy" data-i18n="footer.copy">
                 RedundaNet is open source software licensed under GPL-3.0.
             </p>
+            <p class="footer-copy" data-i18n="footer.hosted">This site sets no cookies and counts no visits. It is served by GitHub Pages, which sees the address you come from.</p>
         </div>
     </footer>
 
@@ -1263,6 +390,7 @@ irm https://redundanet.com/<wbr>install.ps1 | iex</code></pre>
         show();
     })();
     </script>
+    <script src="/site.js" defer></script>
     <script src="/i18n/i18n.js"></script>
 </body>
 </html>
