@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en" data-i18n-title="secp.meta">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Security and privacy of RedundaNet</title>
+    <meta name="description" content="What each part of RedundaNet can see, what whoever takes a device, a storage server, a hub or a signing key can do, and how to report a vulnerability in private.">
+    <link rel="canonical" href="https://redundanet.com/security.html">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://redundanet.com/security.html">
+    <meta property="og:title" content="Security and privacy of RedundaNet">
+    <meta property="og:description" content="What each part of RedundaNet can see, what whoever takes a device, a storage server, a hub or a signing key can do, and how to report a vulnerability in private.">
+    <link rel="alternate" type="application/rss+xml" title="RedundaNet news" href="/news/feed.xml">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta property="og:image" content="https://redundanet.com/img/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>document.documentElement.className += " js";</script>
+    <link rel="stylesheet" href="/site.css">
+</head>
+<body class="wide">
+    <a class="skip" href="#main" data-i18n="nav.skip">Skip to the content</a>
+    <nav class="site-nav">
+        <div class="nav-inner">
+            <a href="/" class="logo">
+                <span class="logo-icon" aria-hidden="true">R</span>
+                RedundaNet
+            </a>
+            <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                <span class="sr-only" data-i18n="nav.menu">Menu</span>
+            </button>
+            <ul class="nav-links" id="nav-links">
+                <li><a href="/how-it-works.html" data-i18n="nav.how">How it works</a></li>
+                <li><a href="/installation.html" data-i18n="nav.install">Install</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="nav.docs">Docs</a></li>
+                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+                <li><a href="/news/" data-i18n="nav.news">News</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg><span class="sr-only" data-i18n="nav.source">Source</span></a></li>
+            </ul>
+            <span data-lang-switcher class="lang-switcher"></span>
+        </div>
+    </nav>
+
+    <main id="main">
+    <section class="page-hero">
+        <div class="container">
+            <h1 data-i18n="secp.title">Security and privacy</h1>
+            <p data-i18n="secp.subtitle">What each part of the network can see, and what its holder can do when one is taken</p>
+        </div>
+    </section>
+
+    <section class="band alt" id="see">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="see.title">What each part can see</h2>
+                <p data-i18n="see.subtitle">The privacy policy lists every byte; this is the short version</p>
+            </div>
+            <div class="table-wrap">
+                <table class="see">
+                    <caption class="sr-only" data-i18n="see.title">What each part can see</caption>
+                    <thead>
+                        <tr><td></td><th scope="col" data-i18n="see.col.can">Can see</th><th scope="col" data-i18n="see.col.cannot">Cannot see or do</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><th scope="row" data-i18n="see.device.part">Your devices</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.device.can">Everything you back up, and your phrase only when you type it. A storage node paired from your computer holds no key and sees none of it.</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.device.cannot">Another member's files</span></td></tr>
+                        <tr><th scope="row" data-i18n="see.servers.part">Other members' storage servers</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.servers.can">Encrypted pieces, their sizes, your member key, when you store</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.servers.cannot">File names, folders or contents; change a piece without it being noticed</span></td></tr>
+                        <tr><th scope="row" data-i18n="see.hub.part">A hub</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.hub.can">Device keys, IP addresses, which devices are online, sizes and timing</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.hub.cannot">Your files, their names, or any key that opens them</span></td></tr>
+                        <tr><th scope="row" data-i18n="see.maint.part">The maintainer</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.maint.can">The public list of members and storage servers, and the signature that admits them</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.maint.cannot">Read your data, or delete anything within the grace period</span></td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <section class="band" id="taken">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="taken.title">If something is taken</h2>
+                <p data-i18n="taken.subtitle">What whoever holds it can do, and what stops them</p>
+            </div>
+            <div class="grid-2">
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg></div>
+                    <h3 data-i18n="taken.device.title">A device of yours</h3>
+                    <p data-i18n="taken.device.desc">Until you revoke it, its holder reads everything your devices can read, and writes and deletes as that device. You revoke it from another device with your twelve words, and within seconds storage servers and hubs refuse it; what it deleted stays recoverable for 30 days. Your key itself is never changed: if it may have been copied, only a new identity ends that. So encrypt the disk of every device that holds the key. A storage node paired without the key holds nothing to read.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div>
+                    <h3 data-i18n="taken.server.title">A storage server</h3>
+                    <p data-i18n="taken.server.desc">It holds encrypted pieces. Whoever runs it can lose them or keep them back, and can neither read them nor change one unnoticed: every piece is checked against signed hashes, and what is missing is rebuilt on other servers from the pieces that remain.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.5 6h7M7.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"/></svg></div>
+                    <h3 data-i18n="taken.hub.title">A hub</h3>
+                    <p data-i18n="taken.hub.desc">It can delay or drop traffic and show a false status page. It cannot read a file, admit a member, forge a release or delete anything: it holds no key but its own.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M16 7l3 3M13 10l2 2"/></svg></div>
+                    <h3 data-i18n="taken.operator.title">The key that signs the member list</h3>
+                    <p data-i18n="taken.operator.desc">Whoever steals it can sign a member list, so they could admit a member or change allocations. They cannot install a program on your device or read your data. A network can ask for several signatures, so that one stolen key signs nothing alone; the live network has one key today.</p>
+                </div>
+            </div>
+            <p class="center muted" data-i18n="see.links">The full story: the <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md">privacy policy</a> and the <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/security.md">security model</a>.</p>
+        </div>
+    </section>
+
+    <section class="band alt" id="report">
+        <div class="container">
+            <div class="info-grid">
+                <div class="info-item">
+                    <h2 class="sr-only" data-i18n="secp.more">Reporting, privacy and status</h2>
+                    <h3><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="M12 8v5M12 16h.01"/></svg> <span data-i18n="report.title">Report a vulnerability</span></h3>
+                    <p data-i18n="report.desc">Found a way around any of this? Report it in private, through the repository's vulnerability form, and not in a public issue. Only you and the maintainer see the report.</p>
+                    <a href="https://github.com/adefilippo83/redundanet/security/advisories/new" class="btn btn-primary" data-i18n="report.btn">Report in private &#8594;</a>
+                </div>
+                <div class="info-item">
+                    <h3><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> <span data-i18n="info.privacy.title">Privacy</span></h3>
+                    <p data-i18n="info.privacy.desc">The project collects nothing: no accounts, no analytics, no telemetry. This site stores only your language choice in your browser, serves its own fonts, and is hosted on GitHub Pages, which sees the address you come from. The policy lists exactly what the software sends, and to whom.</p>
+                    <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" class="btn btn-secondary" data-i18n="info.privacy.btn">Read the privacy policy &#8594;</a>
+                </div>
+                <div class="info-item">
+                    <h3><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg> <span data-i18n="info.status.title">Public status page</span></h3>
+                    <p data-i18n="info.status.desc">Members, devices, grid health, repair, and per member the day of the last backup and the restore-test streak. No IP addresses.</p>
+                    <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="info.status.btn">Open the status page &#8594;</a>
+                </div>
+            </div>
+        </div>
+    </section>
+    </main>
+
+    <footer>
+        <div class="container">
+            <div class="footer-links">
+                <a href="/download.html" data-i18n="footer.download">Download</a>
+                <a href="/installation.html" data-i18n="footer.install">Install</a>
+                <a href="/join.html" data-i18n="footer.join">Join</a>
+                <a href="/how-it-works.html" data-i18n="nav.how">How it works</a>
+                <a href="/s3.html">S3</a>
+                <a href="/kubernetes.html">Kubernetes</a>
+                <a href="/security.html" data-i18n="footer.security">Security</a>
+                <a href="/compare.html" data-i18n="footer.compare">Compare</a>
+                <a href="/news/" data-i18n="footer.news">News</a>
+                <a href="/news/feed.xml">RSS</a>
+                <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
+                <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
+                <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="footer.releases">Releases</a>
+                <a href="https://github.com/adefilippo83/redundanet/discussions" data-i18n="footer.discuss">Questions</a>
+                <a href="https://github.com/adefilippo83/redundanet/issues" data-i18n="footer.issues">Issues</a>
+                <a href="/legacy.html" data-i18n="footer.legacy">RedundaNet 2</a>
+            </div>
+            <p class="footer-copy" data-i18n="footer.copy">
+                RedundaNet is open source software licensed under GPL-3.0.
+            </p>
+            <p class="footer-copy" data-i18n="footer.hosted">This site sets no cookies and counts no visits. It is served by GitHub Pages, which sees the address you come from.</p>
+        </div>
+    </footer>
+
+    <script src="/site.js" defer></script>
+    <script src="/i18n/i18n.js"></script>
+</body>
+</html>

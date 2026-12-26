@@ -29,7 +29,7 @@ curl -fsSL https://redundanet.com/install.sh | sh
 
 On a machine without `curl` (a minimal Debian has only `wget`), `wget -qO- https://redundanet.com/install.sh | sh` does the same, and the script then downloads with `wget` too. The script runs the downloaded binary once before it installs it. On a machine whose temporary directory does not allow that (a `/tmp` mounted `noexec`, as hardened systems have it) it says so and unpacks under the data directory instead, or under `/var/lib` for a storage node.
 
-In PowerShell on Windows (Windows PowerShell 5.1, which every Windows 10 and 11 has, or PowerShell 7):
+On Windows, in PowerShell opened as administrator (right-click PowerShell and choose "Run as administrator"; Windows PowerShell 5.1, which every Windows 10 and 11 has, or PowerShell 7):
 
 ```powershell
 irm https://redundanet.com/install.ps1 | iex
@@ -181,7 +181,7 @@ The one line above joins the community network, which is built into the agent. T
 curl -fsSL https://redundanet.com/install.sh | sh -s -- --invite rn3:inv:...
 ```
 
-On Windows, in PowerShell:
+On Windows, in PowerShell opened as administrator:
 
 ```
 $env:REDUNDANET_INVITE = "rn3:inv:..."; irm https://redundanet.com/install.ps1 | iex
@@ -215,7 +215,7 @@ Add `--storage` if the new device will contribute disk and back up nothing of it
 
 ## Windows
 
-The Windows build passes the test suite but has not run on the live network yet. The one line above, in PowerShell, needs no administrator rights: the binary goes to `%AppData%\redundanet\bin\redundanet.exe`, that folder is added to your user PATH (terminals opened from then on find `redundanet`; the one you ran it in is told too), the service is a logon task that restarts on failure, and the page opens. The data directory is `%AppData%\redundanet`.
+The Windows build passes the test suite and has had a short trial on the live network, as a client. The one line above is run in PowerShell opened as administrator (right-click PowerShell and choose "Run as administrator"): it does not work in a window without those rights. The binary goes to `%AppData%\redundanet\bin\redundanet.exe`, that folder is added to your user PATH (terminals opened from then on find `redundanet`; the one you ran it in is told too), the service is a logon task that restarts on failure, and the page opens. The data directory is `%AppData%\redundanet`.
 
 By hand instead: take `redundanet-<version>-windows-amd64.zip` from the newest release on the [download page](https://redundanet.com/download.html) and check its sha256 as described there; the binary inside is `redundanet-<version>-windows-amd64\redundanet.exe`. Put it at `%AppData%\redundanet\bin\redundanet.exe`, where the agent can replace it when it updates itself, add that folder to your PATH, open a terminal and run `redundanet version`. Then:
 

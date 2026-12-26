@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en" data-i18n-title="howp.meta">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>How RedundaNet works</title>
+    <meta name="description" content="How RedundaNet works: files encrypted on your device and split into pieces on other members' machines, a signed member list, hubs to meet through, and how the network scales, is tested and is released.">
+    <link rel="canonical" href="https://redundanet.com/how-it-works.html">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://redundanet.com/how-it-works.html">
+    <meta property="og:title" content="How RedundaNet works">
+    <meta property="og:description" content="How RedundaNet works: files encrypted on your device and split into pieces on other members' machines, a signed member list, hubs to meet through, and how the network scales, is tested and is released.">
+    <link rel="alternate" type="application/rss+xml" title="RedundaNet news" href="/news/feed.xml">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta property="og:image" content="https://redundanet.com/img/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>document.documentElement.className += " js";</script>
+    <link rel="stylesheet" href="/site.css">
+</head>
+<body class="wide">
+    <a class="skip" href="#main" data-i18n="nav.skip">Skip to the content</a>
+    <nav class="site-nav">
+        <div class="nav-inner">
+            <a href="/" class="logo">
+                <span class="logo-icon" aria-hidden="true">R</span>
+                RedundaNet
+            </a>
+            <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                <span class="sr-only" data-i18n="nav.menu">Menu</span>
+            </button>
+            <ul class="nav-links" id="nav-links">
+                <li><a href="/how-it-works.html" data-i18n="nav.how">How it works</a></li>
+                <li><a href="/installation.html" data-i18n="nav.install">Install</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="nav.docs">Docs</a></li>
+                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+                <li><a href="/news/" data-i18n="nav.news">News</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg><span class="sr-only" data-i18n="nav.source">Source</span></a></li>
+            </ul>
+            <span data-lang-switcher class="lang-switcher"></span>
+        </div>
+    </nav>
+
+    <main id="main">
+    <section class="page-hero">
+        <div class="container">
+            <h1 data-i18n="how.title">How it works</h1>
+            <p data-i18n="howp.subtitle">From a folder on your computer to pieces on other members' machines, and what keeps them there.</p>
+        </div>
+    </section>
+
+    <section class="band alt" id="flow">
+        <div class="container">
+            <div class="data-flow">
+                <h2 data-i18n="how.flow.title">A backup, from your folder to the grid</h2>
+                <p class="sr-only" data-i18n="how.flow.alt">A folder is scanned every day, encrypted on your device and split into pieces. Each piece goes to the storage server of a different member.</p>
+                <div class="flow-diagram" aria-hidden="true">
+                    <div class="flow-row">
+                        <div class="flow-box">
+                            <b data-i18n="how.flow.file">Your folder</b>
+                            <p data-i18n="how.flow.fileDesc">Scanned daily</p>
+                        </div>
+                        <span class="flow-arrow">&#8594;</span>
+                        <div class="flow-box highlight">
+                            <b data-i18n="how.flow.encrypt">Encrypt</b>
+                            <p data-i18n="how.flow.encryptDesc">On your device</p>
+                        </div>
+                        <span class="flow-arrow">&#8594;</span>
+                        <div class="flow-box highlight">
+                            <b data-i18n="how.flow.split">Split</b>
+                            <p data-i18n="how.flow.splitDesc">Erasure coding</p>
+                        </div>
+                    </div>
+                    <div class="flow-row">
+                        <span class="flow-arrow">&#8595;</span>
+                    </div>
+                    <div class="flow-row">
+                        <div class="flow-nodes">
+                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 1<br><span data-i18n="how.flow.member">Member</span> A</div>
+                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 2<br><span data-i18n="how.flow.member">Member</span> B</div>
+                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 3<br><span data-i18n="how.flow.member">Member</span> C</div>
+                            <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 4<br><span data-i18n="how.flow.member">Member</span> D</div>
+                        </div>
+                    </div>
+                </div>
+                <p class="flow-note" data-i18n="how.flow.note"><strong>Only some of the pieces are needed to rebuild a file</strong>; how many is a setting of each network. Storage servers hold ciphertext only; file names and folder structure are inside encrypted objects too.</p>
+            </div>
+        </div>
+    </section>
+
+    <section class="band" id="hood">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="how.hood">Under the hood</h2>
+            </div>
+            <div class="process-steps">
+                <div class="card">
+                    <h3 data-i18n="how.step1.title">Identity from a 12-word phrase</h3>
+                    <p data-i18n="how.step1.desc">The twelve words are shown once. Your member key comes from them, and each of your devices gets a certificate signed with it, so a lost device can be shut out without changing the words.</p>
+                </div>
+                <div class="card">
+                    <h3 data-i18n="how.step2.title">A signed member list</h3>
+                    <p data-i18n="how.step2.desc">Who is a member and which machines store is a public list, signed offline by the network's maintainers: as many of them as the network asks for. Every device fetches it and applies a newer one only with those signatures.</p>
+                </div>
+                <div class="card">
+                    <h3 data-i18n="how.step3.title">Hubs to meet through</h3>
+                    <p data-i18n="how.step3.desc">Devices reach the network's hubs with outgoing connections only. They connect to each other directly when they can, and through a hub's relay when they cannot. Nothing to open on your router.</p>
+                </div>
+                <div class="card">
+                    <h3 data-i18n="how.step4.title">Every connection authenticated</h3>
+                    <p data-i18n="how.step4.desc">Devices prove who they are to each other with their own keys, and everything between them is encrypted in transit, on top of the encryption of the files themselves.</p>
+                </div>
+                <div class="card">
+                    <h3 data-i18n="how.step5.title">Self-update with probation and rollback</h3>
+                    <p data-i18n="how.step5.desc">The agent looks for new releases by itself and takes one only with the signatures its own source asks for. It runs the new version on probation, keeps the old one, and goes back to it by itself if the new one does not connect.</p>
+                </div>
+            </div>
+            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/architecture.md" data-i18n="how.archLink">The architecture, in detail</a></p>
+        </div>
+    </section>
+
+    <section class="band alt" id="scale">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="many.title">How the network scales</h2>
+                <p data-i18n="many.subtitle">Redundancy, hubs and signers can all be increased</p>
+            </div>
+            <div class="grid-2">
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
+                    <h3 data-i18n="many.code.title">Any k of n pieces</h3>
+                    <p data-i18n="many.code.desc">How many pieces a file is split into, and how many rebuild it, is a choice of each network, written in its signed member list. On the live network today any 2 of 4 pieces rebuild a file, so 2 of the 4 machines that hold them can be lost at once. With 3 of 10, for example, seven of the ten machines can be lost, at the price of more disk for each gigabyte backed up. When the numbers change, every device converts its own data by itself.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.5 6h7M7.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"/></svg></div>
+                    <h3 data-i18n="many.hubs.title">Several hubs</h3>
+                    <p data-i18n="many.hubs.desc">A hub helps devices find each other and relays for those that cannot connect directly. It never holds your files or a key to them. The member list can name several: every device keeps a channel to each, and when one is down they meet through another. The live network has one today.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M5 16c2-5 3.5-9 5-9s1.5 7 3 7 1.5-4 3-4 2 3 3 6"/></svg></div>
+                    <h3 data-i18n="many.sign.title">Several maintainers, one quorum</h3>
+                    <p data-i18n="many.sign.desc">The member list and the release index are signed offline, and each can ask for several signatures: two of three maintainers, or any number. For the member list the number is in the list, and a revision cannot lower it for itself. For releases the keys and the number are in the program's source. A device applies nothing that carries fewer. The live network has one key for each today.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+                    <h3 data-i18n="many.lock.title">A retention lock</h3>
+                    <p data-i18n="many.lock.desc">A network can set a lock of 30 to 365 days. For that long no storage server drops anything, whoever asks: not a deleted file, not the data of a member who was removed. The lock is raised at once, and lowered only after the days in force have run. The live network sets none today.</p>
+                </div>
+            </div>
+            <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/configuration.md" data-i18n="many.link">Where a network sets them</a></p>
+        </div>
+    </section>
+
+    <section class="band" id="built">
+        <div class="container">
+            <div class="section-title">
+                <h2 data-i18n="built.title">How it is built</h2>
+                <p data-i18n="built.subtitle">The evidence is in the repository</p>
+            </div>
+            <div class="grid-2">
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3M7.5 15h9"/></svg></div>
+                    <h3 data-i18n="built.tests.title">Tested on every change</h3>
+                    <p data-i18n="built.tests.desc">More than 900 tests run on Linux, macOS and Windows with a race detector, and the 32-bit ARM build is tested under emulation. A release is built only from a commit that passed.</p>
+                    <p><a href="https://github.com/adefilippo83/redundanet/actions/workflows/agent.yml" data-i18n="built.tests.link">The test runs</a></p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M20 20v-6h-6"/><path d="M20 10a8 8 0 0 0-14.5-3.5L4 10M4 14a8 8 0 0 0 14.5 3.5L20 14"/></svg></div>
+                    <h3 data-i18n="built.rebuild.title">Releases you can rebuild</h3>
+                    <p data-i18n="built.rebuild.desc">A release build is one script. The maintainer builds every release again from its tag and signs it only if each binary comes out the same, byte for byte. So can you.</p>
+                    <p><a href="https://github.com/adefilippo83/redundanet/blob/main/releases/README.md" data-i18n="built.rebuild.link">How a release is signed</a></p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h7"/></svg></div>
+                    <h3 data-i18n="built.rfc.title">Designed in the open</h3>
+                    <p data-i18n="built.rfc.desc">Every large decision has a design document: what was chosen, what was tried on the way and what is not built, from a measured prototype to the S3 interface and Kubernetes.</p>
+                    <p><a href="https://github.com/adefilippo83/redundanet/blob/main/rfcs/README.md" data-i18n="built.rfc.link">The design documents (RFCs)</a></p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="m9 14 2 2 4-4"/></svg></div>
+                    <h3 data-i18n="built.signed.title">Statements you can check</h3>
+                    <p data-i18n="built.signed.desc">For a hub that keeps them, a device signs a statement of each backup run and each restore test, and a storage server of what it holds and checks. One command checks such a hub's monthly report with nothing but the file and the keys you trust. The community's hub keeps none today.</p>
+                    <p><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/cli.md#checking-an-evidence-report" data-i18n="built.signed.link">Checking a report</a></p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="band alt" id="docs">
+        <div class="container">
+            <div class="info-grid">
+                <div class="info-item">
+                    <h3><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5"/></svg> <span data-i18n="info.docs.title">Documentation</span></h3>
+                    <p data-i18n="info.docs.desc">Install, join, backups, the S3 interface, Kubernetes, configuration, operators, security, architecture, every command and the FAQ, as Markdown in the repository.</p>
+                    <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" class="btn btn-secondary" data-i18n="info.docs.btn">Docs index &#8594;</a>
+                </div>
+                <div class="info-item">
+                    <h3><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg> <span data-i18n="info.source.title">Source</span></h3>
+                    <p data-i18n="info.source.desc">GPL-3.0, on GitHub. The agent is a Go module under <code>agent/</code>. Releases are built only from tags on main, and the maintainer reviews every change.</p>
+                    <a href="https://github.com/adefilippo83/redundanet" class="btn btn-secondary" data-i18n="info.source.btn">View the source &#8594;</a>
+                </div>
+            </div>
+        </div>
+    </section>
+    </main>
+
+    <footer>
+        <div class="container">
+            <div class="footer-links">
+                <a href="/download.html" data-i18n="footer.download">Download</a>
+                <a href="/installation.html" data-i18n="footer.install">Install</a>
+                <a href="/join.html" data-i18n="footer.join">Join</a>
+                <a href="/how-it-works.html" data-i18n="nav.how">How it works</a>
+                <a href="/s3.html">S3</a>
+                <a href="/kubernetes.html">Kubernetes</a>
+                <a href="/security.html" data-i18n="footer.security">Security</a>
+                <a href="/compare.html" data-i18n="footer.compare">Compare</a>
+                <a href="/news/" data-i18n="footer.news">News</a>
+                <a href="/news/feed.xml">RSS</a>
+                <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
+                <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
+                <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
+                <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="footer.releases">Releases</a>
+                <a href="https://github.com/adefilippo83/redundanet/discussions" data-i18n="footer.discuss">Questions</a>
+                <a href="https://github.com/adefilippo83/redundanet/issues" data-i18n="footer.issues">Issues</a>
+                <a href="/legacy.html" data-i18n="footer.legacy">RedundaNet 2</a>
+            </div>
+            <p class="footer-copy" data-i18n="footer.copy">
+                RedundaNet is open source software licensed under GPL-3.0.
+            </p>
+            <p class="footer-copy" data-i18n="footer.hosted">This site sets no cookies and counts no visits. It is served by GitHub Pages, which sees the address you come from.</p>
+        </div>
+    </footer>
+
+    <script src="/site.js" defer></script>
+    <script src="/i18n/i18n.js"></script>
+</body>
+</html>

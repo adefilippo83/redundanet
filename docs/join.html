@@ -6,131 +6,21 @@
     <title>Join the network | RedundaNet</title>
     <meta name="description" content="Send a join request to the RedundaNet community backup network. The form opens a GitHub issue; the maintainer signs the manifest and your devices are admitted.">
     <link rel="canonical" href="https://redundanet.com/join.html">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <meta property="og:image" content="https://redundanet.com/img/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>document.documentElement.className += " js";</script>
+    <link rel="stylesheet" href="/site.css">
     <style>
-        :root {
-            --primary: #6366f1;
-            --primary-dark: #4f46e5;
-            --secondary: #22c55e;
-            --bg-dark: #0f172a;
-            --bg-card: #1e293b;
-            --text: #f8fafc;
-            --text-muted: #94a3b8;
-            --border: #334155;
-            --error: #ef4444;
-        }
-
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
-        body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            background: var(--bg-dark);
-            color: var(--text);
-            line-height: 1.6;
-            min-height: 100vh;
-        }
 
         .container {
             max-width: 800px;
             margin: 0 auto;
             padding: 0 24px;
-        }
-
-        /* Navigation */
-        nav.top {
-            padding: 20px 0;
-            border-bottom: 1px solid var(--border);
-        }
-
-        nav.top .nav-container {
-            max-width: 1200px;
-            margin: 0 auto;
-            padding: 0 24px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 24px;
-            flex-wrap: wrap;
-        }
-
-        .logo {
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: var(--text);
-            text-decoration: none;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .logo-icon {
-            width: 36px;
-            height: 36px;
-            background: linear-gradient(135deg, var(--primary), var(--secondary));
-            border-radius: 8px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 20px;
-        }
-
-        .nav-links {
-            display: flex;
-            gap: 22px;
-            list-style: none;
-            flex-wrap: wrap;
-        }
-
-        .nav-links a {
-            color: var(--text-muted);
-            text-decoration: none;
-            font-weight: 500;
-            font-size: 0.95rem;
-            white-space: nowrap;
-            transition: color 0.2s;
-        }
-
-        .nav-links a:hover {
-            color: var(--text);
-        }
-
-        .btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            padding: 10px 20px;
-            border-radius: 8px;
-            font-weight: 600;
-            text-decoration: none;
-            transition: all 0.2s;
-            border: none;
-            cursor: pointer;
-            font-size: 1rem;
-        }
-
-        .btn-primary {
-            background: var(--primary);
-            color: white;
-        }
-
-        .btn-primary:hover {
-            background: var(--primary-dark);
-        }
-
-        .btn-secondary {
-            background: transparent;
-            color: var(--text);
-            border: 1px solid var(--border);
-        }
-
-        .btn-secondary:hover {
-            background: var(--bg-card);
         }
 
         /* Main Content */
@@ -160,7 +50,7 @@
             margin-bottom: 40px;
         }
 
-        .form-card h3 {
+        .form-card h2 {
             margin-bottom: 24px;
         }
 
@@ -298,7 +188,7 @@
             margin-bottom: 40px;
         }
 
-        .requirements h3 {
+        .requirements h2 {
             margin-bottom: 16px;
             display: flex;
             align-items: center;
@@ -321,7 +211,7 @@
         }
 
         .requirements a {
-            color: var(--primary);
+            color: var(--link);
             text-decoration: none;
         }
 
@@ -353,98 +243,69 @@
             font-size: 0.875rem;
         }
 
-        /* Footer */
-        footer {
-            padding: 40px 0;
-            border-top: 1px solid var(--border);
-            text-align: center;
-            color: var(--text-muted);
-        }
-
-        .footer-links {
-            display: flex;
-            justify-content: center;
-            gap: 24px;
-            margin-bottom: 16px;
-            flex-wrap: wrap;
-        }
-
-        footer a {
-            color: var(--primary);
-            text-decoration: none;
-        }
-
         @media (max-width: 768px) {
             .page-header h1 { font-size: 2rem; }
-            .nav-links { gap: 12px 18px; order: 3; width: 100%; }
             .form-card { padding: 24px; }
         }
-
-        /* The language picker keeps its place at the right of the first row:
-           where a language's links do not fit beside it, they wrap among
-           themselves and the picker stays where it is. */
-        nav.top .nav-container { flex-wrap: nowrap; }
-        .logo, .lang-switcher { flex: 0 0 auto; }
-        .nav-links { flex: 0 1 auto; min-width: 0; justify-content: center; gap: 8px 22px; }
-        @media (max-width: 1100px) {
-            .nav-links { gap: 8px 14px; }
-            .nav-links a { font-size: 0.9rem; }
-            nav .lang-switcher { margin-left: 0; }
-        }
-        @media (max-width: 768px) {
-            nav.top .nav-container { flex-wrap: wrap; }
-            .nav-links { order: 3; flex-basis: 100%; justify-content: flex-start; gap: 12px 18px; }
-        }
-        /* A button's text wraps where its box is narrower than the text, and
-           a long word breaks before it leaves the screen. */
-        .btn { white-space: normal; max-width: 100%; text-align: center; }
         h1, h2, h3, h4, summary { overflow-wrap: break-word; }
     </style>
 </head>
 <body>
-    <nav class="top">
-        <div class="nav-container">
-            <a href="./" class="logo">
-                <div class="logo-icon">R</div>
+    <a class="skip" href="#main" data-i18n="nav.skip">Skip to the content</a>
+    <nav class="site-nav">
+        <div class="nav-inner">
+            <a href="/" class="logo">
+                <span class="logo-icon" aria-hidden="true">R</span>
                 RedundaNet
             </a>
-            <ul class="nav-links">
-                <li><a href="./" data-i18n="nav.home">Home</a></li>
-                <li><a href="download.html" data-i18n="nav.download">Download</a></li>
-                <li><a href="installation.html" data-i18n="nav.install">Install</a></li>
-                <li><a href="join.html" data-i18n="nav.join">Join</a></li>
-                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+            <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                <span class="sr-only" data-i18n="nav.menu">Menu</span>
+            </button>
+            <ul class="nav-links" id="nav-links">
+                <li><a href="/how-it-works.html" data-i18n="nav.how">How it works</a></li>
+                <li><a href="/installation.html" data-i18n="nav.install">Install</a></li>
                 <li><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="nav.docs">Docs</a></li>
-                <li><a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="nav.privacy">Privacy</a></li>
-                <li><a href="https://github.com/adefilippo83/redundanet" data-i18n="nav.source">Source</a></li>
+                <li><a href="https://hub.redundanet.com/" data-i18n="nav.status">Status</a></li>
+                <li><a href="/news/" data-i18n="nav.news">News</a></li>
+                <li><a href="https://github.com/adefilippo83/redundanet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg><span class="sr-only" data-i18n="nav.source">Source</span></a></li>
             </ul>
             <span data-lang-switcher class="lang-switcher"></span>
         </div>
     </nav>
 
-    <main class="container">
+    <main id="main" class="container">
         <div class="page-header">
             <h1 data-i18n="join.header.title">Join the network</h1>
             <p data-i18n="join.header.subtitle">A join request is a GitHub issue. The form below builds it in your browser; nothing leaves this page until you open the issue on GitHub.</p>
         </div>
 
         <div class="requirements">
-            <h3>&#9881; <span data-i18n="join.before.title">Before you fill the form</span></h3>
+            <h2>&#9881; <span data-i18n="join.before.title">Before you fill the form</span></h2>
             <ol>
                 <li><span data-i18n="join.before.s1"><a href="installation.html">Install the agent</a> on your laptop. The page it opens creates your identity (the phrase is shown once; write it down) and links to this form with your <strong>member key</strong> (52 characters) and your storage node already filled in; <code>redundanet setup</code> does the same in a terminal. The network is built into the binary: nothing to join by hand.</span>
-                    <pre><code># macOS and Linux
-curl -fsSL https://redundanet.com/install.sh | sh
-
-# Windows, in PowerShell
-irm https://redundanet.com/install.ps1 | iex</code></pre></li>
+                    <p class="os" data-i18n="ig.step.install.unix">macOS or Linux, in a terminal:</p>
+                    <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sh</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                    <p class="os" data-i18n="ig.step.install.win">Windows, in PowerShell opened as administrator:</p>
+                    <div class="cmd"><pre><code>irm https://redundanet.com/install.ps1 | iex</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div></li>
                 <li data-i18n="join.before.s3">If you contribute disk, <a href="installation.html#node">prepare your storage node</a> first so you have its <strong>device key</strong>. Pick a name for it (lowercase letters, digits and hyphens).</li>
                 <li data-i18n="join.before.s4">You need a GitHub account. Your GitHub login, lowercased, is your member name unless you choose another lowercase name.</li>
                 <li data-i18n="join.before.s6">Already a member, adding a storage node? Pair it from your laptop, then <code>redundanet join-request</code> opens this form in that mode with the node's certificate as proof; or choose that case below and paste the certificate the node prints with <code>identity show --certificate</code>.</li>
             </ol>
         </div>
 
+        <div class="requirements" id="terms">
+            <h2>&#9878; <span data-i18n="join.terms.title">What members agree to</span></h2>
+            <ul>
+                <li data-i18n="join.terms.t1">You store only your own data, encrypted on your own devices. The members who store it hold pieces they cannot read, and are not responsible for what is in them.</li>
+                <li data-i18n="join.terms.t2">If you contribute disk, you keep the node running and reachable. The status page shows when it is not, and what a server away for 72 hours held is rebuilt elsewhere.</li>
+                <li data-i18n="join.terms.t3">You use your allocation and no more. The storage servers enforce it.</li>
+            </ul>
+            <p><a href="https://github.com/adefilippo83/redundanet/blob/main/COMMUNITY.md" data-i18n="join.terms.link">How the network is run</a></p>
+        </div>
+
         <div class="requirements">
-            <h3>&#128203; <span data-i18n="join.rules.title">Member rules</span></h3>
+            <h2>&#128203; <span data-i18n="join.rules.title">Member rules</span></h2>
             <ul>
                 <li data-i18n="join.rules.name">Names are lowercase letters, digits and hyphens.</li>
                 <li data-i18n="join.rules.storage">A member who contributes disk lists at least one storage device. A storage node takes shares only while more than 10 GiB of its disk is free.</li>
@@ -455,7 +316,7 @@ irm https://redundanet.com/install.ps1 | iex</code></pre></li>
         </div>
 
         <div class="form-card">
-            <h3 data-i18n="join.form.title">Join request</h3>
+            <h2 data-i18n="join.form.title">Join request</h2>
             <form id="joinForm" novalidate>
                 <div class="form-error" id="formError" role="alert"></div>
 
@@ -558,7 +419,7 @@ irm https://redundanet.com/install.ps1 | iex</code></pre></li>
         </div>
 
         <div class="requirements">
-            <h3>&#9203; <span data-i18n="join.after.title">What happens after</span></h3>
+            <h2>&#9203; <span data-i18n="join.after.title">What happens after</span></h2>
             <ol>
                 <li data-i18n="join.after.s1">A workflow validates the request and opens a pull request adding you under <code>members:</code> (name, key, contribution, join date, status active) and your node under <code>storage:</code> (member, device, name, UDP port when given), raising the manifest revision by one.</li>
                 <li data-i18n="join.after.s2">The maintainer reviews, signs <code>manifest.sig</code> offline with the operator key, and merges.</li>
@@ -573,20 +434,33 @@ irm https://redundanet.com/install.ps1 | iex</code></pre></li>
     <footer>
         <div class="container">
             <div class="footer-links">
-                <a href="./" data-i18n="nav.home">Home</a>
-                <a href="download.html" data-i18n="footer.download">Download</a>
-                <a href="installation.html" data-i18n="footer.install">Install</a>
-                <a href="join.html" data-i18n="footer.join">Join</a>
-                <a href="news/" data-i18n="footer.news">News</a>
+                <a href="/download.html" data-i18n="footer.download">Download</a>
+                <a href="/installation.html" data-i18n="footer.install">Install</a>
+                <a href="/join.html" data-i18n="footer.join">Join</a>
+                <a href="/how-it-works.html" data-i18n="nav.how">How it works</a>
+                <a href="/s3.html">S3</a>
+                <a href="/kubernetes.html">Kubernetes</a>
+                <a href="/security.html" data-i18n="footer.security">Security</a>
+                <a href="/compare.html" data-i18n="footer.compare">Compare</a>
+                <a href="/news/" data-i18n="footer.news">News</a>
+                <a href="/news/feed.xml">RSS</a>
                 <a href="https://hub.redundanet.com/" data-i18n="footer.status">Status</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/docs/README.md" data-i18n="footer.docs">Docs</a>
                 <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md" data-i18n="footer.privacy">Privacy</a>
                 <a href="https://github.com/adefilippo83/redundanet" data-i18n="footer.source">Source</a>
+                <a href="https://github.com/adefilippo83/redundanet/releases" data-i18n="footer.releases">Releases</a>
+                <a href="https://github.com/adefilippo83/redundanet/discussions" data-i18n="footer.discuss">Questions</a>
+                <a href="https://github.com/adefilippo83/redundanet/issues" data-i18n="footer.issues">Issues</a>
+                <a href="/legacy.html" data-i18n="footer.legacy">RedundaNet 2</a>
             </div>
-            <p data-i18n="ig.footer">RedundaNet is open source software licensed under GPL-3.0. Questions? <a href="https://github.com/adefilippo83/redundanet/issues" target="_blank" rel="noopener">Open an issue</a>.</p>
+            <p class="footer-copy" data-i18n="footer.copy">
+                RedundaNet is open source software licensed under GPL-3.0.
+            </p>
+            <p class="footer-copy" data-i18n="footer.hosted">This site sets no cookies and counts no visits. It is served by GitHub Pages, which sees the address you come from.</p>
         </div>
     </footer>
 
+    <script src="/site.js" defer></script>
     <script src="/i18n/i18n.js"></script>
     <script>
     (function () {

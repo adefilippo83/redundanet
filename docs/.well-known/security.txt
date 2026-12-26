@@ -1,0 +1,5 @@
+Contact: https://github.com/adefilippo83/redundanet/security/advisories/new
+Expires: 2027-12-26T00:00:00.000Z
+Preferred-Languages: en, it
+Canonical: https://redundanet.com/.well-known/security.txt
+Policy: https://github.com/adefilippo83/redundanet/blob/main/SECURITY.md

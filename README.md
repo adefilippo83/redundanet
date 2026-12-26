@@ -48,14 +48,14 @@ One line installs the newest release, checked against the release index; the ins
 curl -fsSL https://redundanet.com/install.sh | sh
 ```
 
-In PowerShell on Windows:
+On Windows, in PowerShell opened as administrator:
 
 ```powershell
 irm https://redundanet.com/install.ps1 | iex
 ```
 
 - macOS and Linux laptops: the line also installs the agent as a user service that starts at login (launchd on macOS, a systemd user unit on Linux) and opens its page in your browser, which makes your identity and links to the join form filled in. `redundanet setup` does the same in a terminal.
-- Windows: the PowerShell line does the same with no administrator rights: the binary under `%AppData%\redundanet`, its folder on your user PATH, a logon task that restarts on failure, and the page in your browser.
+- Windows: the PowerShell line does the same, and needs PowerShell opened as administrator ("Run as administrator"): the binary under `%AppData%\redundanet`, its folder on your user PATH, a logon task that restarts on failure, and the page in your browser.
 - Linux storage node: `curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage` lays the agent out under `/var/lib/redundanet3` as a system service and shows a pairing code for your laptop; paired this way, the phrase never reaches the node, and the node holds no key to your backups. With no other device of yours, add `--no-pair` and then run `sudo redundanet3 node init`: the node makes its identity itself and shows the phrase once, on its terminal, and it holds your key as a computer of yours does.
 
 Step by step, per platform, and the way by hand: [docs/install.md](docs/install.md).
@@ -87,7 +87,7 @@ Sets, schedule, excludes, skipped files, restore tests, cleanup and the 30-day w
 
 ## Security and privacy
 
-RedundaNet collects nothing: no accounts, no analytics, no telemetry. What the software sends to hubs, storage servers and GitHub, and what stays on your device, is spelled out in [PRIVACY.md](PRIVACY.md). The threat model in short, what the hub can and cannot do, what a lost device or a lost phrase means: [docs/security.md](docs/security.md).
+RedundaNet collects nothing: no accounts, no analytics, no telemetry. What the software sends to hubs, storage servers and GitHub, and what stays on your device, is spelled out in [PRIVACY.md](PRIVACY.md). The threat model in short, what the hub can and cannot do, what a lost device or a lost phrase means: [docs/security.md](docs/security.md). To report a vulnerability in private: [SECURITY.md](SECURITY.md).
 
 ## Code signing policy
 

@@ -1,7 +1,7 @@
 # Frequently asked questions
 
 **Does it run on Windows?**
-A Windows build is provided and passes the test suite, but it has not run on the live network yet. The same holds for the Intel Mac build. Tested on Linux (x86-64 and ARM64, including Raspberry Pi 5) and Apple silicon Macs. The Windows binary is unsigned for now; the one-line installer for Windows checks it against the signed release index, and so can you ([install.md](install.md)).
+A Windows build is provided and passes the test suite, and has had a short trial on the live network, as a client. The Intel Mac build passes the test suite and has not run there yet. Tested on Linux (x86-64 and ARM64, including Raspberry Pi 5) and Apple silicon Macs. The Windows binary is unsigned for now; the one-line installer for Windows checks it against the signed release index, and so can you ([install.md](install.md)).
 
 **Can it back up a Kubernetes cluster?**
 Yes. A Helm chart runs the agent and restic in a pod that backs up one namespace: its objects and the files of the volumes you name. A cluster that runs Velero can keep Velero's backups of its objects on the network instead, with the agent beside Velero's server. Either way what is stored is encrypted in the pod, and when the namespace or the whole cluster is lost it comes back on another cluster from the member's twelve words. Velero's backups hold the files of volumes too, and a pod can run on a seat that a device of yours outside the cluster lends it: the cluster then holds no word of the phrase and no key of yours, and comes back without the phrase being typed. The install, the way back, what was tried and the limits: [kubernetes.md](kubernetes.md).
