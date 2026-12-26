@@ -4,9 +4,9 @@ A program that runs for an hour gets an agent beside it, an identity and
 its bucket, with nobody there. The twelve words stay outside, and so does
 every key of the member.
 
-- Status: Draft. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is released in 3.0.84, and its exit was met with released binaries on a test network. Step 5 (the cluster: the chart and Velero on seats, the policy and the one that hands seats over) is released in 3.0.85, and its exit was met with released binaries on a test cluster. Step 6 (a lending that only reads, the policy for any pod with a label, and the attack drill) is released in 3.0.86, and its exit was met with released binaries on that cluster; the finding of its drill, that an hour of a bucket's history is one state, is closed by a state made before a removal, built for 3.0.88 and tried with a build on that cluster ("A state before a removal, with a build"); what else was put off waits, each thing for its own decision
-- Version: 3
-- Date: 2026-12-23
+- Status: Implemented for steps 1 to 6. Step 2 (a device attaches by itself and says when it is ready) is released in 3.0.82, and its exit was met with released binaries on a test cluster. Step 3 (the network knows a seat: the role, the list a seat is held to, version 2 of an object's descriptor) is released in 3.0.83, and its exit was met with released binaries on two test networks. Step 4 (seats: the device that keeps a bucket makes, lends, ends and revokes them, and an agent runs on one) is released in 3.0.84, and its exit was met with released binaries on a test network. Step 5 (the cluster: the chart and Velero on seats, the policy and the one that hands seats over) is released in 3.0.85, and its exit was met with released binaries on a test cluster. Step 6 (a lending that only reads, the policy for any pod with a label, and the attack drill) is released in 3.0.86, and its exit was met with released binaries on that cluster; the finding of its drill, that an hour of a bucket's history is one state, is closed by a state made before a removal, released in 3.0.88 and tried with a build of it on that cluster ("A state before a removal, with a build"), and from 3.0.89 every such state is kept for a day ("Every entry for a day"). Step 7, what else was put off, is not started: each thing waits for its own decision
+- Version: 4
+- Date: 2026-12-23; brought up to the released agent 3.0.92 on 2026-12-26
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -62,6 +62,43 @@ made itself a device from the phrase. Seats came with steps 3 and 4, and
 with step 5 the same was run on seats, with no word of the phrase and no
 key of the member in the cluster.
 
+## Where it stands
+
+On 26 December 2026, with the released agent 3.0.92. Version 4 of this
+document changes nothing of the design: it says where each step is.
+
+| Step | What | Released | Its exit |
+| --- | --- | --- | --- |
+| 1 | The ground | No code | Tried on 23 December 2026 |
+| 2 | A device attaches by itself and says when it is ready | 3.0.82 | Met, with released binaries on a test cluster |
+| 3 | The network knows a seat | 3.0.83 | Met, with released binaries on two test networks |
+| 4 | Seats are made, lent, ended and revoked, and an agent runs on one | 3.0.84 | Met, with released binaries on a test network |
+| 5 | The cluster: the chart and Velero on seats, the policy, the one that hands seats over | 3.0.85 | Met, but for a volume of many gigabytes |
+| 6 | A lending that only reads, the policy for any pod with a label, the attack drill | 3.0.86 | Met, with released binaries on that cluster |
+| After 6 | A state of a bucket before a removal, which closed the drill's finding | 3.0.88, and kept for a day from 3.0.89 | Tried with a build on that cluster, not with released binaries |
+| 7 | What else was put off | Not started | |
+
+**Not built.** Everything of step 7: a keeping device with keys of its
+own, certificates that end, a seat handed over with no Secret at rest, a
+point in time between two dumps of a database and a database that an
+operator runs. Two things the trials named beside them: an entry that says
+which lending's change made it, and an index that is not stored whole at
+every fold.
+
+**Not tried.** Windows, on either side, and Windows nodes. A cluster of
+several nodes. A volume of many gigabytes: the largest was 229 MB. Velero's
+way of moving a volume's data from snapshots. Of a database: a dump of more
+than tens of megabytes, its roles, and any database but PostgreSQL. An
+attacker who fills the member's allocation, and one who waits longer than
+the bucket's history days. A cluster that ran for a day, so the thinning of
+the entries by the hour and the day is what the tests hold. Each of these
+is said again where its trial is recorded, under "What was tried".
+
+**Changed by a later document.** A storage node that is paired without its
+member's key (3.0.92, [RFC 0006](0006-a-storage-node-without-the-key.md))
+has no S3 interface and no book of seats: it keeps no bucket and lends no
+seat. The device that keeps a bucket is one that holds the member's key.
+
 ## Who it is for, and what it is not
 
 It is for a device that something other than a person starts and ends:
@@ -81,7 +118,8 @@ It is not access from the network. The S3 interface listens on loopback
 in every pod.
 
 It is not a way to keep the device that keeps a bucket out of reach. That
-device holds the member secret, as every device but a seat does. Where it
+device holds the member secret, as every device does but a seat and a
+storage node paired without the key. Where it
 runs is a choice: "Where the keeping device is", below.
 
 It is not a take-over without a person. When the device that keeps a
@@ -795,7 +833,13 @@ and is a change of format: not built.
 
 ## What binds the design
 
-Read in the released agent (3.0.81), or measured in the trials.
+Read in the released agent of the day (3.0.81), or measured in the trials.
+These were the ground the design stood on, and they are left as they were
+read. What was built from them changed four: a certificate now says what a
+device is by its roles; a seat and a storage node paired without the key
+keep no member secret; such a device may not delete or list the member's
+objects, publish a root, or see and start anything on the member's other
+devices; and `pod --phrase-file` waits for a file that is not there.
 
 | Fact | What it means here |
 | --- | --- |
@@ -1454,7 +1498,7 @@ Each ends with something that runs.
    everything under "not tried" that a single node allows. Met on 24
    December 2026 with 3.0.85, but for a volume of many gigabytes: "Step
    5's exit, with released binaries", above.
-6. **Two of the things that were put off, and the drill.** Built, for
+6. **Two of the things that were put off, and the drill.** Released in
    3.0.86. A lending that only reads, for a pod that only restores:
    `seats lend --read-only`, held by the keeping device alone, with
    version 2 of its book while such a lending stands. A policy for any

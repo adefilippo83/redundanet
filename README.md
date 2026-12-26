@@ -30,8 +30,8 @@ More in [docs/architecture.md](docs/architecture.md).
 A cluster can keep its backups on the network too, and come back from a member's twelve words when it is lost:
 
 - **A namespace, with its volumes.** A Helm chart runs the agent and restic in one pod, which stores the namespace's objects and the files of the volumes you name, on a schedule.
-- **A whole cluster, with Velero.** Velero keeps its backups in a bucket of the network, through the agent that runs beside its server: the objects of the cluster and, from 3.0.85, the files of its volumes.
-- **Without the twelve words in the cluster**, from 3.0.85. A pod can run on a seat that a device of yours outside the cluster lends it. The seat opens one bucket and nothing else of yours, and is ended from that device.
+- **A whole cluster, with Velero.** Velero keeps its backups in a bucket of the network, through the agent that runs beside its server: the objects of the cluster and the files of its volumes.
+- **Without the twelve words in the cluster.** A pod can run on a seat that a device of yours outside the cluster lends it. The seat opens one bucket and nothing else of yours, and is ended from that device.
 - **The way back.** On a new cluster the phrase makes a new device, which takes over the lost one's backups, and the restore runs. A cluster that held seats is lent new ones, and the phrase is not typed.
 
 What a pod stores is encrypted in the pod before it leaves it, as on a laptop, and no gateway stands in between. Both ways were tried on a test cluster, up to the loss of the whole cluster's state, and the page gives the way back as it was run: [docs/kubernetes.md](docs/kubernetes.md).
@@ -56,7 +56,7 @@ irm https://redundanet.com/install.ps1 | iex
 
 - macOS and Linux laptops: the line also installs the agent as a user service that starts at login (launchd on macOS, a systemd user unit on Linux) and opens its page in your browser, which makes your identity and links to the join form filled in. `redundanet setup` does the same in a terminal.
 - Windows: the PowerShell line does the same with no administrator rights: the binary under `%AppData%\redundanet`, its folder on your user PATH, a logon task that restarts on failure, and the page in your browser.
-- Linux storage node: `curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage` lays the agent out under `/var/lib/redundanet3` as a system service and shows a pairing code for your laptop; paired this way, the phrase never reaches the node. With no other device of yours, add `--no-pair` and then run `sudo redundanet3 node init`: the node makes its identity itself and shows the phrase once, on its terminal.
+- Linux storage node: `curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage` lays the agent out under `/var/lib/redundanet3` as a system service and shows a pairing code for your laptop; paired this way, the phrase never reaches the node, and the node holds no key to your backups. With no other device of yours, add `--no-pair` and then run `sudo redundanet3 node init`: the node makes its identity itself and shows the phrase once, on its terminal, and it holds your key as a computer of yours does.
 
 Step by step, per platform, and the way by hand: [docs/install.md](docs/install.md).
 
@@ -111,9 +111,9 @@ Privacy: see the section above and [PRIVACY.md](PRIVACY.md). The agent installs 
 
 RedundaNet is designed and maintained by Alessandro De Filippo. Substantial
 parts of the code are written with AI assistance (Claude); every change is
-human-reviewed, gated by CI (lint, types, 250+ unit tests, end-to-end grid
-tests), and proven on the live production network before release. Bugs, like
-credit, land on the human.
+human-reviewed, gated by CI (gofmt, go vet, a build and the whole test suite
+with the race detector, on Linux, macOS and Windows), and proven on the live
+production network before release. Bugs, like credit, land on the human.
 
 Project instructions for AI coding tools live in [CLAUDE.md](CLAUDE.md). AI-assisted contributions are welcome under the same rule as everything else: you review, test, and own what you submit.
 

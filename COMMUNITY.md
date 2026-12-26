@@ -4,11 +4,11 @@ RedundaNet is a network of people who give each other disk. The software enforce
 
 ## The operator
 
-The network has one operator, who is also the maintainer of the software: Alessandro De Filippo, [@adefilippo83](https://github.com/adefilippo83) on GitHub. The operator holds the operator key offline. There is one operator key today; a second operator is added through a manifest the current key signs. How a threshold of operator keys would work is an open question of the RFC (to confirm).
+The network has one operator, who is also the maintainer of the software: Alessandro De Filippo, [@adefilippo83](https://github.com/adefilippo83) on GitHub. The operator holds the operator key offline. There is one operator key today; a second operator is added through a manifest the current key signs. A manifest can also ask that every later revision be signed by several operators (`network.operator_quorum`, [docs/operators.md](docs/operators.md#more-than-one-operator-the-quorum)); the live network sets none, so its one key signs alone.
 
 The operator key signs `manifests/manifest.yaml`: the list of operators, hubs, members and storage devices, the encoding, the reserve, the grace period, the minimum version. A manifest takes effect on a device only with that signature and a revision above the last one applied. The operator cannot read anyone's data, install a binary on anyone's device, or delete anything inside the grace period: those limits are in the software, not in a promise ([docs/security.md](docs/security.md)).
 
-A second key, the release key, also held offline by the maintainer, signs the release index. The two keys are separate on purpose: a stolen operator key cannot ship a binary.
+A second key, the release key, also held offline by the maintainer, signs the release index. The two keys are separate on purpose: a stolen operator key cannot ship a binary. The source can list several release keys and how many of them must sign; today it lists one.
 
 ## What members agree to
 
@@ -47,7 +47,7 @@ What a fork needs: a GitHub repository with Actions, a server for the hub, an op
 
 1. Make the operator key offline: `redundanet operator init --key operator.key`. Put its public half under `operators:` in your own `manifests/manifest.yaml`, with `schema: 3`, `revision: 1`, a `network.name` of your own and an `encoding`.
 2. Run the hub on a server with a public UDP and TCP port, following [agent/deploy/hub/README.md](agent/deploy/hub/README.md): make its identity, list its device key and `relay` under `hubs:`, open the port.
-3. Validate and sign: `redundanet validate --manifest manifests/manifest.yaml`, then `redundanet manifest sign --key operator.key --manifest manifests/manifest.yaml`. Commit the manifest and `manifest.sig` to your repository.
+3. Validate and sign: `redundanet validate --manifest manifests/manifest.yaml`, then `redundanet manifest sign --key operator.key --manifest manifests/manifest.yaml`. Commit the manifest and `manifest.sig` to your repository, and the same two files under the revision's number, `manifests/revisions/1/`: a device that missed a change of operators asks for the revisions in between there.
 4. Print the descriptor your members join with: `redundanet network descriptor --manifest manifests/manifest.yaml --repository https://raw.githubusercontent.com/OWNER/REPO/main`.
 5. Releases: either let your members' agents follow this project's signed index, which is what a plain build does, or make your own release key with `redundanet release keygen`, embed its public half in your builds and sign your own index ([releases/README.md](releases/README.md)).
 6. Copy this page, fill in the parts that are yours, and keep it beside your manifest.
@@ -56,4 +56,4 @@ The join form, the workflow that turns an issue into a pull request, and the sta
 
 ## Contact
 
-The maintainer is reached through the repository's issues at <https://github.com/adefilippo83/redundanet/issues>. For a problem on your device, attach a `redundanet diagnostics` bundle; it holds no path, URL or address. Questions about the privacy policy go the same way.
+The maintainer is reached through the repository's issues at <https://github.com/adefilippo83/redundanet/issues>. For a problem on your device, attach a `redundanet diagnostics` bundle; paths, URLs and addresses are replaced in it by pattern, so look through its `log.txt` before you send it. Questions about the privacy policy go the same way.

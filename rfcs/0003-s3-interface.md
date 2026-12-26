@@ -3,9 +3,9 @@
 A backup tool that speaks S3 stores into RedundaNet through the agent on the
 same machine.
 
-- Status: Closed on 22 December 2026. Steps 1 to 4 are built and released; what was left open is under "The steps, in order"
-- Version: 3
-- Date: 2026-12-22
+- Status: Closed on 22 December 2026. Steps 1 to 4 are built and released (3.0.65 to 3.0.68); what was left open is under "The steps, in order", and what later releases added to the interface is under "Since this document was closed"
+- Version: 4
+- Date: 2026-12-22; brought up to the released agent 3.0.92 on 2026-12-26
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -46,7 +46,10 @@ command went into another.
 It is for a member who already backs up with restic, or copies with rclone,
 and wants those copies on the network: encrypted on their machine, spread
 over other members' servers, repaired without them. Other tools that write
-to S3 come later, each after it has been tried. Kopia is the next.
+to S3 come after they have been tried. Velero has been, on a cluster, for
+a namespace's objects and the files of its volumes
+([RFC 0005](0005-devices-that-come-and-go.md), `docs/kubernetes.md`). Kopia
+as a tool of its own was to be the next and has not been tried.
 
 It is not an object store for applications. Every object is encrypted,
 coded and sent to several servers before the client hears "OK", so a small
@@ -103,7 +106,9 @@ endpoint. The tool makes its bucket itself.
 | `redundanet s3 set-back BUCKET --at STATE` | The bucket becomes what it was at that state. |
 
 The trial had none of these commands: it took a flag on `redundanet agent`
-and requests of its own.
+and requests of its own. Later releases added `s3 make`, `s3 share`,
+`s3 unshare`, `s3 attach`, `s3 detach` and `s3 ready`; `docs/cli.md` has
+every one.
 
 restic still encrypts with its own password, and RedundaNet encrypts what
 restic sends once more. The recovery phrase brings the bucket back on a new
@@ -111,7 +116,11 @@ device; only restic's password opens what is in it.
 
 ## What binds the design
 
-Read in the released agent (3.0.63), or measured.
+Read in the released agent of the day (3.0.63), or measured. These were the
+ground the design stood on. Building it changed three of them: one package
+now writes the root and publishes nothing over a root of the device that
+does not open (step 1); a member's roots are answered in pages (step 2); and
+the restore test has a pass of its own through buckets (step 3).
 
 | Fact | What it means here |
 | --- | --- |
@@ -894,7 +903,7 @@ the servers accepted, and a dry run asks for none. The number to read is
 
 ## Step 4 as built
 
-Built on 18 and 19 December 2026, on 3.0.67.
+Built on 18 and 19 December 2026, on 3.0.67, and released in 3.0.68.
 
 - **A view of the page**, `S3` in its menu on a device that has the
   interface (`s3view.go` in `internal/api`, the template beside the other
@@ -1080,6 +1089,8 @@ each.
 
 ## What this changes in RFC 0001
 
+Version 5 of RFC 0001 carries each of these.
+
 - The root record carries a note, as the code's has since the engine was
   built; RFC 0001 does not list it. The note gains its first use.
 - "Single writer" becomes code on the device too: one package writes the
@@ -1108,3 +1119,32 @@ December 2026, and the text above follows the answers.
 | 6 | History | The last state of each hour for a day, then of each day for the days set. |
 | 7 | The cleanup's half rule | Unchanged for buckets. `s3 status` and the page say when `backup cleanup --force` is needed. |
 | 8 | The third tool | Kopia, after a trial of its own. It writes many small files, which is where this design is weakest, and it has not been tried here. Tools that run on a NAS wait for the LAN step. |
+
+## Since this document was closed
+
+Added on 26 December 2026, against the released agent 3.0.92. The interface
+as this document designed it stands; these came after, each recorded where
+it was designed.
+
+- **A bucket shared by a member's devices** (3.0.78, the page in 3.0.79):
+  one device keeps a bucket, and the member's other devices attach to it and
+  write through that device ([RFC 0004](0004-shared-buckets.md)).
+- **Kubernetes and seats** (3.0.80 to 3.0.86): a container image and a
+  chart that back up a namespace with restic, a bucket that a device waits
+  for and never makes (`--s3-attach`, `s3 ready`), identities made ahead for
+  devices that come and go and hold no key of the member, a bucket lent with
+  such a seat, a lending that only reads, and Velero and any labelled pod on
+  seats ([RFC 0005](0005-devices-that-come-and-go.md),
+  `docs/kubernetes.md`).
+- **The state before a removal** (3.0.88, and kept for a day from 3.0.89):
+  before a key is deleted or given other content, the keeping device makes
+  an entry of what the bucket holds, in a hidden set of its own, whenever the
+  key holds something no entry has. A removal whose entry cannot be made is
+  refused.
+- **A storage node that holds no key** (3.0.92) has no S3 interface: it has
+  nothing to encrypt an object with
+  ([RFC 0006](0006-a-storage-node-without-the-key.md)).
+
+Still not built, and not planned: access from the LAN, S3's own versioning
+and object lock, and a link to hand to someone else. Still not tried:
+Windows, and Kopia as a tool of its own.

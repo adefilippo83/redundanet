@@ -11,9 +11,8 @@ The image is built for each stable agent release and attached to it on the
 [releases page](https://github.com/adefilippo83/redundanet/releases), as
 `redundanet-rpi-<version>-arm64.img.xz` with a `.sha256` beside it. It is
 64-bit only: Raspberry Pi 5 is the tested board, a Pi 4 or Pi 3 boots the
-same image but has not been measured. Images from 3.0.12 on pair as below;
-the earlier ones used a certificate file, which still works (see "Without
-pairing").
+same image but has not been measured. The image pairs as below; a
+certificate file works too (see "Without pairing").
 
 ## What is on it
 
@@ -58,7 +57,7 @@ pairing").
 
    It asks for the code, then for the phrase.
 
-   From 3.0.92 the Pi is then a storage node that holds no key of yours:
+   The Pi is then a storage node that holds no key of yours:
    it stores for the network and backs up nothing of its own, and whoever
    takes its card reads none of your backups. `redundanet device pair
    --storage --with-key` is for a Pi that also backs up its own folders;
@@ -124,7 +123,7 @@ node installer's `finish`: on the Pi, `sudo -u redundanet3
 `redundanet identity certify --device <KEY> --storage > redundanet-node.cert`;
 back on the Pi, `sudo redundanet-install finish redundanet-node.cert`. The
 pairing code leaves the card once the node has its identity either way.
-From 3.0.92 that file holds the Pi's certificate and no secret of yours,
+That file holds the Pi's certificate and no secret of yours,
 and the Pi holds no key; with `--storage --with-key` the file carries your
 member secret and the Pi keeps it.
 
@@ -171,6 +170,4 @@ for the mount), adds the `/etc/fstab` line for the disk labeled
 `REDUNDANET`, makes the mount point immutable so nothing lands on the card
 under it, and attaches the compressed image and its checksum to the
 release. The image is never listed in the signed release index; the agent
-inside it verifies the index on its own from the first hour. The first boot
-needs the agent 3.0.12 or later (`identity pair --code-file`); an image
-built by hand for an older release says so in the journal and stops.
+inside it verifies the index on its own from the first hour.

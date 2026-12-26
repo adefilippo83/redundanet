@@ -447,7 +447,7 @@ irm https://redundanet.com/install.ps1 | iex</code></pre></li>
             <h3>&#128203; <span data-i18n="join.rules.title">Member rules</span></h3>
             <ul>
                 <li data-i18n="join.rules.name">Names are lowercase letters, digits and hyphens.</li>
-                <li data-i18n="join.rules.storage">A member who contributes disk lists at least one storage device. A storage node needs at least 10 GiB free above its floor.</li>
+                <li data-i18n="join.rules.storage">A member who contributes disk lists at least one storage device. A storage node takes shares only while more than 10 GiB of its disk is free.</li>
                 <li data-i18n="join.rules.sponsor">A member without a storage device needs <code>contribution_gb: 0</code> with an <code>allocation_gb</code> and a <code>sponsor</code> (another member or the reserve), which the maintainer sets.</li>
                 <li data-i18n="join.rules.allocation">Your allocation is derived from your contribution and the encoding overhead; <code>redundanet validate --manifest manifests/manifest.yaml</code> prints every member's allocation.</li>
                 <li data-i18n="join.rules.public">Your member name and member key become part of the public manifest and stay in the repository's history forever. See the <a href="https://github.com/adefilippo83/redundanet/blob/main/PRIVACY.md">privacy policy</a>.</li>

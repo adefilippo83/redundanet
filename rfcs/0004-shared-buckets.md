@@ -3,9 +3,9 @@
 One device keeps a bucket. The member's other devices write and read it
 through their own agents.
 
-- Status: Draft. Steps 1 to 3 are built; step 2 is released (3.0.78) and its exit tried
-- Version: 2
-- Date: 2026-12-22
+- Status: Implemented. Steps 1 to 3 are built and released: step 2 in 3.0.78, its exit tried with released binaries, and step 3, the page, in 3.0.79. Step 4 was a list of later decisions: what a cluster needs became RFC 0005, and the other three are not built
+- Version: 3
+- Date: 2026-12-22; brought up to the released agent 3.0.92 on 2026-12-26
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -40,7 +40,8 @@ same member, on the connection they already have.
 
 The core was tried on 21 December 2026 in one process, with a real hub,
 real storage servers, the native engine and the real transport. Its
-results are below. Nothing of it is released.
+results are below. What was built from it since is released: "The steps,
+in order".
 
 ## Who it is for, and what it is not
 
@@ -66,11 +67,14 @@ It is not access from the LAN. A device that cannot run the agent, such as
 an appliance with a built-in S3 client, still waits for that step of
 RFC 0003.
 
-It is not a boundary inside a member. Every device of a member already
-reads every bucket of that member, through `restore` and `s3 copy`, and
-can delete the member's objects through the two-phase deletion. Sharing a
-bucket decides who may change its list of names through the keeping
-device, and nothing more.
+It is not a boundary inside a member. Every device that holds the member's
+key already reads every bucket of that member, through `restore` and
+`s3 copy`, and can delete the member's objects through the two-phase
+deletion. Sharing a bucket decides who may change its list of names through
+the keeping device, and nothing more. The boundary came after this
+document: a seat holds no key of the member, and a bucket shared with every
+device of the member is not a seat's. A seat is lent a bucket, and in no
+other way ([RFC 0005](0005-devices-that-come-and-go.md)).
 
 ## Decided before the design
 
@@ -112,8 +116,10 @@ programs. Nothing of them leaves the machine.
 | `redundanet s3 status` | Also: for a bucket this device keeps, the devices it is shared with and how many changes they made; for one it is attached to, the device that keeps it and whether that device answers. |
 
 `DEVICE` is what `redundanet open DEVICE` takes: a name this device knows,
-or a device's key. A storage node can keep a bucket; its commands are
-`sudo redundanet3 s3 ...`.
+or a device's key. A storage node that holds its member's key can keep a
+bucket; its commands are `sudo redundanet3 s3 ...`. A storage node paired
+without the key has no S3 interface
+([RFC 0006](0006-a-storage-node-without-the-key.md)).
 
 A device does not attach to a bucket whose name one of its own has.
 Making, deleting, copying and setting back a bucket, and its history, stay
@@ -405,8 +411,8 @@ listing shows.
 
 Each ends with something that runs.
 
-1. **The ground.** No code. The exit of RFC 0003's step 3, which is still
-   to be tried, and one thing more: a bucket taken over on a test network,
+1. **The ground.** No code. The exit of RFC 0003's step 3, which was then
+   still to be tried, and one thing more: a bucket taken over on a test network,
    which so far passed only in tests. Exit: both, with released binaries.
    Tried on 21 December 2026: "Step 1 as tried", below.
 2. **The shared bucket, by command.** The question in the member's
@@ -424,12 +430,17 @@ Each ends with something that runs.
    exit was tried that day with the released binaries: "The exit of step
    2, as tried".
 3. **The page.** Shared and attached buckets on the agent's page, in its
-   ten languages. Built: "Step 3 as built", below.
+   ten languages. Released in 3.0.79 on 22 December 2026: "Step 3 as
+   built", below.
 4. **Later, each its own decision:** an attachment that only reads; reads
    while the keeping device is away, from its root; a hand-over that needs
    no person; what a cluster of containers needs on top (an image, and
    identities for devices that nobody pairs by hand), in a document of its
-   own.
+   own. That document is RFC 0005, built and released (3.0.80 to 3.0.86):
+   an image, and seats, one of which can be lent to read only. The other
+   three are not built: an attachment between a member's own devices that
+   only reads, reads while the keeping device is away, and a hand-over
+   that needs no person.
 
 The hard rules of step 2:
 
@@ -745,7 +756,7 @@ December 2026, and the text above follows the answers.
 | | Question | Decided |
 | --- | --- | --- |
 | 1 | The names | `share`, `unshare`, `attach` and `detach`, and "the device that keeps the bucket". |
-| 2 | Whom `share` means without `--device` | Every device of the member. It is what machines that come and go need, and a device of the member reads the bucket by other means anyway. |
+| 2 | Whom `share` means without `--device` | Every device of the member. It is what machines that come and go need, and a device of the member reads the bucket by other means anyway. Since RFC 0005 that leaves out a seat, which is lent a bucket by name and is answered for no other; and no bucket is shared with a storage node that holds no key. |
 | 3 | An attachment that only reads, now or later | Later, as a decision of its own. |
 | 4 | Where the list of devices a bucket is shared with is kept | In a file on the keeping device. In the root it would be a new form that older agents stop at. A device that lost its data directory shares again. |
 | 5 | `--no-remote` | It turns this off with the remote view. A device started with it answers none of its member's devices. |
