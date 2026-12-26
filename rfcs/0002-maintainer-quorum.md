@@ -3,9 +3,9 @@
 Two of three people sign the member list and the releases, so that no single
 person controls the network.
 
-- Status: Draft
-- Version: 1
-- Date: 2026-12-13
+- Status: Accepted. The program's part is built and released, the people's part is not started. Step 2 (every device counts a quorum of operators) is released in 3.0.62, and what was found after it (a device asks for the revisions in between) in 3.0.63. The first half of step 4 (a build counts the signatures of several release keys) is released in 3.0.63 too, with one key and a quorum of one in the source. Steps 1, 3 and 5 and the second half of step 4 are the people and their keys, and are not started: the live network has one operator key and one release key, held by one person
+- Version: 2
+- Date: 2026-12-13; brought up to the released agent 3.0.92 on 2026-12-26
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -35,12 +35,13 @@ its signature file.
 
 ## What one person holds today
 
-Read in the code of the released agent (3.0.61).
+On the live network, with the released agent 3.0.92. The program can count
+more than one signature on both files; the live network asks for one.
 
 | What | Who checks it | Today |
 | --- | --- | --- |
-| The operator key | Every device, before it applies a manifest (`internal/manifest`, `internal/membership`) | `manifest.sig` holds one signature. A device accepts it from any one of the operator keys it trusts. The live network lists one operator. |
-| The release key | Every device, before it installs (`internal/release`, `internal/update`) | `index.sig` holds one signature, by the one key built into the binary (`internal/version`) or the key its rotation chain ends at. |
+| The operator key | Every device, before it applies a manifest (`internal/manifest`, `internal/membership`) | A device counts the signatures of `manifest.sig` against the operators and the quorum of the manifest it has in force. The live network lists one operator and sets no quorum, so its file holds one signature. |
+| The release key | Every device, before it installs (`internal/release`, `internal/update`) | A build counts the signatures of `index.sig` against the release keys and the number in its own source (`internal/version`), or the keys their rotation chain ends at: one key and one today. |
 | The repository | GitHub | One person's account. It serves the manifest, the index and the release archives, and decides what is merged. |
 | The site | redundanet.com | Serves the one-line installers. A first install checks its archive against the index as served, not against the index's signature. |
 | The hub | `hub-hetzner` | One person's rented server. It holds no key but its own: it can admit nobody and delete nothing. |
@@ -51,11 +52,12 @@ Three facts about operator keys shape the design.
   one built into the binary, on the live network) and from then on from the
   manifests those keys signed: a manifest names the operators of the next
   one.
-- Several operators can be listed today, and then any one of them signs. So
-  a second operator today is a second key that can sign alone: more people,
-  and less safety.
-- A stolen key cannot be removed through the manifest, because the thief's
-  revisions continue the chain as well as the owner's. The way out is a new
+- Several operators can be listed, and unless the manifest sets
+  `operator_quorum` any one of them signs. So a second operator without a
+  quorum is a second key that can sign alone: more people, and less safety.
+- Where one signature is enough, a stolen key cannot be removed through the
+  manifest, because the thief's revisions continue the chain as well as the
+  owner's. The way out is a new
   descriptor from outside the chain, carried by a release
   (`docs/operators.md`, "Changing the operator keys").
 
@@ -169,10 +171,14 @@ quorum beside the keys it pinned.
 
 ### Rollout
 
+For the live network this is step 3, which is not started: point 1 is done,
+the rest waits for the people.
+
 An agent refuses a manifest with a key it does not know and stays on the
 revision it had. So the order is the one every new key has had.
 
-1. The release that knows the quorum. Nothing changes on any network.
+1. The release that knows the quorum. Nothing changes on any network. Done:
+   3.0.62.
 2. Every device of the network runs it. The status page shows the versions.
 3. One revision that lists the new operators, sets `operator_quorum`,
    raises `min_version` to that release, and carries the new descriptor in
@@ -199,14 +205,16 @@ From the revision of point 3 on, every revision takes the quorum.
 
 Whoever signs the release index decides what every device runs within the
 hour, and the rule above is part of that code. So the manifest's quorum is
-half of the claim and this is the other half. It is built second, and its
-details are settled then. This section fixes the rules.
+half of the claim and this is the other half. Its code is built and released
+in 3.0.63, with one key and a quorum of one in the source ("The quorum on the
+release index, the code as built", below); the signers and their keys are
+not started. These are its rules.
 
-- **The keys and the quorum are in source,** in `agent/internal/version`,
-  where the one release key is today: a list of keys and a number. No
-  variable, secret or workflow input sets them, as now.
-- **`index.sig` gains `cosignatures`,** as `manifest.sig` does. The signed
-  record does not change.
+- **The keys and the quorum are in source,** in `agent/internal/version`: a
+  list of keys and a number, `ReleaseKeys` and `ReleaseQuorum`. No
+  variable, secret or workflow input sets them.
+- **`index.sig` has `cosignatures`,** as `manifest.sig` does. The signed
+  record did not change.
 - **A binary installs only from an index that the quorum of its own
   built-in keys signed.**
 - **Each signer rebuilds.** `scripts/sign.sh release X.Y.Z` already builds
@@ -245,8 +253,9 @@ A key is not the only thing one person can leave with.
 
 ## The people and the rules
 
-`COMMUNITY.md` says today that the network has one operator and that a
-threshold is "to confirm". Before a key is made, it says:
+`COMMUNITY.md` says today that the network has one operator, and that a
+manifest can ask for several operators' signatures, which the live network
+does not set. Before a key is made, it says:
 
 - who the operators are;
 - what an operator checks before signing: the difference against main, on
@@ -258,6 +267,8 @@ threshold is "to confirm". Before a key is made, it says:
 - that a key is kept offline, never on a server and never in CI, as today;
 - that the removal of a member against their will is decided by the quorum,
   in public on a pull request. That item is "to confirm" there today.
+
+None of this is written yet: it is step 1.
 
 ## Limits, said plainly
 
@@ -317,11 +328,15 @@ signs, in the hands of whoever put it together.
 
 ## The steps, in order
 
-Each ends with something that runs.
+Each ends with something that runs. Where they stand on 26 December 2026:
+step 2 and the code of step 4 are built and released; steps 1, 3 and 5 and
+the signers of step 4 are not started.
 
-1. **The people and the rules.** Two more operators, and `COMMUNITY.md`
-   filled in as above. Exit: it is merged and names three people.
-2. **The agent.** The key, the rule, `cosignatures`, the quorum in the
+1. **The people and the rules.** Not started. Two more operators, and
+   `COMMUNITY.md` filled in as above. Exit: it is merged and names three
+   people.
+2. **The agent.** Built, released in 3.0.62 and 3.0.63 ("Step 2 as built"
+   and the sections after it). The key, the rule, `cosignatures`, the quorum in the
    descriptor, `manifest cosign`, `verify --base`, `sign.sh` and the
    `validate` check, the docs, and one more hard rule in `CLAUDE.md`: the
    quorum a device applies is the one of the manifest in force. Exit: on a
@@ -330,17 +345,19 @@ Each ends with something that runs.
    why; with two it is applied; two operators replace the third; a new
    device joins from a descriptor with a quorum; a device on the release
    before stays on its revision and takes the new one after its update.
-3. **The live network.** The rollout above. Exit: a revision of the live
-   manifest signed by two people, applied by every device.
-4. **The release index.** Exit: a release whose index two people signed,
+3. **The live network.** Not started. The rollout above. Exit: a revision
+   of the live manifest signed by two people, applied by every device.
+4. **The release index.** The code is built and released in 3.0.63; the
+   signers are not started. Exit: a release whose index two people signed,
    each after building it, installed by every device.
-5. **Accounts.** The organization, the required review, the second person
+5. **Accounts.** Not started. The organization, the required review, the second person
    for the site and the domain. Exit: `COMMUNITY.md` lists who holds what,
    and each of them has done their part once.
 
 ## Step 2 as built
 
-In the agent, on the branch `agent/operator-quorum`, 14 December 2026. It
+In the agent, on the branch `agent/operator-quorum`, 14 December 2026, and
+released in 3.0.62 that day. It
 follows "The quorum on the manifest" above. What building it settled beyond
 the draft:
 
@@ -385,10 +402,19 @@ exit; the `validate` job's own script through a sequence of commits; and
 repository with a stand-in for `gh`. Each rule was taken out in turn, 52
 in all, and a test failed every time.
 
-Not done: the trial on a network with running agents and a hub, which is
-what the step's exit asks, and the script against GitHub itself. Not
-changed: the informational signature step of the join workflow, which
+Not done on that day: the trial on a network with running agents and a hub,
+which is what the step's exit asks, and the script against GitHub itself.
+Not changed: the informational signature step of the join workflow, which
 still checks against one key.
+
+Since then: a trial network with a quorum of two of three operators has run
+with released agents (3.0.62, then 3.0.63) and a hub. Its revisions were
+signed with two operators' keys and applied by every device, and a device
+that was away followed through the revisions in between ("The revisions in
+between, as built"). The keys were made for the trial and held by one
+person, and the step's exit was not gone through point by point there.
+`scripts/sign.sh` has run against GitHub since, for releases and for
+revisions of the live manifest, each with one signer.
 
 ## Found after 3.0.62
 
@@ -488,7 +514,8 @@ from before a change sign for a while stands until every device has it.
 
 ## The quorum on the release index, the code as built
 
-The first half of step 4: what a build does. Nothing is switched on. The
+The first half of step 4: what a build does, released in 3.0.63 on 16
+December 2026. Nothing is switched on. The
 source lists the one release key and a quorum of one, and with those every
 file and every check is what it was.
 
@@ -526,24 +553,27 @@ nothing we write says otherwise.
 
 ## What this changes in RFC 0001
 
-- F5, "one operator key at first, a threshold later": this is the later.
-- The open question "Manifest signing threshold" is answered: two of three.
-- Phase 4 loses "threshold signing of the manifest" when step 3 is done.
+Version 5 of RFC 0001 carries what is built of this: F5 and its membership
+section say that a quorum of operators is built and set on no live manifest,
+and its settled questions name `operator_quorum`. What still waits there for
+the steps that are not started:
+
 - The threat table's row "A stolen operator key" changes when step 3 is
-  done: such a key signs nothing alone and is replaced by a revision. The
-  row for the release pipeline changes with step 4.
+  done: on the live network such a key then signs nothing alone and is
+  replaced by a revision. The row for the release pipeline changes with the
+  signers of step 4.
 - "The rules that rest on trust" asks who holds the operator key and how a
   second operator is added. Step 1 answers both.
 
 ## Questions for the maintainer
 
-| | Question | What this draft assumes |
-| --- | --- | --- |
-| 1 | Plain signatures that devices count, or one threshold signature (FROST)? | Plain signatures, for the reasons under "Alternatives considered". |
-| 2 | How many? | Two of three. It survives one lost key and one stolen key, and grows by a revision. |
-| 3 | Who are the other two? | Not named here. Members of the network, chosen by the maintainer. |
-| 4 | Does the maintainer's key stay one of the three? | Yes. |
-| 5 | Should any act take fewer signatures, such as an urgent removal? | No. One rule for every revision; a member's own revocation of a device needs no operator already. |
-| 6 | Are the release signers the same people as the operators? | They may be, with separate keys. |
-| 7 | A second hub, run by another person? | Not in this RFC. |
-| 8 | Does the repository move to an organization, and when? | Yes, in step 5, with a release that carries the new addresses. |
+| | Question | What this document assumes | Where it stands |
+| --- | --- | --- | --- |
+| 1 | Plain signatures that devices count, or one threshold signature (FROST)? | Plain signatures, for the reasons under "Alternatives considered". | Built so, in 3.0.62. |
+| 2 | How many? | Two of three. It survives one lost key and one stolen key, and grows by a revision. | The program takes any number from one to the number of operators, and warns when it is all of them. The live network's number is set in step 3. |
+| 3 | Who are the other two? | Not named here. Members of the network, chosen by the maintainer. | Open. |
+| 4 | Does the maintainer's key stay one of the three? | Yes. | Decided with step 1. |
+| 5 | Should any act take fewer signatures, such as an urgent removal? | No. One rule for every revision; a member's own revocation of a device needs no operator already. | Built so: one rule for every revision. |
+| 6 | Are the release signers the same people as the operators? | They may be, with separate keys. | Decided with step 4's signers. |
+| 7 | A second hub, run by another person? | Not in this RFC. | A manifest can list several hubs, and an agent keeps a channel to each. The live network has one. |
+| 8 | Does the repository move to an organization, and when? | Yes, in step 5, with a release that carries the new addresses. | Open, step 5. |

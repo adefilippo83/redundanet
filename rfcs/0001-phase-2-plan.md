@@ -1,13 +1,20 @@
 # RFC 0001, phase 2: building the native engine
 
-- Date: 2026-11-02
-- Status: plan; the RFC's Design part is the specification, this page is the
-  order of work and the test each step must pass
-- Gate it serves: G2, end of July 2027
+- Date: 2026-11-02; status added 2026-12-26
+- Status: done. M1 to M6 were built in the order below between 2 and
+  5 November 2026 and released in 3.0.0. This page is the record of that
+  work: the order, the test each step had to pass, and the dated notes of
+  what each step turned out to be. It is not kept up with the program;
+  [RFC 0001](0001-redundanet-3.md) says what the program does now
+- Gate it served: G2, which the plan put at the end of July 2027 and which
+  was never run as a gate
+- Left of M6 as it is written below: signing and notarization, which still
+  wait for their credentials; a member's backup and restore on Windows; and
+  the G2 record, which was not written
 
 ## Where phase 1 ended
 
-The control plane is on the network: the hub on hub-hetzner relays, collects
+As it stood on 2 November 2026. The control plane is on the network: the hub on hub-hetzner relays, collects
 the census and publishes the page under `/v3/`; falcon and falcon-1 run the
 agent as a system service, took three signed updates by themselves and
 survived a deliberately failed one; the maintainer's Mac joins as a client
@@ -380,7 +387,8 @@ The hub and node sides of the RFC's "Health" section.
   feeds it names, folders, URLs and addresses and checks none come out.
   Left in M6: signing and notarization behind the credentials, and the
   G2 record once four weekly tests have passed and a member on another
-  platform has backed up and restored.
+  platform has backed up and restored. Neither was done: the binaries ship
+  unsigned, and no G2 record was written.
 
 ## Order and reasons
 

@@ -2,9 +2,11 @@
 
 - Status: Passed
 - Date: 2026-11-01
-- Spike: `spike/` on the branch `spike/transport`; `spike/README.md` has the
-  measurement protocol and every number
-- Consequences: written into version 4 of [RFC 0001](0001-redundanet-3.md)
+- Spike: `spike/`, which is kept as it was and not edited; `spike/README.md`
+  has the measurement protocol and every number
+- Consequences: written into version 4 of [RFC 0001](0001-redundanet-3.md).
+  This page is the record of that day and is kept as written; "Since then"
+  at its end says what became of each decision
 
 G0 is the gate the RFC put before every other decision: a prototype of the
 transport, measured on the live network, and a one-page decision with the
@@ -45,7 +47,8 @@ to be cheaper to ask than to argue about.
    proves identity, the signed manifest, NAT traversal and self-update on
    real machines; then the native engine; then the old stack retires. The
    price is the first cross-platform backup moving from February to July
-   2027. The reasoning is in the RFC's Phases and Migration plan.
+   2027. The reasoning was in version 4 of the RFC, under Phases and
+   Migration plan.
 
 ## What was measured
 
@@ -178,3 +181,31 @@ None of this would differ with another transport library.
 The control plane of phase 1, as the RFC now describes it; filing the quic-go
 issue and pull request; and, when a member enables port sharing on a router,
 the one measurement that would close the tinc comparison.
+
+## Since then
+
+Added on 26 December 2026, against the released agent 3.0.92.
+
+- **Decision 1** stands: the agent is Go with no cgo, on six targets.
+- **Decision 2** changed in the building. The agent does not move one
+  connection between paths. A session with a peer holds up to two QUIC
+  connections, one through the relay and one direct, and a new stream takes
+  the direct one while it is alive. A path that dies takes its streams with
+  it, and the request is made again on the other. That needs no patch to
+  quic-go and has no limit on how often a path changes, so findings 1 and 2
+  no longer bear on the product, and the issue and the pull request for
+  quic-go were not filed. Finding 4 was followed: quic-go owns the raw
+  socket.
+  What the direct path costs to get is the larger part of the RFC's
+  transport section: the punch, the measurement of a router and the search
+  for its port.
+- **Decisions 3, 4 and 5** stand. The port of the fallback is the hub's own,
+  named in the manifest, and the live hub's is 8443 and not 443. The device
+  certificate is in the leaf's critical extension.
+- **Decision 6** held, faster than its dates. The control plane ran alone on
+  the live network from 2 November 2026, the engine was built on it in the
+  days after, and both were in 3.0.0 on 5 November 2026. RedundaNet 2 ended
+  on 13 November 2026.
+- **Not measured, still.** No measurement of a Pi 4 is recorded, and the
+  segment size is 1 MiB. No measurement that closes the comparison with tinc
+  is recorded either, and tinc is gone with RedundaNet 2.

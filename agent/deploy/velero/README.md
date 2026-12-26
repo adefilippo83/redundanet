@@ -100,14 +100,12 @@ to delete one, and to run a command in them.
   is handed out until it answers, ends or is gone. That is so whatever
   the cluster counts of its restarts: a pod that was stopped with its
   node shows an agent that ended and no restart, until the node starts
-  it again. Only a pod whose agent never started took no seat. (The
-  script before 3.0.89 went by the count of restarts alone, and could
-  hand the seat of such a pod to another.)
+  it again. Only a pod whose agent never started took no seat.
 - It reads the pool again when the Secret changes: a pool replaced is
   followed without a restart. A line that is no seat is passed by and
   named by its number.
 - One of it runs, and no more (`replicas: 1`, `Recreate`): two would give
   one seat to two pods.
 
-`redundanet seats show` (from 3.0.85) is how it knows which device a line
+`redundanet seats show` is how it knows which device a line
 of the pool is, without taking it.

@@ -15,7 +15,7 @@ pod` ([cli.md](../../../docs/cli.md#node-commands)), which makes the
 container a device and then runs the agent.
 
 ```
-ghcr.io/adefilippo83/redundanet:VERSION     # from 3.0.80, amd64 and arm64
+ghcr.io/adefilippo83/redundanet:VERSION     # a stable release, amd64 and arm64
 ghcr.io/adefilippo83/redundanet:latest      # the newest stable release
 ```
 
@@ -59,7 +59,7 @@ spec:
       securityContext: {fsGroup: 65532}
       containers:
       - name: redundanet
-        image: ghcr.io/adefilippo83/redundanet:3.0.80
+        image: ghcr.io/adefilippo83/redundanet:3.0.92
         args: ["--s3", "--s3-credentials", "/rn/credentials"]
         securityContext:
           runAsUser: 65532
@@ -99,7 +99,7 @@ and is never given the device's volume: it holds the key pair of the
 pod's port and nothing of the member. The file is the agent's user's, so
 the tool runs as that user or as root. restic makes its bucket at `init`;
 for a tool that expects its bucket to be there, `redundanet s3 make NAME`
-in the agent's container makes it (from 3.0.81).
+in the agent's container makes it.
 [s3.md](../../../docs/s3.md) says what the interface answers.
 
 The volume has to be writable by user 65532. `fsGroup` sees to that on
@@ -168,7 +168,7 @@ The file is read once, by a volume that has no identity, and makes the
 pod one more device of the phrase's member. It is not read again, so the
 Secret can be deleted once the pod runs (`optional: true` lets the pod
 start without it). A pod that has no identity and finds no file there
-waits for it and does not end (from 3.0.82): it goes on when the Secret
+waits for it and does not end: it goes on when the Secret
 is made, or when the device is given its identity from a terminal in the
 container. Whoever can read that Secret while it is there can
 read everything the member has stored: keep it for as short a time as
@@ -181,7 +181,7 @@ device with the client role.
 
 ## A pod on a seat
 
-From 3.0.84 a pod can run on a seat instead of on the member's phrase
+A pod can run on a seat instead of on the member's phrase
 ([docs/s3.md](../../../docs/s3.md#seats-for-devices-that-hold-no-key-of-yours)).
 A seat is made ahead and lent with a bucket by the device that keeps
 the bucket, which is a device of yours outside the pod; the pod holds no
@@ -210,7 +210,7 @@ The chart in `../chart` does this for the pod that backs up a namespace
 (`identity.seatSecret`), and `../velero` for Velero's server and for the
 pods Velero makes, each of which is handed a seat of a pool
 ([docs/kubernetes.md](../../../docs/kubernetes.md#a-seat-in-the-phrases-place)).
-`redundanet seats show` (from 3.0.85) says which device a seat is
+`redundanet seats show` says which device a seat is
 without taking it, which is how a pool is handed out.
 
 ## Another network
@@ -267,8 +267,8 @@ signature first:
 
 ```bash
 redundanet release verify --index releases/index.yaml
-bash agent/deploy/image/context.sh 3.0.80 releases/index.yaml context
-docker build --platform linux/amd64 --build-arg VERSION=3.0.80 -t redundanet:3.0.80 -f agent/deploy/image/Dockerfile context
+bash agent/deploy/image/context.sh 3.0.92 releases/index.yaml context
+docker build --platform linux/amd64 --build-arg VERSION=3.0.92 -t redundanet:3.0.92 -f agent/deploy/image/Dockerfile context
 ```
 
 It downloads the archives with `gh`, or takes them from the directory
@@ -277,7 +277,7 @@ It downloads the archives with `gh`, or takes them from the directory
 published image is the release's own, byte for byte:
 
 ```bash
-id=$(docker create ghcr.io/adefilippo83/redundanet:3.0.80)
+id=$(docker create ghcr.io/adefilippo83/redundanet:3.0.92)
 docker cp "$id":/usr/local/bin/redundanet . && docker rm "$id"
 sha256sum redundanet    # and the same of the file in the release's archive
 ```

@@ -2,12 +2,70 @@
 
 One binary on Windows, macOS and Linux, with a native storage engine.
 
-- Status: Draft
-- Version: 4
-- Date: 2026-11-01
+- Status: Implemented, but for what "What is not built" lists below. Released as RedundaNet 3, 3.0.0 on 5 November 2026; this version describes the program as of 3.0.92
+- Version: 5
+- Date: 2026-12-26
 - Author: Alessandro De Filippo
 - Discussion: https://github.com/adefilippo83/redundanet/discussions/132
 - Gates passed: [G0, the transport decision](0001-g0-decision.md)
+
+---
+
+## What this version is
+
+Versions 1 to 4, of October and November 2026, were a plan. This one says
+what was built from it, as of the released agent 3.0.92: every section below
+is in the present where the program does what it says, and names what the
+plan asked for and the program does not do. `docs/` is the reference for how
+to use the program; this document is the reference for why it is made the way
+it is. The plan as it was drafted is in the history of this file.
+
+**What is not built.** Each is named again where its section is.
+
+- The invite signed by an active member and the inviter's confirmation (F3).
+  The manifest has a place for them; no command makes one.
+- A schedule for the bandwidth caps, and the two classes inside a cap (F8).
+- The page suggesting the phrase check (F16b); the check is a command.
+- The hub's manifest mirror and its join endpoint (F22). The agent has both
+  client sides; the hub of this repository answers neither.
+- The guide for a new community (F23). `COMMUNITY.md` has its outline.
+- The tray application.
+- A key held in the OS keystore; a storage service that runs with nobody
+  logged in on macOS and Windows.
+- A reminder before a manifest's signature runs out of age.
+- The pending set of a backup run in progress, which a cleanup that looks the
+  other way stands in for.
+- The pause of a backup set that is being restored into, and a check of free
+  space before a restore.
+- A way for a device to take over the snapshots of a retired one.
+- The check of a storage disk by the identity of its volume and the
+  platform's volume events. The marker on the disk is what decides.
+- Requests without an owner refused (the third step of shares keyed by
+  owner).
+- Content-defined chunking; extended attributes, ACLs and ownership in a
+  snapshot.
+
+**What is built and not active, or never tried.** Windows signing and macOS
+notarization are in the release workflow and wait for their secrets. The
+Windows and the Intel Mac builds have not run on the live network, and no
+measurement of a Raspberry Pi 4 is recorded. No second community runs a network on the
+binary. The gates G1, G2 and G3 were not run as gates.
+
+**What went another way.** The control plane ran alone for days, not for
+months, and the engine was in the first stable release. RedundaNet 2 ended on
+one day. The live network's descriptor is built into the binary. A join
+request is an issue on GitHub. A storage node is a Linux system service that
+one step as root installs.
+
+**What came after, each in a document of its own.** A quorum of maintainers
+([RFC 0002](0002-maintainer-quorum.md)), the S3 interface
+([RFC 0003](0003-s3-interface.md)), a bucket shared by a member's devices
+([RFC 0004](0004-shared-buckets.md)), seats and Kubernetes
+([RFC 0005](0005-devices-that-come-and-go.md)), and a storage node that holds
+no key ([RFC 0006](0006-a-storage-node-without-the-key.md)). Built with no
+RFC of their own: the one-line installers, pairing by a code, several hubs,
+the retention lock, signed statements and the reports made of them, the
+Raspberry Pi image.
 
 ---
 
@@ -16,140 +74,151 @@ One binary on Windows, macOS and Linux, with a native storage engine.
 ### Summary
 
 RedundaNet 3 is one binary that turns a group of people who trust each other
-into a backup service for each other, on Windows, macOS and Linux, with no root
-and no Docker. A member installs it, keeps a disk online, and gets space on
-everyone else's disks in proportion to what they contribute. Files are
-encrypted on the member's own machine and spread with erasure coding, so no
-single node, and no single member, can read or lose anyone's data.
+into a backup service for each other, on Windows, macOS and Linux, with no
+Docker and no container. A member installs it, keeps a disk online, and gets
+space on everyone else's disks in proportion to what they contribute. Files
+are encrypted on the member's own machine and spread with erasure coding, so
+no single node, and no single member, can read or lose anyone's data.
 
-What stays from RedundaNet 2: the social contract (membership is a pull request
-reviewed by people), the Git manifest as the source of truth, client-side
-encryption, k-of-n erasure coding, the hub as a dumb relay plus a public status
-page, and the GPL-3 licence that lets any community fork the repository and run
-its own network.
+What stayed from RedundaNet 2: the social contract (membership is a pull
+request reviewed by people), the Git manifest as the source of truth,
+client-side encryption, k-of-n erasure coding, the hub as a dumb relay plus a
+public status page, and the GPL-3 licence that lets any community fork the
+repository and run its own network.
 
-What changes: Docker and tinc go away, replaced by an in-process userspace mesh
-that needs no privileges; the Python runtime and the gpg binary go away,
-replaced by a single static executable with its own keys; and Tahoe-LAFS is
-replaced by a native storage engine that knows who owns each share, so usage
-is measured by servers instead of self-reported and quotas are bounded by
-servers instead of trusted, repair works without the owner, and there is no
-lease crawler to break. The binary never embeds or talks to Tahoe: it ships
-first as a control plane beside today's nodes, then with the engine, and the
-live network moves its data to the engine by re-upload while the old stack
-keeps serving until the last member has moved.
+What changed: Docker and tinc went away, replaced by an in-process userspace
+mesh that needs no privileges; the Python runtime and the gpg binary went
+away, replaced by a single static executable with its own keys; and
+Tahoe-LAFS was replaced by a native storage engine that knows who owns each
+share, so usage is measured by servers instead of self-reported and quotas
+are bounded by servers instead of trusted, repair works without the owner,
+and there is no lease crawler to break. The binary never embedded or talked
+to Tahoe. Members moved to the engine by backing their folders up again, and
+RedundaNet 2 ended on 13 November 2026.
 
 The promise in one line: a storage community you join with a pull request, run
 from one binary, that no company can take away.
 
 ### Problem
 
-RedundaNet 2 works, with 10 nodes, 6 members, 263k objects and no file lost in
-19 months, but it only works for people who already run Linux servers. Every
-pain point below has been hit on the live network, not imagined.
+This is why RedundaNet 3 was built. RedundaNet 2 worked, with 10 nodes, 6
+members, 263k objects and no file lost in 19 months, but only for people who
+already ran Linux servers. Every pain point below was hit on its live
+network, not imagined.
 
 **For a member**
 
 - Linux only, root required, Docker required. The three candidates who would
   have joined from a Mac or a Windows PC could not.
-- Joining takes a GPG key on a keyserver, a form, an issue, a bot PR and a
-  merge, then a CLI with four commands. The identity step alone loses most
+- Joining took a GPG key on a keyserver, a form, an issue, a bot PR and a
+  merge, then a CLI with four commands. The identity step alone lost most
   non-technical people.
-- Backup is a Samba share plus a sidecar on the node. A laptop user has nothing
-  to point at a folder.
-- Restore on a new machine depends on a capability string the member has to
-  keep somewhere. Nobody has tested a restore from scratch.
+- Backup was a Samba share plus a sidecar on the node. A laptop user had
+  nothing to point at a folder.
+- Restore on a new machine depended on a capability string the member had to
+  keep somewhere. Nobody had tested a restore from scratch.
 
 **For the operator**
 
-- Every outage of the last year came from the plumbing, not the storage: the
+- Every outage of its last year came from the plumbing, not the storage: the
   tinc network namespace trap, the compose override silently dropped, the disk
   that mounted empty, Compose v1 on a new OS.
-- Tahoe-LAFS upstream is dormant since December 2024. Its SFTP frontend never
-  closes sessions, its lease crawler crashed on every restart and nobody
-  collected garbage from September to October 2026, its dependencies are
+- Tahoe-LAFS upstream has been dormant since December 2024. Its SFTP frontend
+  never closed sessions, its lease crawler crashed on every restart and nobody
+  collected garbage from September to October 2026, its dependencies were
   pinned by hand after a pyOpenSSL release broke every container.
-- Quotas are on trust because the storage server does not know whose share it
-  holds. A usage report 11 days old is the normal state of one member today.
-- Repair needs the owner's client. If a member is away for months, nobody can
-  repair their objects.
-- The hub is a rendezvous that must see real IP addresses, which a proxied host
-  cannot do, so the network needs two hubs of two different kinds.
+- Quotas were on trust because the storage server did not know whose share it
+  held. A usage report 11 days old was the normal state of one member.
+- Repair needed the owner's client. If a member was away for months, nobody
+  could repair their objects.
+- The hub was a rendezvous that had to see real IP addresses, which a proxied
+  host cannot do, so the network needed two hubs of two different kinds.
 
-**For a community that wants its own network**
+**For a community that wanted its own network**
 
-- The quickstart says fork the repo and edit the manifest, and that is true,
-  but the result is a Linux fleet with a Docker stack to operate, not something
-  a club hands to its members.
+- The quickstart said fork the repo and edit the manifest, and that was true,
+  but the result was a Linux fleet with a Docker stack to operate, not
+  something a club hands to its members.
 
-The common cause is that RedundaNet 2 is a deployment of three excellent but
-unrelated programs (Tahoe, tinc, Docker) glued by Python. The glue is where the
-failures live, and the glue is what forbids other platforms.
+The common cause was that RedundaNet 2 was a deployment of three excellent but
+unrelated programs (Tahoe, tinc, Docker) glued by Python. The glue was where
+the failures lived, and the glue was what forbade other platforms.
 
 ### Goals and non-goals
 
-**Goals**
+**Goals**, each with where it stands.
 
-1. One binary per platform (Windows x64, macOS arm64 and x64, Linux x64 and
-   arm64) that installs without administrator rights and runs as a user
-   service. A storage node on macOS or Windows that must keep running with
-   nobody logged in takes one administrator step, and only that.
+1. One binary per platform (Windows x64, macOS arm64 and x64, Linux x64,
+   arm64 and 32-bit ARM) that installs on a computer without administrator
+   rights and runs as a user service. Met. A storage node is a Linux machine
+   and a system service under a user of its own: one step as root installs
+   it, and from then on it updates itself.
 2. A member joins with the app: generate a key, write down a recovery phrase,
    submit a request, wait for a human to approve. No GPG, no CLI, no Git
-   knowledge.
+   knowledge. Met, with one thing the plan did not say: the request is an
+   issue on GitHub, so joining takes a GitHub account.
 3. Back up folders from any device, restore them on any device with the
    recovery phrase and the network's public descriptor, and no other secret.
+   Met.
 4. Contribute a disk and receive an allocation in proportion, measured and
-   bounded by the storage servers, not by trust.
+   bounded by the storage servers, not by trust. Met.
 5. Durability that is measured and repaired by the network itself, including
-   for members who are offline for months.
+   for members who are offline for months. Met.
 6. Keep the trust model: client-side encryption, hosts see only ciphertext,
    membership decided by people, identity owned by the member, no central
-   server that can read, admit or expel on its own.
+   server that can read, admit or expel on its own. Met.
 7. Keep the fork story and make it real: a community starts its own network
-   with one manifest and one hub, documented end to end.
+   with one manifest and one hub, documented end to end. The program does it
+   and test networks run so; the guide is not written.
 8. Migrate the live network without a flag day and without losing a file.
+   Not met as written. RedundaNet 2 ended on one day, 13 November 2026, eight
+   days after 3.0.0; a member who had not moved by then backs up again from
+   their own disks (see Migration).
 
-**Non-goals, for this version**
+**Non-goals**
 
 - Public or anonymous networks. Members are people vetted by people; the design
   assumes it.
 - Mobile apps. A phone backs up through a desktop or a NAS node, if at all.
 - Real-time sync between devices, shared folders, or multi-writer
-  collaboration. This is backup, one writer per root.
+  collaboration. This is backup, one writer per root. A bucket of the S3
+  interface that a member's devices share (RFC 0004) is still kept by one
+  device, which makes every change.
 - A hosted service, billing, or any revenue path. Communities fund their own
-  hubs, as today.
-- Reading RedundaNet 2 share files with the new engine. Migration is by
-  re-upload (see Migration plan).
-- A native GUI toolkit. The first interface is a local web page served by the
-  agent; a tray application comes later if members ask for it.
-- The SFTP frontend and the FUSE mount of RedundaNet 2. They retire when a
-  node leaves its compose stack; restore and the local page replace them, and
-  a configured `SYNC_DIR` becomes a backup set.
+  hubs.
+- Reading RedundaNet 2 share files with the engine. Migration was by
+  re-upload (see Migration).
+- A native GUI toolkit. The interface is a local web page served by the
+  agent. A tray application was left for later and is not built.
+- The SFTP frontend and the FUSE mount of RedundaNet 2. They went with the
+  old stack; restore and the local page replace them. Since then the agent
+  answers the S3 protocol on loopback for backup tools (RFC 0003), which is
+  not a mount and not for a person to work in.
 
 ### Users and jobs to be done
 
 Three kinds of people use the product, and they want different things from it.
 
-| User | Who they are today | What they need to do | What success looks like |
+| User | Who they are | What they need to do | What success looks like |
 | --- | --- | --- | --- |
-| Member | Six people in the live network, mostly technical; the next ones are friends of members on Mac or Windows | Join, keep a node online, back up folders, restore on a new machine, see that their data is safe | Joined in a day, a first restorable snapshot after the first evening, a restore test that works, never thinks about it again |
-| Community operator | The maintainer, and the one or two people who review join requests | Run the hub, approve and remove members, watch the status page, roll out updates, handle the member whose node is misbehaving | An update that cannot strand a node, a page that tells the truth, a member removal that is one merge |
+| Member | Six people on the live network, mostly technical; the next ones are friends of members on Mac or Windows | Join, keep a node online, back up folders, restore on a new machine, see that their data is safe | Joined in a day, a first restorable snapshot after the first evening, a restore test that works, never thinks about it again |
+| Community operator | The maintainer, who reviews and signs join requests | Run the hub, approve and remove members, watch the status page, roll out updates, handle the member whose node is misbehaving | An update that cannot strand a node, a page that tells the truth, a member removal that is one merge |
 | Forker | A LUG, a cooperative, an office, a large family | Start a network of their own with their own rules and keep it running without the original maintainer | A manifest, a hub and a first member in one afternoon, following one guide |
 
 The member is the one the binary is for. The operator and the forker are served
 by the same binary in hub mode plus the repository as a template.
 
 A member has two kinds of devices: a storage node that stays on (a Raspberry
-Pi, a NAS, an old PC) and client devices that come and go (a laptop). The
-product must treat both as the same member, and a member with only a laptop
-must still be able to join as a client without contributing disk, at the
-allocation their community decides.
+Pi, a NAS, an old PC) and client devices that come and go (a laptop). Both are
+the same member, and a member with only a laptop joins as a client without
+contributing disk, at the allocation the manifest gives them. A storage node
+paired from a computer holds no key to the member's backups (RFC 0006); one
+that makes its own identity is both kinds at once.
 
 ### Principles
 
 The six principles of RedundaNet 2 stay, worded as tests a design must pass.
-Three are added by the move to a product.
+Three were added by the move to a product.
 
 1. **Nobody can read your data.** Encryption happens on the member's device; a
    storage host, a relay, the hub and the maintainer see ciphertext and opaque
@@ -167,314 +236,305 @@ Three are added by the move to a product.
    uplinks. Test: two members both behind NAT exchange data; a relay carries it
    when hole punching fails.
 5. **Verified members, not anonymous.** People approved by people, and the
-   rules that rest on that trust are stated. Test: the manifest says who
-   vouched for whom, and each vouch is a signature anyone can verify.
+   rules that rest on that trust are stated. Every member is admitted by a
+   revision of the manifest that the operators signed, and the request is a
+   public issue. The plan's own test, a manifest that says who vouched for
+   whom with a signature for each vouch, is not built.
 6. **Boring operations.** One binary, a service that restarts itself, an update
    that rolls back on failure, a status page that tells the truth. Test: an
    operator can leave for a month.
-7. **No privileges.** (new) Install and run as an ordinary user: the client
-   role on every platform, and storage on Linux. Unattended storage on macOS
-   and Windows takes one administrator step, because those systems run nothing
-   for a user who is not logged in. Nothing in the design needs a kernel
-   driver or a TUN device.
+7. **No privileges.** (new) A computer installs and runs the agent as an
+   ordinary user. A Linux storage node takes one step as root, which makes a
+   service user that owns everything after it. Nothing in the design needs a
+   kernel driver or a TUN device.
 8. **Fairness is enforced, not assumed.** (new) Servers know whose bytes they
    hold and refuse writes past a bound of twice a member's budget by default;
    the member's own client stops at the budget itself; the usage on the status
    page comes from servers, not from self-reports, so a member over budget is
    visible to everyone. Test: a member who removes the client check from their
    build is refused at the bound and shown over budget on the page.
-9. **Your community, your network.** (new) Nothing in the code points to the
-   original network; a fork edits one file, signs it with its own operator key
-   and runs its own hub. On an unmodified binary a fork takes its updates from
-   the original release chain, which can ship code but never change the fork's
-   membership. Test: a second network has run for a month on an unmodified
-   binary.
+9. **Your community, your network.** (new) A fork writes its own manifest,
+   signs it with its own operator key and runs its own hub. The plan said that
+   nothing in the code would point to the original network; that changed, for
+   the sake of an install with nothing to paste: the live network's
+   descriptor is one value in `agent/internal/version`, every command takes
+   another network's descriptor in its place, and a fork that builds its own
+   binary changes that value. On an unmodified binary a fork takes its
+   updates from the original release chain, which can ship code but never
+   change the fork's membership. Test networks have run on unmodified
+   binaries for weeks; no second community has.
 
 ### Functional requirements
 
-Numbered so the design and the milestones can refer to them. "Must" is in
-scope before G2; "later" is after the native engine ships.
+Numbered so the design can refer to them. Each says what the program does;
+where the plan asked for more, the line says what is not built.
 
 **Identity and membership**
 
 - F1. The app generates the member's key on first run and shows a recovery
   phrase once; the phrase and the network's public descriptor restore identity
-  and data on another device, with no other secret. Must.
-- F2. A member can authorize additional client devices without a change to
-  the manifest. A storage device is a manifest entry, so adding or replacing
-  one is a one-line request the app submits. Must.
-- F3. Joining is a request the app submits (name, member key, contribution,
-  first storage device if any, and an invite signed by an active member) that
-  lands as a reviewable change to the manifest; a human merges it. Must.
+  and data on another device, with no other secret.
+- F2. A member authorizes additional client devices without a change to
+  the manifest, by a pairing code or by certifying a request. A storage
+  device is a manifest entry, so adding or replacing one is a request the app
+  fills in.
+- F3. Joining is a request the app fills in (name, member key, contribution,
+  first storage device if any) that lands as a reviewable change to the
+  manifest; a human signs and merges it. Not built: the invite signed by an
+  active member that the plan put in the request.
 - F4. Leaving, or removal by operators, is a manifest change; the member's
-  shares are deleted after a grace period the community sets. Must.
-- F5. Every node verifies the manifest's origin before applying it; a
-  compromised hosting account cannot add a node silently. Must (one operator
-  key at first, a threshold later).
+  shares are deleted after a grace period the community sets.
+- F5. Every device verifies the manifest's origin before applying it; a
+  compromised hosting account cannot add a node silently. One operator key
+  signs on the live network; a quorum of several is built and set on no live
+  manifest yet (RFC 0002).
 
 **Network**
 
-- F6. Nodes reach each other without open ports, with direct paths when NAT
-  allows and a relay otherwise; no privileges required. Must.
-- F7. Only nodes listed in the manifest, or certified by a listed member, can
-  connect. Must.
-- F8. Bandwidth limits per node, upload and download, with a schedule, so a
-  backup never saturates a home uplink. Must.
+- F6. Devices reach each other without open ports, with direct paths when NAT
+  allows and a relay otherwise; no privileges required.
+- F7. Only devices listed in the manifest, or certified by a listed member, can
+  connect.
+- F8. Bandwidth limits per device, upload and download, so a backup never
+  saturates a home uplink. Not built: a schedule for them.
 
 **Storage**
 
 - F9. A storage node contributes a directory on a disk of the member's choice;
   the app refuses to run storage on the wrong disk, and a disk that disappears
   while running is reported, never replaced by the system disk (the October
-  2026 incident must be impossible). Must.
-- F10. Allocation per member = contribution × k/n minus the community reserve,
-  computed from the manifest; the client stops at it, servers refuse share
-  bytes past `quota_headroom` times the matching budget, and the status page
-  shows usage as servers
-  count it. Must.
+  2026 incident is impossible).
+- F10. Allocation per member = contribution less the community reserve, times
+  k/n, computed from the manifest; the client stops at it, servers refuse
+  share bytes past `quota_headroom` times the matching budget, and the status
+  page shows usage as servers count it.
 - F11. Placement puts the n shares of an object on n distinct servers where
   the network has them, never on fewer than k, and on distinct members where
-  possible. Must.
+  possible.
 - F12. Every object is checkable and repairable from k shares by any node,
-  without the owner's keys. Must.
+  without the owner's keys.
 
 **Backup and restore**
 
 - F13. A member picks folders; the app backs them up on a schedule,
   incrementally, deduplicated within the member's own data by whole file and
-  fixed 64 MiB chunk, with snapshots. Must.
-- F14. Snapshots are retained by a policy the member sets (for example daily
-  for 30 days, monthly for a year); pruned objects are deleted from the grid.
-  Must.
-- F15. Restore any snapshot, whole or by folder, on any device of the member,
-  from the recovery phrase and the network's public descriptor, with no other
-  secret. Must.
+  fixed 64 MiB chunk, with snapshots.
+- F14. Snapshots are retained by a policy the member sets (by default
+  everything for 7 days, then one a day for 30 days, one a week for 12 weeks,
+  one a month for 12 months); pruned objects are deleted from the grid.
+- F15. Restore any snapshot, whole or by folder or file, on any device of the
+  member, from the recovery phrase and the network's public descriptor, with
+  no other secret.
 - F16. Two checks, kept apart on purpose. F16a: a sample restore the app runs
-  on its own every month from the device's stored keys, on any device that
-  backs up, headless ones included, reported to the status page. F16b: "check
-  my recovery phrase", an action the member starts on the device itself, which
-  proves the paper copy without restoring anything; the app suggests it at
-  most once a quarter and never schedules it. Must.
-- F17. Excludes by pattern; large files resumable across restarts; moved and
-  renamed files not re-uploaded. Must.
+  on its own every week (the plan said every month) from the device's stored
+  keys, on any device that backs up, headless ones included, reported to the
+  status page. F16b: "check my recovery phrase", the command `identity
+  check`, which the member starts on the device itself and which proves the
+  paper copy without restoring anything. Not built: the page suggesting it
+  once a quarter.
+- F17. Excludes by pattern; a share's upload resumes where it stopped; moved
+  and renamed files are not uploaded again.
 
 **Health and operations**
 
-- F18. Each node reports liveness, free space, and a census of what it holds;
-  the hub aggregates them into a public status page that shows counts of
-  objects per number of copies, never individual objects. Must.
+- F18. Each device reports liveness, free space, and a census of what it
+  holds; the hub aggregates them into a public status page that shows counts
+  of objects per number of copies, never individual objects.
 - F19. The network repairs under-placed objects without human action, and
-  rebalances after a k-of-n change on the owners' own devices, without anyone
-  else's action; the status page shows progress. Must.
+  converts after a k-of-n change on the owners' own devices, without anyone
+  else's action; the status page shows progress.
 - F20. Self-update from signed releases, with a health check and automatic
   rollback to the previous binary; the manifest can require a minimum version.
-  Must.
-- F21. A local page on each node shows status, backups, restores, logs and
-  settings; the CLI drives the same API. Must.
-- F22. The hub mode runs in the same binary: relay, manifest mirror, status
-  page, join endpoint. Must.
+- F21. A local page on each device shows status, backups, restores, the log
+  and settings; the CLI drives the same API.
+- F22. The hub mode runs in the same binary: relay, census collector, status
+  page, and a mailbox for pairing. Not built: the manifest mirror and the
+  join endpoint. The agent asks a hub for both, and the hub of this
+  repository answers neither.
 
 **Fork kit**
 
-- F23. One guide takes a new community from an empty repository to a running
-  hub and a first member. The binary carries no reference to the original
-  network: which network an app joins comes from the network descriptor in the
-  invite. The guide states what a fork needs: a GitHub repository with
-  Actions, a VPS for the hub, an operator key, and either the original release
-  chain or its own release key and build. Must.
+- F23. Not built as the plan wrote it: one guide that takes a new community
+  from an empty repository to a running hub and a first member. `COMMUNITY.md`
+  has its outline, and what a fork needs is as the plan said: a GitHub
+  repository with Actions, a server for the hub, an operator key, and either
+  the original release chain or its own release key and build. Which network
+  an install joins is the descriptor built into the binary, or another one
+  given to `network join`.
 
 ### Non-functional requirements
 
-The numbers come from the live network: a Raspberry Pi 4 with a USB disk, a
-2 GB virtual machine, an uplink of 0.5 Mbit/s at one member, 263k objects today
-and a million as the design point.
+The numbers came from the network of RedundaNet 2: a Raspberry Pi 4 with a
+USB disk, a 2 GB virtual machine, an uplink of 0.5 Mbit/s at one member, 263k
+objects then and a million as the design point. Where a row was a target and
+was never measured, it says so.
 
 | Area | Requirement |
 | --- | --- |
-| Platforms | Windows 10+ x64; macOS 12+ on arm64 and x64; Linux glibc x64 and arm64 (Raspberry Pi 4 and 5, 64-bit OS). One static binary per target, no runtime to install |
-| Privileges | Install, run and update as an ordinary user. No kernel driver, no TUN device. A per-user service that starts at login, and at boot on Linux with lingering; on macOS and Windows a storage node that must run with nobody logged in takes one administrator step (see Service integration) |
-| Footprint | Agent idle under 100 MB RSS and under 1% CPU on a Pi 4; a storage node with 1M shares indexes them in SQLite and answers a census query in under 2 s without walking the disk |
-| Throughput | Upload bounded by the member's uplink and download by the k fastest holders' uplinks, not by the app: erasure coding and encryption above 300 MB/s on a laptop, above 80 MB/s on a Pi 4 using its four cores; a relayed path above 50 Mbit/s on the hub's side |
-| Transfers | Every upload and download resumable at segment granularity across restarts and network changes; backoff on a dead peer; a switch between relay and direct path resumes the transfer within seconds |
-| Durability | With k-of-n = 2-of-4 and placement on distinct members, any two servers lost at once lose nothing; repair starts within one hour of a server being declared dead and completes at the speed of the slowest surviving uplink, provided the reserve covers the lost server; when it does not, the page shows the shortfall |
-| Consistency | A member's root advances only by its own signed versions; two devices of one member never overwrite each other's snapshots (one root per device) |
-| Availability | Reads need k servers up; writes need n distinct servers up, or the write is marked under-placed and repaired later; every hub down means no new connections for peers without a cached direct path, no repair scheduling and no status page until one returns; stored data and existing transfers are untouched |
+| Platforms | Windows 10+ x64; macOS on arm64 and x64; Linux x64, arm64 and 32-bit ARM. One static binary per target, no cgo, no runtime to install. The Windows and the Intel Mac builds pass CI and have not run on the live network |
+| Privileges | A computer installs, runs and updates the agent as an ordinary user: a per-user service that starts at login, and at boot on Linux with lingering. A Linux storage node takes one step as root. No kernel driver, no TUN device |
+| Footprint | Targets, not measured as written: agent idle under 100 MB RSS and under 1% CPU on a Pi 4. A storage node indexes its shares in SQLite and answers a census query without walking the disk. The Pi 5 is the board that was measured; a Pi 4 never was |
+| Throughput | Upload bounded by the member's uplink and download by the holders' uplinks, not by the app. Measured at G0: AES-256-GCM seals 1.7 GB/s on one core of a Pi 5 |
+| Transfers | A share's upload resumes at segment granularity across restarts and network changes; a download that lost its servers is read again; backoff on a dead peer; a switch between relay and direct path resumes the transfer within seconds |
+| Durability | With k-of-n = 2-of-4 and placement on distinct members, any two servers lost at once lose nothing; repair is scheduled within a minute of a server being counted dead and completes at the speed of the slowest surviving uplink, provided the reserve covers the lost server; when no server has room, the page says so |
+| Consistency | A member's root advances only by its own signed versions; two devices of one member never overwrite each other's snapshots (one root per device, one writer per root) |
+| Availability | Reads need k servers up; writes need n distinct servers up, or the write is marked under-placed and repaired later; every hub down means no new connections for peers without a direct path, no repair scheduling and no status page until one returns; stored data and existing direct connections are untouched |
 | Security | Ed25519 identities, authenticated encrypted transport, per-object keys, authenticated encryption on every segment, signed share ownership, signed releases verified before install |
 | Privacy | Servers learn storage indices, sizes, owner identities and timing; never file names, counts of files per folder, or content. The hub learns the census, which names storage indices and owners, and per-device liveness; it publishes only the projection listed under Health |
-| Compatibility | The manifest schema is versioned; an agent refuses a manifest newer than it understands and updates itself; the share format on disk is versioned from day one |
-| Observability | Structured logs in rotating files in the data directory, ten files of 10 MB, shown in the local page; a crash handler that writes the panic to its own file; start failures also sent to the platform's log (launchd's log file, the Windows event log, journald); a status endpoint per node; the hub's status page and its join endpoint are the only public surfaces |
-| Supportability | `redundanet diagnostics`, or a button, writes a bundle file the member sends by hand; nothing is uploaded. It works from the log files when the agent is down. Its contents are an allowlist: versions, manifest revision, peers reachable, error kinds and counts, disk check. File and folder names count as secrets, as keys do: paths appear as the backup set's label plus a hash |
+| Compatibility | The manifest schema is versioned; an agent refuses a manifest newer than it understands and updates itself; the share format on disk is versioned from day one; every signed record is deterministic CBOR under a domain of its own, pinned by known-answer tests |
+| Observability | Structured logs: journald on a Linux node, and elsewhere one log file kept under 50 MB (the plan said ten files of 10 MB). `redundanet logs` and the local page show the last records; a status endpoint per node; the hub's status page is the only public surface |
+| Supportability | `redundanet diagnostics`, or a button on the page, writes a bundle file the member sends by hand; nothing is uploaded. It works with the agent down. Its contents are an allowlist: versions, manifest revision, peers reachable, error kinds and counts, disk check. File and folder names count as secrets, as keys do: a path appears as a short hash |
 
 ### User journeys
 
-Each journey is written as the member would tell it. The design sections say
-how each step works.
+Each journey is written as the member would tell it, as the program does it
+today. The design sections say how each step works.
 
-**First run.** I download the app for my machine and open it. It asks for a
-name and shows me twelve words to write down, and makes me type three of them
-back. It asks whether this machine contributes disk; I pick a folder on my
-external drive and a size. I open the invite link a friend sent me; the app
-shows the network's name, my friend's name, and a ten-group code that I read
-to my friend over the phone. I send the request. The app says "waiting for
-approval" and shows me the page where that happens.
+**First run.** I run one line in a terminal, or download the app for my
+machine. It opens a page that shows me twelve words to write down and makes me
+type three of them back. It installs itself as a service and opens the join
+form with my key filled in. I add my name, what I contribute, and open the
+issue on GitHub, where I need an account. The page says that I am waiting for
+approval.
 
-**Approval.** My friend's app asks them to confirm my request and to check the
-code I read them. The operator sees a pull request with my name, my key, my
-contribution, my friend's signed invite and their confirmation, all verified by
-CI. They merge and sign, and within five minutes my app says "connected, 7
-peers". I never saw Git.
+**Approval.** The operator sees a pull request with my name, my key and my
+contribution, opened by the repository's workflow and checked by CI. They
+read the request, sign and merge, and within five minutes my page says that I
+am a member. I never touched Git.
 
-**Backup.** I pick three folders and a schedule. The first backup runs for two
-days on my uplink at the limit I set; the page shows progress, what is waiting,
-and that each file is on four servers. From then on it runs every 15 minutes
-and uploads what changed.
+**A storage node.** I run one line as root on a Linux machine, or boot a
+Raspberry Pi from the image. It shows a pairing code. On my computer I type
+the code and my twelve words: the node gets an identity that holds no key to
+my backups, and I send the form once more so that the operator lists it.
 
-**Restore on a new laptop.** The old laptop is gone. I install the app, open
-the network link again, choose "I already have a recovery phrase", type the
-twelve words. It finds my roots on
-the network and lists my devices and snapshots. I pick last Tuesday and a
-folder, and get it back, with the hashes verified.
+**Backup.** I pick folders and a schedule, on the page or with `backup add`.
+The first backup runs for two days on my uplink at the limit I set; the page
+shows progress and the time left. From then on it runs every day, or as often
+as every hour if I say so, and uploads what changed.
+
+**Restore on a new laptop.** The old laptop is gone. I install the app, choose
+"I already have a recovery phrase", and type the twelve words. It finds my
+roots on the network and lists my devices and snapshots. I pick last Tuesday
+and a folder, and get it back, with the hashes verified.
 
 **My node dies.** My Pi's disk fails. The status page shows my node down and my
 member's objects still readable; once it has been silent for three days, the
-network's default repair window, it starts repairing the shares that lived on
-my disk onto other servers. I replace the disk, the app
-sees an empty folder with no marker, asks me to confirm it is a new disk, and
-rejoins. Nobody else did anything. Had I reinstalled the Pi from scratch, the
-app would ask for my phrase, certify the new device and send a one-line
-request that swaps the device key in my storage entry; the node stores nothing
-until that change is merged and signed.
+network's default repair window, the hub has other servers rebuild the shares
+that lived on my disk. I replace the disk. The node does not take the empty
+disk for its own: it remembers the marker of the old one and stores nothing.
+I ask the operator to take the node out of the manifest, reset it with its
+store wiped, pair it again and send the form for the new device, which stores
+nothing until that change is merged and signed. No page of the documents
+takes a member through this yet.
 
-**I leave.** I ask the operator to remove me, or I open the request from the
-app. After the merge my shares are deleted everywhere after the grace period,
-my allocation goes back to the pool, and my devices are refused at the door.
+**I leave.** I ask the operator to remove me. After the merge my shares are
+deleted everywhere after the grace period, my allocation goes back to the
+pool, and my devices are refused at the door.
 
-**Update.** A new release appears. Each node downloads it, checks the
-signature, starts it on probation, and keeps it only if it reaches the same
-peers and serves its page. One node's new version fails the check and is
-dropped while the old one keeps running; its owner gets a line in the local
-page, the operator sees it on the status page.
+**Update.** A new release appears in the signed index. Each device downloads
+it, checks it against the index, starts it on probation, and keeps it only if
+it reaches the same peers and serves its page. One node's new version fails
+the check and is dropped while the old one keeps running; the operator sees
+its version on the status page.
 
-**I start my own community.** I fork the repository, write a manifest with my
-name as first member and my VPS as hub, create my operator key and sign the
-manifest, run the hub mode there, and generate a network descriptor. I join
-from my own machine with it and send the next person an invite link. My
-members take updates from the original release chain unless I build and sign
-my own binary. The guide took an afternoon.
+**I start my own community.** I make an operator key, write a manifest with
+my name as first member and my server as hub, sign it, run the hub mode
+there, and print the network's descriptor. My members join with that
+descriptor, and take updates from the original release chain unless I build
+and sign my own binary. No guide takes me through it yet; `COMMUNITY.md` has
+the outline.
 
 ### Success metrics
 
-Measured on the live network, read off the status page or the release
-pipeline, not estimated.
+The plan's metrics, with what can be said of each on 26 December 2026. None
+was read off as a gate, since the gates were not run.
 
-| Metric | Today (RedundaNet 2) | Target at G1 (control plane) | Target at G3 (native engine, old stack gone) |
+| Metric | RedundaNet 2 | The plan's target | Today |
 | --- | --- | --- | --- |
-| Time from download to "connected" for a new member, excluding the human approval | Hours, Linux only | Under 30 minutes on any platform, as a client device on the mesh | Under 15 minutes, backing up |
-| Members on macOS or Windows | 0 of 6 | 2 devices on the mesh, storing nothing yet | 2 backing up; half of new members after |
-| Sample restores per member, run unattended by the app (F16a) | 0 | None: no native data yet | 1 per month |
-| Members who checked their recovery phrase in the last year (F16b) | 0 | Shown on the page | Over half |
-| Usage figures older than 24 h on the status page | 1 member of 6 | Unchanged, still Tahoe's meter | 0 (server-reported) |
-| Objects under-placed for more than 7 days | 12k of 263k | Unchanged, still Tahoe | Under 0.1%, repaired without owners |
-| Plumbing incidents per quarter (network namespace, mounts, compose, packaging) | 4 in the last two quarters | Unchanged: the stack is still there, the agent adds no plumbing of its own | 0 |
-| Nodes stranded by an update | 0, thanks to rollback | 0, including the agent's own signed updates | 0 |
-| Communities running their own network on the binary | 0 | The guide's hub and join steps run end to end on a test network | 1 trial community |
-| Agent memory on a Pi 4 at 250k shares | 440 MB (Tahoe plus sidecars) | Under 50 MB for the agent beside the stack | Under 100 MB |
+| Time from download to "connected" for a new member, excluding the human approval | Hours, Linux only | Under 15 minutes, backing up | One line to install and one page to set up; not timed with a new member |
+| Members on macOS or Windows | 0 of 6 | 2 backing up; half of new members after | The maintainer backs up from a Mac; the Windows build has not run on the live network |
+| Sample restores per member, run unattended by the app (F16a) | 0 | 1 per month | Every week on every device that backs up |
+| Members who checked their recovery phrase in the last year (F16b) | 0 | Over half | Not counted: the check is a command, and nothing reports it |
+| Usage figures older than 24 h on the status page | 1 member of 6 | 0 (server-reported) | The figures are the servers' own, from the census |
+| Objects under-placed for more than 7 days | 12k of 263k | Under 0.1%, repaired without owners | Repair runs without owners; the status page has the count |
+| Plumbing incidents per quarter (network namespace, mounts, compose, packaging) | 4 in its last two quarters | 0 | The plumbing is gone with the stack |
+| Nodes stranded by an update | 0, thanks to rollback | 0 | Not counted; probation and rollback are what guard against it |
+| Communities running their own network on the binary | 0 | 1 trial community | None; test networks only |
+| Agent memory on a Pi 4 at 250k shares | 440 MB (Tahoe plus sidecars) | Under 100 MB | Not measured |
 
-The under-placement row counts objects past the quiescence and repair windows
-under Health. After a large server dies, repair moves its data at the service
-rate the survivors' uplinks allow, which for a 1 TB node on home connections is
-weeks, not days; the page then shows an expected completion date, and meeting
-that date is the measure.
+After a large server dies, repair moves its data at the service rate the
+survivors' uplinks allow, which for a 1 TB node on home connections is
+weeks, not days.
 
 ### Phases
 
-The agent ships before the engine, as a control plane that carries no data,
-so the parts that fail on real machines (identity, signed manifests, NAT
-traversal, self-update) are proven on the live network months before any
-byte depends on them. The engine then ships once, and the live network moves
-to it once. Each phase ends with the live network running on it. The drawn
-roadmap with gates is under Spike plan and milestones.
+The plan had four phases and a year. This is what each became; the dates are
+under "The spike, and what followed".
 
 **Phase 0, spike (done).** The transport, the language and the cipher were
 decided with a prototype measured on the live network on 2026-11-01; the
 record is the [G0 decision](0001-g0-decision.md). It also made the decision
-this section reflects: no phase on Tahoe.
+that there would be no phase on Tahoe.
 
-**Phase 1, the control plane (to the end of February 2027).** One binary with
-identity, signed manifest sync, the mesh with its path layer, hub mode (relay,
-directory, status collector, join endpoint), the user service, self-update
-with rollback, and a local page with status and settings. It runs beside the
-Docker stack on every live node as one static binary under a system unit,
-installed once by the member and updating itself from then on, and never
-touches Tahoe or tinc; new devices, including the first macOS or Windows
-ones, join the mesh as client devices through the app's join flow and store
-nothing yet. Exit: G1, every
-live node runs the agent under the signed manifest, a signed update with
-rollback has rolled across the fleet, and a macOS or Windows device is on
-the status page.
+**Phase 1, the control plane, and phase 2, the native engine (done).** The
+plan shipped the agent first as a control plane that carried no data, to
+prove identity, signed manifests, NAT traversal and self-update on the live
+network months before any byte depended on them, and the engine after. The
+control plane went on two live nodes and a Mac with the first builds on the
+early channel, on 2 November 2026, where it took signed updates by itself and
+survived a deliberately failed one. The engine was built on it in the days
+after, as the milestones M1 to M6 of the
+[phase 2 plan](0001-phase-2-plan.md), and both were in 3.0.0 on
+5 November 2026.
 
-**Phase 2, the native engine (to the end of July 2027).** Objects, encryption,
-erasure coding, ownership, server-side quota bounds, roots and snapshots, the
-backup and restore jobs, repair without the owner, deletion without leases,
-census from the server index. Runs as a second grid on the same agents and
-the same disks while Tahoe keeps serving the old one. Exit: G2, the
-maintainer's own backups have run on it for a month with weekly restore
-tests passing, and a macOS or Windows member has backed up and restored on
-it. This is the first date a member on another platform stores data; the
-plan accepts that it comes five months after G1 in exchange for building the
-engine once and migrating once.
+**Phase 3, migration (ended early).** Members were to re-upload at their own
+pace over 120 days. RedundaNet 2 ended on 13 November 2026 (see Migration).
 
-**Phase 3, migration (120 days, 180 at most).** Members re-upload into the
-new grid at their own pace; the status page shows both grids; when a member
-has moved, their node drops the Docker stack, with tinc and Tahoe in it, and
-keeps the agent as a service. Exit: G3, no Tahoe process, no tinc and no
-compose stack on the network.
+**Phase 4, product polish.** Built: device management (pairing, revocation,
+another device's view), the reports of restore tests, and a quorum of
+operators on the manifest, which the live network does not set yet. Not
+built: the tray application, and the guide for a new community, which no
+second community has tried.
 
-**Phase 4, product polish (ongoing).** Tray application, threshold signing of
-the manifest, device management, restore test reports, the fork guide validated by a second
-community.
-
-Calendar time for one person at about 15 hours a week is about a year to the
-end of phase 3; the gates and what shortens them are under Spike plan and
-milestones. Phase 2 starts when phase 1's code is done, not when G1 passes:
-the fleet rollout and the identity ceremony run at members' pace beside it.
+What the plan did not have, and was built since: the S3 interface, buckets
+shared between a member's devices, seats and the Kubernetes deployments, the
+retention lock, signed statements, and a storage node that holds no key. Each
+has an RFC of its own or a page under `docs/`.
 
 ### Risks
 
-| Risk | Likelihood | Impact | Mitigation |
-| --- | --- | --- | --- |
-| The rewrite takes two years and the live network gets nothing meanwhile | High when an engine is built before anything ships | Community loses interest | The control plane ships on every live node first (G1, February 2027) and proves the risky parts; the engine is one phase with a dated gate; the old grid keeps serving until G3, so a late engine delays the migration and loses nothing |
-| No member on another platform stores data before G2 (July 2027) | Certain under this plan | Motivation; the FOSDEM story is a plan, not a demo | A macOS or Windows device joins the mesh and appears on the status page from G1; the dates are published and the gates are tests, not promises |
-| The transport library churns or dies, or our own path-selection layer is harder than priced | Medium | Rework of one layer | Transport behind an interface; the spike built the path layer on quic-go and pion and measured it on the live sites (G0); one 30-line fix to quic-go is carried as a patch until it is upstream; iroh has had stable 1.x releases since mid-2026 and remains the fallback, and its Go binding is rejected because it needs cgo, which the static binary excludes |
-| A bug in the native engine loses data | Low with care, catastrophic | Trust gone | Tahoe keeps the old grid until phase 3; integrity trees on every segment; a restore test is a product feature; the maintainer's own backups go first |
-| A deletion path removes live data: a race between a member's devices, a stale root view, a manifest slip, a migration step | Medium without the rules under Deletion, catastrophic | Trust gone | One invariant for deletion; server-side clocks and pending sets; root quorums; two-phase deletion with a 30-day tombstone; never delete on manifest absence; legacy roots imported before a compose stack goes |
-| Server-side quotas are gamed by a member with many devices | Low, since members are vetted | Unfairness | Quotas are per member, devices are certified by the member key; servers refuse past `quota_headroom` times the budget; the status page shows per-member usage from servers |
-| Windows: antivirus flags the binary, service install needs admin, paths and locks differ | Medium | Support load | Authenticode and Developer ID signing in place before the first device on another platform installs, which is in phase 1, through a cloud or hardware-held key; scheduled task at logon instead of a service; CI runs the test suite on Windows |
-| Signing costs recur and depend on two vendors' policies | Certain | A yearly bill; a policy change can block releases | A budget line decided at G0; the release key, not the vendor signature, is what agents trust, so a lapsed vendor certificate costs a warning, not an update path |
-| A backup looks complete when it is not: macOS privacy grants missing, Desktop and Documents held as cloud placeholders by OneDrive or iCloud | High on default Mac and Windows installs | Members lose files they believed backed up | Per-folder access probe in the wizard; permission skips mark the run incomplete; placeholders skipped and counted with a per-set opt-in; a stable Developer ID so macOS grants survive updates |
-| Relay cost grows with members behind symmetric NAT | High: of the three live sites measured at G0, two cannot be punched over IPv4 | Hub bandwidth bill | IPv6 direct paths, which punched at every attempt; a forwarded port or router port sharing for storage nodes, reported on the status page; relay metered on the status page; a community can add relays as it adds hubs today |
-| Loss of the recovery phrase loses everything | Certain for some members | Their data | The phrase is shown once and verified by typing it back; the page shows the date of the last verified restore and suggests the phrase check at most once a quarter; no escrow, by principle |
-| One maintainer | Certain | Bus factor | Written design (this document), CI that gates releases, the fork kit so a community can carry on with the code |
-| Tahoe dormant until G3 | Certain | Known bugs stay | Already lived with; the base-image patch and pins stay until the last node drops its stack; nothing new is built on Tahoe |
-| Both grids share each node's disk during phase 3 | Certain | A member near their contribution cannot re-upload without room | The native server's free-space floor sits above Tahoe's space; the status page flags the server where migration would stall; the reserve and sponsors cover the overlap (see Migration plan) |
+The plan's risks, and what became of each.
 
-### Open questions
+| Risk | What became of it |
+| --- | --- |
+| The rewrite takes two years and the live network gets nothing meanwhile | It did not: 3.0.0 came four days after the spike |
+| The transport library churns or dies, or our own path-selection layer is harder than priced | The path layer was harder than priced: the punch and the search for a router's port are most of the transport section, and each was reworked against the live network's routers. The transport is behind an interface, on quic-go, with no patch carried |
+| A bug in the native engine loses data | Open, as for any storage program. Integrity trees on every segment, a weekly restore test on every device and a scrub on every server are what would show it; the old grid is no longer there as a second copy |
+| A deletion path removes live data: a race between a member's devices, a stale root view, a manifest slip | Open by nature. One invariant for deletion; server-side clocks; root quorums; two-phase deletion with a 30-day tombstone; never delete on manifest absence; a cleanup that is not sure deletes nothing |
+| Server-side quotas are gamed by a member with many devices | Quotas are per member, devices are certified by the member key; servers refuse past `quota_headroom` times the budget; the status page shows per-member usage from servers |
+| Windows: antivirus flags the binary, paths and locks differ | CI runs the test suite on Windows, and several fixes came from it. The Windows build has not run on the live network, and the binary is not signed |
+| Signing costs recur and depend on two vendors' policies | Not paid: the binaries ship unsigned. The release key, not a vendor signature, is what agents trust |
+| A backup looks complete when it is not: macOS privacy grants missing, Desktop and Documents held as cloud placeholders | A folder the service cannot read is refused as a backup set; skipped files are counted by reason; placeholders are skipped and counted. Without a Developer ID, a macOS grant may not survive an update |
+| Relay cost grows with members behind symmetric NAT | The port search finds a direct path between several kinds of routers that a plain punch does not get through; a router that picks any port for every destination, and two that both pick out of a band, stay on the relay. IPv6 punched at every attempt where both sides had it |
+| Loss of the recovery phrase loses everything | The phrase is shown once and verified by typing three words back; `identity check` proves the paper copy later; no escrow, by principle |
+| One maintainer | Still one. Written design, CI that gates releases, and the quorum of [RFC 0002](0002-maintainer-quorum.md), whose people are not chosen |
+| Both grids share each node's disk during the migration | Ended with RedundaNet 2. The old share directories stay on a node's disk until its owner removes them |
 
-Decisions the maintainer or the community must make; each has a recommended
-answer in the Design part.
+### The open questions, as they were settled
 
-- [ ] Grace period before a removed member's shares are deleted (recommends
-      30 days).
-- [ ] Default k-of-n for new networks (recommends 2-of-4 until a network has
-      8 storage nodes, then 3-of-6).
-- [ ] Manifest signing threshold: one operator key at first is decided;
-      when to require two of three (recommends as soon as a network has three
-      operators, since a single stolen operator key has no clean recovery).
-- [ ] Segment size (recommends 1 MiB; small files are one segment).
-- [ ] Should client-only members get an allocation, and how much (community
-      rule, recorded in the manifest).
-- [ ] Name and versioning: RedundaNet 3.0 as a new major, or a new name for the
-      binary.
+- Grace period before a removed member's shares are deleted: 30 days unless a
+  manifest says otherwise, and the days of a retention lock when a manifest
+  sets one with more.
+- Default k-of-n: the live network is 2-of-4. A change of the two numbers is
+  a transition declared in the manifest, which every device converts its own
+  data for.
+- Manifest signing threshold: `operator_quorum`
+  ([RFC 0002](0002-maintainer-quorum.md)), built and not set on the live
+  network, which has one operator.
+- Segment size: 1 MiB; small files are one segment.
+- Client-only members: the allocation the manifest gives, paid for by a
+  sponsor or by the reserve.
+- Name and versioning: RedundaNet 3, and the binary is `redundanet`.
 
 ---
 
@@ -484,12 +544,12 @@ answer in the Design part.
 
 One binary, `redundanet`, runs in three modes: **agent** on every member
 device (client role, storage role, or both), **hub** on a server (relay,
-manifest mirror, status page, join endpoint), and **CLI**, which only talks to
-the local agent's API. Everything a node does happens inside the one agent
-process; there are no containers and no external daemons. On today's nodes
-the agent runs beside the Docker stack until the stack retires, packaged as a
-container there only because that is what today's update path installs; it
-never runs inside the stack and never talks to Tahoe.
+census collector, status page, mailbox for pairing), and **CLI**, which only
+talks to the local agent's API. Everything a device does happens inside the
+one agent process; there are no containers and no external daemons. The one
+place the agent runs in a container is a Kubernetes pod, from an image that
+holds the same binary and nothing else
+([RFC 0005](0005-devices-that-come-and-go.md)).
 
 ![One binary, three modes: the hub introduces and relays, never stores or decides](images/0001-architecture.png)
 
@@ -512,23 +572,28 @@ without touching the others:
 4. **Storage engine**: the native engine, a client library and a server that
    speak over mesh streams, behind an interface that keeps the jobs above it
    testable against a fake (see Storage engine interface, Native engine).
-5. **Jobs**: backup, census, check and repair, rebalance, deletion, restore
-   test, each a scheduled task with a budget and a resumable state in SQLite
-   (see Backup and restore, Health).
+5. **Jobs**: backup, restore, restore test, cleanup and rebalance on the
+   device, with their state in a local SQLite database; census, scrub and
+   repair on a storage device (see Backup and restore, Health).
 6. **Surface**: the local HTTP API with its web page, the updater and the
-   service integration (see Local API, Service integration).
+   service integration (see Local API, Service integration). Since
+   [RFC 0003](0003-s3-interface.md) the agent also answers the S3 protocol on
+   a loopback port, for backup tools on the same machine.
 
-The hub reuses the same components: transport in relay mode, membership as the
-directory that serves the manifest to agents, a status collector that is
-today's monitor code fed by census streams, and a join endpoint that turns an
-app request into a pull request.
+The hub reuses the same components: transport in relay mode, membership to
+know whom to admit, and a status collector fed by census streams. It serves
+no manifest and takes no join request: agents fetch the manifest from the
+repository, at the address their descriptor names, and a join request is an
+issue that a form on the website opens and a workflow turns into a pull
+request.
 
 The data path for a backup is: scan folders, split files into segments,
 encrypt each segment with a per-object key, erasure-code it into n shares, send
 each share to a distinct server over a mesh stream signed by the device, write
 the snapshot as an object of the same kind, then publish a signed root record
-that names the new snapshot. Reading is the reverse from any k shares. Servers
-never see a key, a name or a plaintext byte.
+that names the new snapshot and is confirmed by a majority of servers. Reading
+is the reverse from any k shares. Servers never see a key, a name or a
+plaintext byte.
 
 ### Identity and keys
 
@@ -539,10 +604,10 @@ secret is needed.
 
 | Key | Derived how | Used for | Lives where |
 | --- | --- | --- | --- |
-| Member signing key (Ed25519) | HKDF(seed, "sign") | Member-level acts only: signs the join request, certifies devices, revokes devices | Nowhere at rest: derived from the phrase when one of those acts needs it, then erased from memory |
-| Member secret (32 bytes) | HKDF(seed, "secret") | Derives the convergence secret, which dedups only within the member's own data, and the key that encrypts root records | Every device of the member, encrypted at rest |
+| Member signing key (Ed25519) | HKDF(seed, "redundanet/3/member/sign") | Member-level acts only: certifies devices, revokes devices, makes seats | Nowhere at rest: derived from the phrase when one of those acts needs it, then erased from memory |
+| Member secret (32 bytes) | HKDF(seed, "redundanet/3/member/secret") | Derives the convergence secret, which dedups only within the member's own data, and the key that encrypts root records | Every device of the member with the `client` role, in its identity file |
 | Device key (Ed25519) | Random per device | Transport identity on the mesh; signs every storage request, the device's own root record, the descriptors it uploads and the delete tokens it issues | That device only |
-| Device certificate | Signed by the member signing key over (network name, device public key, member public key, roles, issued at, serial) | Proves to servers and peers that a device acts for a listed member | Presented on connect; stored by servers beside every descriptor and root it vouches for |
+| Device certificate | Signed by the member signing key over (network name, device public key, member public key, roles, issued at, serial) | Proves to servers and peers that a device acts for a listed member, and in which role | Presented on connect; stored by servers beside every descriptor and root it vouches for |
 
 The split is the point of the table. Everything a device does every day is
 signed by its own key, so taking a device gives an attacker that device and
@@ -551,141 +616,168 @@ real ones, or write another device's root. The price is that certifying and
 revoking need the phrase in hand, which is the right friction for the two acts
 that change who the member is.
 
+A certificate's roles are `client`, `storage`, `keyless` and `seat`. A
+device with `client` holds the member secret. A storage node paired from a
+computer has `storage` and `keyless` and holds no secret of the member
+([RFC 0006](0006-a-storage-node-without-the-key.md)), and a seat, an identity
+made ahead for a device that comes and goes, has the one role `seat` and
+holds none either ([RFC 0005](0005-devices-that-come-and-go.md)). What
+decides everywhere is the `client` role.
+
 The manifest lists members by their signing public key. Servers accept a
 request when the device certificate chains to a listed member and the member
 is active; they never need to know a device in advance, which is what makes
 adding a laptop a local act (F2) and not a pull request.
 
-**Adding a device.** At first: type the phrase on the new device; it derives
-the member signing key, certifies its own device key, stores the member secret
-and erases the rest. Later: pairing, where the new device shows a code and an
-existing device, after the member types the phrase there, sends the
-certificate over an authenticated mesh stream, so the seed never travels.
+**Adding a device.** Three ways, and the seed travels in none of them.
+Typing the phrase on the new device (`setup`, `identity init --from-phrase`):
+it derives the member signing key, certifies its own device key, stores the
+member secret and erases the rest. Pairing: the new device shows a one-time
+code, and an existing device, after the member types the phrase there,
+certifies the new one and hands over its identity and the network's
+descriptor. Every frame of that exchange is sealed under a key made from a
+one-time key agreement and the code's secret, and the two meet on the same
+network or through a hub that relays the sealed frames. What is handed over
+holds the member secret, but for a storage node paired without the key. And
+by a file: the new device prints its device key, a device with the phrase
+certifies it (`identity certify`), and the new device takes the certificate.
 
 **Losing a device.** The member types the phrase on any device and revokes the
 lost one. The revocation record is `{network, member, device key, serial,
 revoked_at}` signed by the member signing key. The agent sends it directly to
-every live storage server and to each hub; servers store it, refuse the device
-from then on, and include their revocation list in the census, so a server
-that was offline learns it from the hub or from any peer on its next sync, and
-the hub serves the full list to every agent with the manifest. Signatures a
-server accepted before `revoked_at` stay valid, so the descriptors and roots
-the device wrote while it was trusted keep verifying and repair keeps working.
+every live storage server and to each hub; servers store it and refuse the
+device from then on. A hub ends the channel the device has, refuses it
+another, and sends what it keeps to every device that connects, so one that
+was offline learns what it missed. The operator also adds the record to the
+manifest, under `revocations`, where every device reads it for good.
+Signatures a server accepted before `revoked_at` stay valid, so the
+descriptors and roots the device wrote while it was trusted keep verifying
+and repair keeps working.
 
 What the holder of a lost device can still do is bounded and visible: read
-what that member's devices can read, because the device holds the member
-secret; and, until revocation lands, write and delete as that device. Deletion
+what that member's devices can read, if the device holds the member secret;
+and, until revocation lands, write and delete as that device. Deletion
 is two-phase (see Health), so anything it deletes stays recoverable for 30
 days from any other device of the member, and it can never overwrite another
-device's root. Data still on the old Tahoe grid during the migration keeps
-Tahoe's rules until it is re-uploaded: a device holding Tahoe write
-capabilities can overwrite the mutable directories it holds, as it can today.
+device's root.
 
 **Losing the phrase.** The data is unreadable to everyone, by principle; there
 is no escrow. The app verifies the phrase by asking for three words at first
-run. "Check my recovery phrase" (F16b) proves the paper copy later: the member
-types the words, the app derives the member key and the member secret, checks
-that they match the member's listed key and open the member's root records,
-and erases them. The scheduled restore test (F16a) never asks for the phrase,
-because a test that prompts every month trains members to type their phrase
-into whatever asks for it.
+run. "Check my recovery phrase" (F16b), the command `identity check`, proves
+the paper copy later: the member types the words, the app derives the member
+key from them and compares it with the member key of the device's own
+certificate, writes nothing, and erases them. The scheduled restore test
+(F16a) never asks for the phrase, because a test that prompts every week
+trains members to type their phrase into whatever asks for it.
 
 **Where the phrase may appear.** The phrase is the one secret with no
 revocation, so the app shows it or accepts it only on the device itself: in the
 local page, which is served on `127.0.0.1` only, or in the CLI; on a headless
 node both are reached through SSH, never in cleartext over the LAN. First run,
-adding a device, revoking one and the phrase check all follow that rule.
+adding a device, revoking one and the phrase check all follow that rule. On a
+storage node that holds no key the phrase is not typed at all: the commands
+that take it stop before they ask.
 
 **Key storage at rest.** The device key and the member secret sit in a file
-readable only by the user, encrypted with a key held in the OS keystore where
-one exists (Keychain on macOS, DPAPI on Windows, the secret service on desktop
-Linux) and otherwise with an optional passphrase. A headless Pi runs without a
-passphrase, as today, which means whoever owns the Pi's disk can read the
-member's data; the member signing key is never on it, so they still cannot
-certify, revoke or reach other devices' roots.
+readable only by the user the agent runs as. The file is not sealed where the
+agent starts by itself, which is every install the installers, `setup` and
+the Raspberry Pi image make: `identity init --passphrase` seals it, and the
+agent then asks for the passphrase at every start. So what protects the key
+at rest is the machine, and the documents say to encrypt the disk of every
+device that holds it. Whoever owns such a device's disk can read the member's
+data; the member signing key is never on it, so they still cannot certify,
+revoke or reach other devices' roots. The plan's other answer, a key held in
+the OS keystore (Keychain, DPAPI, the secret service), is not built.
 
 **Display.** A member's identity is shown as a ten-group code of the signing
-public key; operators compare it against the join request. PGP keys are no
-longer required; a member who has one may add a PGP signature of their member
-key to the join request for continuity with RedundaNet 2, and the manifest
-records it as `legacy_pgp`, not as the identity.
+public key; operators compare it against the join request. PGP keys are not
+part of an identity. The `legacy_pgp` field that carried a RedundaNet 2
+member's PGP signature for continuity left the manifest in revision 10; the
+parser still sets it aside so that an older revision reads.
 
 ### Membership: the manifest
 
-The manifest stays a YAML file in a Git repository, reviewed by people, and
-stays the only source of truth. Version 3 of the schema separates the three
-things RedundaNet 2 mixed in one node list.
+The manifest is a YAML file in a Git repository, reviewed by people, and the
+only source of truth. Version 3 of the schema separates the three things
+RedundaNet 2 mixed in one node list.
 
 ```yaml
 schema: 3
-revision: 42              # raised by every change; agents refuse a lower one
+revision: 42              # raised by one with every change; agents refuse a lower one
 network:
   name: redundanet
   encoding: {k: 2, n: 4}
   encoding_transition: null   # {from, to, deadline} while a k-of-n change converts
   reserve_percent: 15
-  grace_days: 30          # before a removed member's shares are deleted
+  grace_days: 30          # before a leaving or removed member's shares are deleted
+  retention_lock: null    # {days: N}: servers drop nothing in less than N days
   min_version: 3.0.0      # agents older than this update before connecting
   signature_max_age_days: 90
   quota_headroom: 2       # servers refuse an owner past this multiple of their budget on that server
   objects_per_gb: 1000    # object ceiling per allocated GB
   repair_after_hours: 72  # a server silent this long is dead and its shares are re-placed
+  operator_quorum: 1      # how many operators sign the next revision (RFC 0002)
 operators:                # keys whose signature makes a manifest take effect
   - name: alessandro
     key: <operator public key>
 hubs:
   - name: hub-hetzner
-    relay: hub.example.org:4433
-    status: https://status.example.org
-    join: https://hub.example.org/join
     key: <device public key>
+    relay: hub.example.org:4433
+    tcp: hub.example.org:443      # the TLS carrier, for devices whose UDP is blocked
+    status: https://status.example.org
 members:
   - name: alessandro
     key: <member signing public key>
     contribution_gb: 1800
-    vouched_by:           # the invite and confirmation, verifiable by anyone
-      - {member: ptlug, device_cert: <the inviter's device certificate>, invite_sig: <signature>, confirm_sig: <signature>}
-    legacy_pgp: {fingerprint: <40 hex>, signature: <over the member key>}   # optional
     joined: 2025-03-01
     status: active        # active | leaving
-    leaving_since: null   # date of the merge that set leaving; required when leaving
+    leaving_since: null   # required when leaving
 storage:
   - member: alessandro
     device: <device public key>
     name: falcon
     udp_port: 4433        # optional: the fixed port a member forwards on their router for a direct path
+revocations: []           # signed device revocations, added by the operator
 ```
 
 A client-only member carries `contribution_gb: 0`, `allocation_gb`, and
 `sponsor: {member, gb}` naming whose contribution or the reserve that pays for
-it.
+it. An unknown key is an error.
 
 What is deliberately not in it: client devices (certified by member keys,
-never listed), VPN addresses, since there is no VPN, and PGP fingerprints,
-which survive only as an optional `legacy_pgp` record. Nothing of Tahoe is in
-it: the old grid keeps its own configuration in the compose stack until that
-stack retires.
+never listed), VPN addresses, since there is no VPN, and anything that names
+a release. The keys of RedundaNet 2 left the file in revision 10; the parser
+sets them aside so that an older revision reads.
 
 **Signature.** A manifest takes effect when an operator signs it, not when it
-is merged. After a merge the operator runs `redundanet manifest sign`, which
-signs `{network, revision, issued_at, sha256 of the file}` with the operator
-key and writes `manifests/manifest.sig` beside the manifest. Agents apply only
-a manifest whose signature verifies against the operator keys they trust, whose
-revision is higher than the last one they applied, and whose `issued_at` is
-within `signature_max_age_days`. A merge that is not yet signed changes nothing
-on any node, and a CI job on main reports an unsigned or mismatched manifest so
-it is not forgotten.
+is merged. The operator runs `scripts/sign.sh manifest` on the pull request,
+which calls `redundanet manifest sign`: it signs `{network, revision,
+issued_at, sha256 of the file}` with the operator key and writes
+`manifests/manifest.sig` beside the manifest, and the same pair under the
+revision's number, `manifests/revisions/NUMBER/`. Agents apply only a manifest
+whose signature verifies against the operator keys they trust, whose revision
+is higher than the last one they applied, and whose `issued_at` is within
+`signature_max_age_days`. The operator signs the branch before the merge, and
+CI shows the check red until the signature matches the file, so nothing
+unsigned reaches main.
 
 The operator key is an Ed25519 key kept offline, separate from any member or
-device key; at first there is one, the maintainer's. Agents pin the operator
-keys from the network descriptor they join with (the invite link, or `redundanet
-join <descriptor>`), and accept a change to the `operators` list only in a
-manifest signed by the keys they already trust. A manifest older than its
-maximum age keeps working: agents keep serving and keep their existing
-connections, refuse to admit devices they have not seen before, and the status
-page warns from two weeks before expiry. The operator re-signs an unchanged
-manifest with one command; CI opens an issue a month before the deadline, so an
-operator can still leave for a month.
+device key; the live network has one, the maintainer's. Where a manifest sets
+`operator_quorum`, the next revision takes that many operators' signatures,
+counted against the operators and the number of the manifest in force and
+never against those of the manifest being checked
+([RFC 0002](0002-maintainer-quorum.md)). Agents pin the operator keys from
+the network descriptor: the one built into the binary, or another network's,
+given to `redundanet network join` or carried in an invite. They accept a
+change to the `operators` list only in a manifest signed by the keys they
+already trust, and a device that missed such a change asks for the revisions
+in between and takes each in order on the same terms. A manifest older than
+its maximum age keeps working: agents keep serving and keep their existing
+connections, and refuse to admit devices they have not seen before. The
+operator re-signs an unchanged manifest with one command. Nothing warns
+before that day: the plan's reminder, a line on the status page and an issue
+opened by CI, is not built.
 
 Signing does not move the review out of Git. A pull request is still how a
 change is proposed, reviewed and recorded; the signature is the operator's
@@ -693,54 +785,54 @@ statement that the merged result is the one nodes should run, and it is what
 makes the repository account and the hub unable to change membership on their
 own.
 
-**Distribution.** Agents fetch the manifest and its signature over HTTPS from
-the repository's raw URL every five minutes as today, with the hub as a mirror
-for agents that cannot reach GitHub. The mirror is safe because every object it
-serves carries a signature the hub cannot make: the manifest by the operator
-key, each revocation record by the member key that issued it, the release index
-by the release key. A hub can only serve stale copies, which revision numbers
-and the maximum age bound, or withhold revocations, which agents also fetch from
-every peer they connect to.
+**Distribution.** Agents fetch the manifest and its signature over HTTPS
+every five minutes, from the address in their descriptor, which for the live
+network is the repository's raw URL. When that address does not answer, an
+agent asks the hubs the manifest lists, each at its `status` address under
+`/manifests/`. A mirror is safe because everything it serves carries a
+signature the hub cannot make: it can only serve a stale copy, which revision
+numbers and the maximum age bound. The hub of this repository serves no such
+mirror; a network that wants one serves the files at that address itself.
 
-**Inviting.** A member's app creates an invite: `{network, inviter, nonce,
-expiry, optional applicant name, optional allocation for a client-only
-member}`, signed by the inviter's device under its certificate, wrapped in an
-invite link together with the network descriptor (network name, hubs,
-operator keys, repository). The link travels out of band, by message or QR
-code; it expires in 7 days and is good for one request.
+**Joining.** The plan had a member's app sign an invite, the applicant's app
+post a request to the hub, and the inviter confirm it. What is built is
+plainer. The applicant's agent makes the identity, and `redundanet
+join-request` opens the form on the website with the member key filled in.
+The form opens an issue in the repository, so the applicant needs a GitHub
+account. The repository's workflow checks the issue and turns it into a pull
+request that adds the member; CI validates the manifest; the operator reviews
+the request, signs and merges. The agent learns of it within five minutes.
 
-**Joining.** The applicant's app builds a request: the invite, name, member
-key, contribution, and the first storage device's key and name if the member
-contributes disk, signed with the new member key. It posts it to the hub's
-`join` endpoint, which is plain HTTPS with an ACME certificate. The hub refuses
-anything whose invite does not verify against an active member of the current
-signed manifest, is expired, or was already used, and limits pending requests
-per source address and per inviter. A valid request reaches the inviter's app,
-which asks them to confirm and to compare the applicant's ten-group code with
-the one the applicant reads to them; the confirmation is signed the same way.
-Only then does the hub open a GitHub issue carrying the request, the invite
-and the confirmation, with a token that can open issues and nothing else. The
-repository's own workflow, as today, turns the issue into the pull request; CI
-verifies every signature and the schema; a human merges and the operator
-signs. `vouched_by` records the invite and the confirmation together with the
-inviter's device certificate, so anyone with the manifest can verify both
-without knowing the device in advance, and the vouch graph is signatures, not
-typed names. The issue form stays as a fallback for an
-applicant who prefers it.
+Not built: the invite signed by an active member and the inviter's
+confirmation. The manifest has a place for them, `vouched_by`, and `validate`
+verifies one when it is there, but no command makes one, so the live manifest
+records no vouch. What vouches for a member today is the operator's review of
+a public issue.
+
+A network other than the live one can also admit by invite: its administrator
+hands out a line of text that holds the network's descriptor and a one-time
+code, and `setup --invite` or `join-request --invite` sends the request to
+the hub's `join` address. The agent has that side; the hub of this repository
+does not answer it.
 
 **Storage devices.** Client devices are certified locally and never listed. A
-storage device is listed, because quotas and placement count it, so adding one
-or replacing one after a reinstall is `redundanet device add --storage` or
-`device replace`: the app derives the member key from the phrase, signs a
-one-line change, and sends it through the same endpoint and workflow. A
-replacement keeps the entry's name and swaps the device key.
+storage device is listed, because quotas and placement count it. The member
+asks for it with the same form in its second mode (`join-request
+--this-device` fills it in): the request carries the device's certificate,
+which the member key signed with the storage role, and the workflow verifies
+it against the member key in the manifest. A node that was set up again has a
+new device key, so the member sends the form again and the operator lists the
+new device in the old one's place.
 
 **Leaving and removal.** A merge sets the member to `leaving` with
-`leaving_since`. A second merge, at least `grace_days` later, removes the
-entry; `redundanet validate` refuses `leaving` without a date and refuses to
-remove an entry that has not been leaving for `grace_days`. A member can
-reverse a `leaving` within the grace period with another merge, and their data
-is still there. One state table governs every component:
+`leaving_since`, and `validate` refuses `leaving` without a date. The
+operator removes the entry after the grace period; nothing checks that the
+days have passed, because the servers count them on their own clocks whatever
+the file says. A member can reverse a `leaving` within the grace period with
+another merge, and their data is still there. An entry can also be removed at
+once, which is what a disclosed phrase calls for: every server and hub then
+refuses every device under that key within five minutes. One state table
+governs every component:
 
 | State | Connect | Read own data | Write, repair on their behalf | Shares on servers |
 | --- | --- | --- | --- | --- |
@@ -748,31 +840,33 @@ is still there. One state table governs every component:
 | `leaving` | yes | yes, to take their data out | writes refused; repair on their behalf continues, so their data is still there if they return | kept until the grace has run on the server's own clock |
 | absent from the manifest | refused at the handshake | no | refused | kept until the grace has run on the server's own clock (see Health) |
 
-**Member keys are immutable.** `redundanet validate` refuses a change to the
-`key` of an existing member entry. There is no member key rotation: a member
-with a new phrase is a new entry, and the old entry goes through `leaving`, so
-the old data falls under the normal grace instead of looking like a stranger's.
+Where the manifest sets a retention lock, the grace is the lock's days when
+those are more.
 
-**Allocation.** allocation = contribution × k/n minus the reserve, computed by
-every node from the manifest, so servers and clients agree without talking,
-which is what lets servers apply it (see Ownership and quotas). One input
-changes: today the status page clamps a contribution to the disk the census
-actually sees, which a node cannot do from the manifest alone, so in version 3
-the input is the declared contribution as reviewed in the pull request. The
-status page still flags a node whose disk is smaller than its declared
-contribution, and the remedy is an edit of that contribution in the manifest,
-which only ever shrinks a budget.
+**Member keys do not rotate.** A member with a new phrase is a new entry, and
+the old entry leaves, so the old data falls under the normal grace instead of
+looking like a stranger's. This is the operator's practice: `validate` reads
+one file and does not compare it with the revision before.
+
+**Allocation.** allocation = contribution less the reserve, times k/n,
+computed by every node from the manifest, so servers and clients agree
+without talking, which is what lets servers apply it (see Ownership and
+quotas). The input is the declared contribution as reviewed in the pull
+request, not the disk a census sees. `validate` prints each member's
+allocation, and warns when the allocations need more than the network
+contributes after the reserve or when the reserve does not cover the largest
+contribution.
 
 ### Transport
 
 The transport is a userspace mesh inside the agent process: one UDP socket,
 QUIC with TLS 1.3, the device key as the TLS identity, and the hub as
-rendezvous and relay. No TUN device, no VPN subnet, no privileges. It replaces
+rendezvous and relay. No TUN device, no VPN subnet, no privileges. It replaced
 tinc, the VPN addresses in the manifest and the two-hub arrangement that
-existed because a proxied host could not see real addresses.
+RedundaNet 2 had because a proxied host could not see real addresses.
 
-**Connecting to a peer.** Each device keeps one long-lived connection to a hub
-relay and publishes there its address candidates, gathered four ways: host
+**Connecting to a peer.** Each device keeps one long-lived channel to every
+hub the manifest lists and publishes there its address candidates, gathered four ways: host
 addresses on its own interfaces, so two devices on one LAN connect directly
 instead of hairpinning through the relay; global IPv6 addresses; the public
 address and port the hub reflects back, STUN-style; a port the member has
@@ -991,13 +1085,15 @@ that both pick out of a band, are not searched: they stay on the relay. Nothing 
 one. The search is tested between two simulated routers on one machine,
 with other connections taking dozens of ports a second on each router
 meanwhile; what real routers do with
-it is what the live network will say.
+it is in the measurements above.
 
 **When UDP is blocked.** Hotel, campus and office networks often allow only TCP,
-and tinc falls back to TCP today. The relay therefore also listens on TCP
+and tinc fell back to TCP. The relay therefore also listens on TCP
 (`--tcp`; the live hub uses 8443, the number of its UDP port), carrying the same end-to-end QUIC packets inside TLS, as Tailscale's DERP
-does; a device that gets no UDP answer from any hub uses it, slower but
-connected, and the local page says why. Hubs are named by hostname with A and
+does; a device that gets no UDP answer from a hub uses it, slower but
+connected, and the local page says why. A channel that came up over TCP is
+not left there: the agent tries the hub over UDP again, after fifteen seconds
+and then at twice the wait each time, up to five minutes. Hubs are named by hostname with A and
 AAAA records, and IPv6 candidates are gathered and tried like IPv4 ones.
 
 **Wire identity.** Every connection is mutual TLS 1.3 with ALPN
@@ -1030,19 +1126,20 @@ path layer described under Connecting to a peer.
 and sees only QUIC ciphertext, because the QUIC session is end to end between
 the devices. The relay meters bytes per device for the status page and applies
 the same allowlist. A community that outgrows one relay adds another hub entry
-in the manifest; devices prefer the relay with the lowest latency and fail
-over.
+in the manifest. A device keeps a channel to every hub listed; a session
+asks the hubs in turn for its peer and relays through one that has it, so a
+hub that goes away costs a session one round of asking. The live network has
+one hub.
 
-**Bandwidth.** A cap per direction at the endpoint, with a schedule (for
-example 2 Mbit/s up during the day, unlimited at night), configurable in the
-local page (F8). The cap covers storage traffic, never control messages, so a
-node under a tight cap still answers the census and the hub. Inside the cap
-there are two classes, each with its own token bucket. Own traffic is this
-device's backups and restores. Service traffic is serving shares to other
-members' restores and to repair; it is guaranteed a quarter of the cap and may
-use whatever own traffic leaves idle, and within it a restore always comes
-before repair. The total never exceeds the cap, so F8 holds, and another
-member's restore is never paced below a quarter of the tightest holder's cap.
+**Bandwidth.** A cap per direction at the endpoint, in kilobytes per second,
+set in the local page or with `backup limit` (F8): one token bucket for what
+the device sends and one for what it receives, each with a second's worth of
+burst. The caps cover the streams between devices, in both roles, and never
+the channel to a hub, so a node under a tight cap still answers the census
+and the hub. Not built: a schedule (2 Mbit/s up during the day, unlimited at
+night), and the two classes the plan put inside the cap, with a quarter of it
+guaranteed to serving other members' restores and repair. A device's own
+backup and what it serves to others share one bucket today.
 
 **The relay carries datagrams.** Relayed packets travel to and from the hub as
 QUIC datagrams on the device's hub connection, with a bounded queue at each
@@ -1058,36 +1155,37 @@ handlers, not an operating system behind a VPN.
 
 ### Storage engine interface
 
-Everything above the engine (backup, restore, census, repair scheduling, the
-local page) is written against one interface, so the jobs are tested against
-a fake engine and the engine against the jobs' expectations. The interface is
-deliberately small and immutable-first.
+Everything above the engine (backup, restore, cleanup, the restore test, the
+S3 interface, the local page) is written against one interface, so the jobs
+are tested against a fake engine and the engine against the jobs'
+expectations. The interface is deliberately small and immutable-first.
 
 ```go
-type Cap string                      // opaque to callers; carries key, verifier and encoding
-
 type Engine interface {
-    Put(ctx, r io.Reader, size int64) (Cap, error)          // immutable object, deduplicated per member
-    Get(ctx, cap Cap, w io.Writer, rng *Range) error
-    Has(ctx, plaintextHash []byte, size int64) (Cap, bool, error) // already stored?
-    Check(ctx, cap Cap) (Health, error)                     // which servers hold which shares
-    Repair(ctx, cap Cap) (Health, error)
-    Delete(ctx, cap Cap) error                              // owner-authorized, see Health
-    PutRoot(ctx, root Root) error                           // this device's signed root record
-    GetRoots(ctx, member Key) ([]Root, error)               // every device root of a member
-    Census(ctx, since Generation) (CensusStream, error)     // what this node's server holds
+    Put(ctx, r io.Reader, size int64) (ReadCap, error)         // immutable object, deduplicated per member
+    Get(ctx, rc ReadCap, w io.Writer, rng *Range) error
+    Has(ctx, plaintextHash Hash, size int64) (ReadCap, bool, error) // already stored?
+    Check(ctx, rc ReadCap) (*Health, error)                    // which servers hold which shares
+    Repair(ctx, rc ReadCap) (*Health, error)
+    Delete(ctx, rc ReadCap) error                              // owner-authorized, see Health
+    PutRoot(ctx, root Root) (uint64, error)                    // this device's signed root record; the version it got
+    GetRoots(ctx, member Key) (*Roots, error)                  // every device root of a member
+    Census(ctx, since uint64) (*CensusDelta, error)            // what this node's server holds
+    Usage(ctx) (Usage, error)                                  // the member's share bytes, as the servers count them
 }
 ```
 
 `Health` names servers, share numbers, and whether placement meets n distinct
 servers and distinct members. `Root` is the signed record described under
-Mutable state.
+Mutable state. Only one package calls `PutRoot`: `internal/head`, the one
+writer of a device's root.
 
-There is one implementation, the native engine, and a fake for tests. There
-is no Tahoe adapter: the agent never runs, bundles or speaks to Tahoe, and
-the live network's data reaches the native grid by re-upload from its sources
-(see Migration plan). That keeps Tahoe's dormant upstream, its pins and its
-patched crawler out of the binary from the first release.
+There is one implementation, the native engine, and a fake for tests with the
+same contract. There was never a Tahoe adapter: the agent never ran, bundled
+or spoke to Tahoe, and the old network's data reached the native grid by
+re-upload from its sources (see Migration). That kept Tahoe's dormant
+upstream, its pins and its patched crawler out of the binary from the first
+release.
 
 ### Native engine: objects, encryption, erasure coding, shares
 
@@ -1137,7 +1235,7 @@ hash, so a server that alters a share is caught on the first block.
 share:
 
 ```
-{ version, storage_index, size, segment_size, k, n,
+{ version, storage_index, size, segment_size, k, n, cipher,
   ciphertext_hash, share_roots[n], owner (member key) }
 + signature by the uploading device's key over the record
 + that device's certificate, which chains to the owner's member key
@@ -1150,10 +1248,12 @@ devices of a member that upload the same object produce the same descriptor
 hash with different signatures, and either is accepted. A server that already
 holds shares of an owner's object refuses a share of it with a different
 descriptor hash, and `HasShares` returns the descriptor hash it holds for the
-owner asked about. A server on a version before the one that accepts a second owner
-refuses one under a storage index another member uses; "Planned: shares keyed by owner
-and storage index" below says what that allowed and how it ended. When a server first
-saw an object is recorded in its index, not in the descriptor.
+owner asked about. Two members' objects under one storage index sit side by
+side, each under its own owner ("Shares keyed by owner and storage index"
+below). When a server first saw an object is recorded in its index, not in
+the descriptor. The record has version 1, or version 2 for an object whose
+key came from the writing device's own secret, which a seat signs and no
+other device does ([RFC 0005](0005-devices-that-come-and-go.md)).
 
 The signature covers all n share roots at once. That one choice makes repair
 possible without the owner: any node holding k shares can regenerate a missing
@@ -1168,25 +1268,27 @@ check and repair, not to read. Both are base32, both carry a version prefix so
 the format can change. There are no write capabilities; objects are immutable
 and mutable state is the root record.
 
-**Share on disk.** `shares/<si prefix>/<si>/<share number>`: a header (magic,
-version, descriptor, signature, share number), then the blocks, then the block
-hashes. The server keeps an index in SQLite (`storage_index, share_number,
+**Share on disk.** `shares/<si prefix>/<si>/<share number>`, and for a later
+owner under the same index `shares/<si prefix>/<si>/owner/<owner
+key>/<share number>`: a header (magic, version, descriptor, signature, share
+number), then the blocks, then the block hashes. The server keeps an index in SQLite (`storage_index, share_number,
 owner, size, k, n, descriptor_hash, state, created, last_touched_at,
 verified_at`), so the census and the usage per owner are queries, not directory
-walks; a slow integrity job re-reads shares at a bounded
-rate and records `verified_at`. The index is rebuildable from the files, and
-the marker that ties a storage directory to its node (added in 2.7.29) stays.
+walks; a scrub re-reads shares at a rate that covers them monthly and
+records `verified_at`. The index is rebuildable from the files. A marker
+file ties a storage directory to its node, and the node keeps a copy of its
+value outside the disk.
 
-**Storage availability.** The agent records the storage directory together
-with the identity of its volume, and re-verifies the marker and the volume
-before each batch of storage operations, at every census tick and on the
-platform's volume events. It never creates the storage root: on macOS a missing
-`/Volumes` path recreated by a careless mkdir lands on the boot disk, which is
-exactly the incident F9 names. When the check fails, the node enters a
-storage-unavailable state: it refuses writes, answers reads with "unavailable"
-rather than "not found", withholds its census, and the local page and the status
-page say "disk missing". Repair treats the node as down, never as lost, until
-the dead window passes.
+**Storage availability.** The store never creates its root: a missing mount
+point recreated by a careless mkdir lands on the boot disk, which is exactly
+the incident F9 names. The marker on the disk and the node's own record of it
+must both exist and agree: a disk with another node's marker, a disk with
+none where the node remembers one, and a directory that is not there are all
+refused. The server checks before every request, and when the check fails it
+refuses writes and answers reads with "unavailable" rather than "not found".
+Repair treats the node as down, never as lost, until the dead window passes.
+The plan's other check, the identity of the volume and the platform's volume
+events, is not built: the marker is what decides.
 
 **Share states.** A share is `partial` from its first block until the client
 closes it, and `complete` once the server has verified every block against the
@@ -1212,11 +1314,11 @@ device certificate. The server checks, in order: the device chains to an
 active member; the descriptor's signature is valid and its owner is an active
 or leaving member; the share root matches
 the descriptor; the owner is under the per-server cap on this server; the
-server holds no share with that number for that storage index, holds it
+server holds no share with that number for that owner's object, holds it
 partial and this request resumes it, or holds it complete and answers success
 without moving a byte. A share whose
-descriptor hash differs from the one the server already holds for that storage
-index is refused. A server holds at most one share number of an object, except
+descriptor hash differs from the one the server already holds for that owner
+under that storage index is refused. A server holds at most one share number of an object, except
 in a network that lists fewer than n storage servers (see Small networks under
 Health). A device may store shares owned by another member only as a repair
 worker, carrying a repair task signed by the scheduling hub that names the
@@ -1244,8 +1346,8 @@ convergent dedup, so they are left out.
 **The reserve covers the largest server.** When a server at budget dies, its
 shares must fit in the free space of the survivors, so `reserve_percent` must be
 at least the largest storage node's share of the total contribution.
-`redundanet validate` warns when it is not, and the status page shows the
-shortfall in gigabytes, because a three-node network may knowingly accept it.
+`redundanet validate` warns when it is not, with the two figures in
+gigabytes, because a three-node network may knowingly accept it.
 
 **Enforcement per server.** A server can count what an owner holds on it, not
 on the others, so the server-side check is a bound and the exact check is the
@@ -1276,165 +1378,115 @@ object below k shares cannot be read.
 **Client-only members.** A member with no storage node has
 `contribution_gb: 0` and an explicit `allocation_gb` that the community grants
 from its reserve or from a sponsor's contribution, recorded as `sponsor` in the
-member entry; an invite can propose it. `redundanet validate` refuses a
-manifest whose allocations, times n/k, exceed the total contribution less the
-reserve. The formula does not change; the manifest is the policy.
+member entry. `redundanet validate` refuses a manifest whose allocations,
+times n/k, exceed the total contribution, and warns when they exceed what is
+left after the reserve. The formula does not change; the manifest is the
+policy.
 
 **Leaving.** A member marked `leaving` is refused new writes everywhere at the
 next manifest sync, keeps read access during the grace period, and their
-shares and roots are deleted on every server when the grace period ends. A
+shares and roots are deleted on every server when the grace period ends, or
+the days of the retention lock when the manifest sets one with more. A
 removed member's devices are refused at the handshake.
 
-### Planned: shares keyed by owner and storage index
+### Shares keyed by owner and storage index
 
-Built, in the two releases listed under "Order of release"; the third step
-there is not. The store, the protocol, the census and the hub's tables are
-keyed by owner and storage index. A server on the second release accepts a
-second owner under an index from its first run as the installed version; a
-server on an earlier version still refuses one, and the weakness below lasts
-on that server until it updates. The heading keeps its name because other
-sections refer to it.
+A server's object is the pair (owner, storage index). "One descriptor per
+object" holds per owner. Two members' shares under the same index sit side by
+side, each charged to its own owner, each deleted, purged and repaired on its
+own. Since the index derives from a secret of the member, two honest members
+never share one; a second owner under an index costs that owner budget and
+nobody else anything.
 
-**What was wrong.** A server on a version before the second release accepts
-one owner per storage index, and the first one it sees wins: a put by another member under that index is refused
-with `descriptor`. Nothing ties a storage index to an owner, and a client
-names the index to every server in a `has` before it encodes and uploads. A
-storage member that sees the index can sign a descriptor of its own for it and
-begin a share on the other servers first. The owner's upload is then refused
-on those servers, and on every retry, because the same file gives the same
-index. The file is reported as skipped in each backup for as long as the other
-member stays in the manifest; once the operators take it out, its shares are
-purged after the grace and the upload goes through. The cost to
-the member doing it is a few kilobytes of its own budget per object, and its
-name is on every row, signed.
-
-A client never mistakes such an object for its own: it counts an object as
-stored only after it has fetched the descriptor and found its own member key,
-size and encoding in it.
-
-**The end state.** A server's object is the pair (owner, storage index). "One
-descriptor per object" stays, per owner. Two members' shares under the same
-index sit side by side, each charged to its own owner, each deleted, purged and
-repaired on its own. Since the index derives from a secret of the member, two
-honest members never share one; a second owner under an index costs that owner
-budget and nobody else anything.
+**Why.** The first versions accepted one owner per storage index, and the
+first one a server saw won. Nothing ties a storage index to an owner, and a
+client names the index to every server in a `has` before it encodes and
+uploads. A storage member that saw the index could sign a descriptor of its
+own for it and begin a share on the other servers first; the owner's upload
+was then refused on those servers, and on every retry, because the same file
+gives the same index. A client never mistook such an object for its own: it
+counts an object as stored only after it has fetched the descriptor and found
+its own member key, size and encoding in it.
 
 The storage index, the descriptor, the capabilities and every signed record
-stay as they are. The delete token and the repair task already name the owner.
-Deriving the index from the owner instead is ruled out: it would give every
-stored object a new address.
+stayed as they were. The delete token and the repair task already named the
+owner. Deriving the index from the owner instead was ruled out: it would have
+given every stored object a new address.
 
-**What changes.**
+**What it is made of.**
 
 - *The server's index.* `shares` is keyed by (owner, storage index, share
-  number) instead of (storage index, share number); `tombstones` by (owner,
-  storage index) instead of the index alone; `removed` gains the owner. Every
-  row already carries its owner, so the new tables are filled from the old ones
-  without reading a share file. A removal recorded before the change has no
-  owner, and the census reports it without one.
-- *Share files.* The shares of the first owner under an index stay where they
-  are, `shares/<si prefix>/<si>/<share number>`. A later owner's go to
+  number), `tombstones` by (owner, storage index), and `removed` carries the
+  owner. A removal recorded before the change has no owner, and the census
+  reports it without one.
+- *Share files.* The shares of the first owner under an index are at
+  `shares/<si prefix>/<si>/<share number>`. A later owner's go to
   `shares/<si prefix>/<si>/owner/<owner key>/<share number>`, and the row
-  records which of the two places it uses. No existing file moves. The index
-  stays rebuildable from the files, since each share's header holds its
-  descriptor.
-- *The share protocol.* `has` and `get` gain an optional `owner`. A member's
+  records which of the two places it uses. The index stays rebuildable from
+  the files, since each share's header holds its descriptor.
+- *The share protocol.* `has` and `get` carry an optional `owner`. A member's
   own devices send their member key; a repair worker sends the owner its task
-  names. A request without one, from a version that does not know the field,
-  is answered for the asking member's own object when there is one, otherwise
-  for the only object under that index, and with `not-found` when two owners
-  hold it and neither is the asker. `put` needs nothing: the descriptor names
-  the owner. `delete`, `undelete`, `list` and `usage` already act for the
-  asking member only. A version that does not know `owner` ignores it, as it
-  ignores every unknown field of a request.
+  names. A request without one is answered for the asking member's own object
+  when there is one, otherwise for the only object under that index, and with
+  `not-found` when two owners hold it and neither is the asker. `put` needs
+  nothing: the descriptor names the owner. `delete`, `undelete`, `list` and
+  `usage` act for the asking member only.
 - *The census.* A removed share is reported with its owner. Added shares and
-  tombstones carry it already. A removal without an owner, from a node that
-  does not send one, is the share that node reported under that index and
-  number.
+  tombstones carry it already.
 - *The hub.* The collector's placement and tombstone tables and its repair
-  tasks are keyed by (owner, storage index) the same way, filled from the rows
-  it holds. The history per object moves to a table of its own,
-  `objects_owned`; the table it was in is left in the file, because the
-  version before writes it by a statement that needs the storage index to be
-  its whole key, and its rows are merged in at every start while it is there.
-  A repair task is issued per owner's object, as it is in effect today, and a
-  surplus hint names the owner.
+  tasks are keyed by (owner, storage index). The history per object is in a
+  table of its own, `objects_owned`. A repair task is issued per owner's
+  object, and a surplus hint names the owner.
 - *The switch.* Whether a server accepts a second owner is a row of its own
-  index, set once by the release that turns it on, not a setting of the
-  process: the operator's `storage` command opens the same index beside the
-  agent and must find what the agent decided.
+  index, set once, not a setting of the process: the operator's `storage`
+  command opens the same index beside the agent and must find what the agent
+  decided.
 
-**Order of release.** The change reaches every machine by self-update, with
-the previous binary kept for a rollback, so no version may leave behind a
-store its predecessor cannot read.
+**How it was released.** The change reached every machine by self-update,
+with the previous binary kept for a rollback, so no version could leave
+behind a store its predecessor cannot read. It took two releases, both on
+13 November 2026.
 
-1. *A release that understands owners and changes nothing.* Built. It carries
-   all of the code above. It rebuilds the tables under the wider key in one
-   transaction and keeps a unique index on the old key, so the previous
-   binary's statements still hold if this one fails probation. Servers still
-   refuse a second owner under an index, so no row and no file exists that the
-   previous binary would misread. Clients and repair workers start sending
-   `owner`; the hub starts keying by it. Nothing a member can observe changes.
-2. *A release that accepts a second owner.* Built. Published once the status page
-   shows every storage server, the hub and every repair worker on the first
-   release or later. A server begins to accept a second owner only after its
-   own update has passed probation, and drops the unique index on the old key
-   at that moment, not at install: the candidate on probation leaves the
-   store alone, and the agent's first run as the installed version makes the
-   change and logs it. A candidate that fails probation therefore
-   returns a store laid out as before. From then on the first release is
-   the oldest binary such a server can go back to, and it reads everything
-   the second one writes. A server that was offline and updates straight
-   from an older version keeps that version as `redundanet.old`; putting it
-   back by hand is not supported once the store holds two owners under one
-   index. Nothing in this release changes the hub, a client or a repair
-   worker: the first release already keys by owner.
-3. *Later, and not urgent:* requests without an owner are refused and the
-   fallback is removed.
+1. *3.0.21 understood owners and changed nothing.* It rebuilt the tables
+   under the wider key in one transaction and kept a unique index on the old
+   key, so the previous binary's statements still held if it failed
+   probation. Clients and repair workers started sending `owner`; the hub
+   started keying by it.
+2. *3.0.22 accepts a second owner.* A server begins to accept one only after
+   its own update has passed probation, and drops the unique index on the old
+   key at that moment, not at install: a candidate that fails probation
+   returns a store laid out as before.
 
-Between the first and the second release the weakness is as it was. After
-the second, an upload is held up only on a server that has not updated yet.
+Not built: the third step, in which a request without an owner is refused and
+the fallback above is removed. Every release since 3.0.21 sends the owner.
 
-**What must be shown before each release.**
-
-- The table rebuild on a copy of the largest live index: how long it takes and
-  that census generation, usage per owner and tombstones are the same before
-  and after. `go test ./internal/store -run TestIndexCopy -v` with
-  `RN3_STORE_INDEX_COPY` set to a copy of a node's `index.sqlite` does that,
-  and `go test ./internal/collector -run TestPlacementCopy -v` with
-  `RN3_PLACEMENT_COPY` set to a copy of the hub's `placement.sqlite` does it
-  for the hub. Neither changes the file it is given.
-- A rollback drill on one live node for each of the two releases: install,
-  force the rollback, compare the census.
-- Old client against new server and new client against old server, for
-  `has`, `get`, `put`, `delete` and repair, as tests on the engine fake and
-  the share protocol.
-- The attack as a test: a second member registers a descriptor under an index
-  first, and the owner's upload, restore, delete and repair all go through;
-  the second member's shares count against its own budget and its tombstone
-  touches only its own rows.
-- A member marked as leaving loses its own rows and no one else's under the
-  same index.
-
-**Until then.** An object refused with `descriptor` on every attempt, on
-servers that hold nothing of it for its owner, is the sign. The remedy is the
-operators': the rows name the member, and removing it from the manifest clears
-them after the grace.
+`go test ./internal/store -run TestIndexCopy -v` with `RN3_STORE_INDEX_COPY`
+set to a copy of a node's `index.sqlite` still checks the table rebuild on a
+real index, and `go test ./internal/collector -run TestPlacementCopy -v` with
+`RN3_PLACEMENT_COPY` does it for a hub's `placement.sqlite`. Neither changes
+the file it is given.
 
 ### Mutable state without mutable files: roots and snapshots
 
 Tahoe's mutable files exist to let several uncoordinated writers update one
 object. Backup has one writer per device, so all of that machinery is replaced
 by a signed, versioned root record per device, and the rest is immutable
-objects.
+objects. In the agent that one writer is one package, `internal/head`: a
+backup run, a conversion and the S3 interface hand it a change, and nothing
+else writes a root.
 
-**The root record.** One per device: `{member, device, version, written_at,
-index_cap}`, where `index_cap` is the read capability of the device's index
-object, encrypted as a whole under the root key derived from the member secret
-so servers never see capabilities. The envelope `{network, member, device, version, ciphertext}` is
-signed by the device key and carries the device certificate. A server accepts
-it only from that same device, keeps the highest version per (member, device)
-plus the previous 10 versions, and refuses a lower one.
+**The root record.** One per device: `{written_at, index_cap, note}`, where
+`index_cap` is the read capability of the device's index object and the note
+is optional, encrypted as a whole under the root key derived from the member
+secret so servers never see capabilities. The envelope `{network, member,
+device, version, ciphertext}` is signed by the device key and carries the
+device certificate. A server accepts it only from that same device, keeps the
+highest version per (member, device) plus the previous 10 versions, and
+refuses a lower one. Under a retention lock it also keeps the newest root of
+each day for the lock's days. The note is where the S3 interface keeps the
+changes that wait for the next snapshot
+([RFC 0003](0003-s3-interface.md)); what a note names is referenced, as what
+a snapshot names is.
 
 Writes and reads use explicit quorums over the S storage servers listed in the
 manifest. `PutRoot` sends to every live server and is confirmed when W
@@ -1442,10 +1494,9 @@ servers acknowledge it, W being a majority of S; the backup run is not marked
 complete until then, and the agent keeps retrying the rest. `GetRoots` queries
 every server, takes the highest version per device, and reports how many
 answered. Any S minus W plus 1 answers are guaranteed to include one that holds
-every confirmed root, so cleanup refuses to run with fewer answers, and restore
-runs but shows "roots for X devices from Z of S servers" and warns, since
-client devices are never listed and a new device cannot know how many there
-were. Each
+every confirmed root, so a backup run and a cleanup build on nothing less
+(`Roots.Trusted`), and a root of this device that does not open is never
+written over. Each
 device also remembers the last version it confirmed and refuses to treat a
 lower one as its own. A root that never reached W belongs to a backup that
 never completed; the objects it alone references are protected by the 7-day
@@ -1453,8 +1504,11 @@ rule and the pending set under Deletion.
 
 **The index object.** An immutable object listing the device's snapshots: for
 each, the capability of its top directory object, the time, the folders it
-covered, the byte counts. It is small and rewritten on every backup; old
-versions become unreferenced and are deleted by the owner's cleanup job.
+covered, the byte counts. It is rewritten on every backup; old
+versions become unreferenced and are deleted by the owner's cleanup job. A
+listing has entry version 1, 2 or 3, decoded strictly; version 3 is a listing
+in pages, for a bucket of many thousands of keys, so that a change rewrites
+a page and not the whole.
 
 **Directory objects.** A snapshot is a tree of immutable directory objects, one
 per folder, each listing its children with an entry format that carries its
@@ -1470,10 +1524,12 @@ not need.
 another device's. A member's data is the union of their device roots; restore
 on a new device lists every root of the member and picks from any of them.
 Retiring a device is revoking it, which needs the phrase and no manifest
-change: the new device records in its own index which old snapshots it keeps,
-and the revocation record tombstones the old device's root on every server, so
-after the tombstone window the objects only that root referenced become garbage
-for the cleanup job. That is also how the root of a lost device goes.
+change. The root of a revoked device goes on keeping its objects alive for 30
+days, the tombstone window, and for no longer: after that the cleanup leaves
+it out, and the objects only that root referenced become garbage. That is
+also how the root of a lost device goes. Not built: a way for another device
+to take the snapshots of a retired one into its own index. A bucket of the S3
+interface can be taken over by another device; a backup set cannot.
 
 **What this buys.** No write collisions, no version negotiation, no mutable
 share format, no server-side lease to keep a root alive. A root's liveness is
@@ -1491,24 +1547,22 @@ each file, look up the scan key defined under Change detection in the device's
 local database;
 a hit reuses the recorded capability without reading the file. A miss hashes
 the file with BLAKE3 and looks the hash up in the local database first, so a
-moved or renamed file costs a read and no upload on either engine (F17). If the
+moved or renamed file costs a read and no upload (F17). If the
 hash is new to this device, the job asks the engine with `Has`, a `HasShares`
 query by storage index, so a file already uploaded by another device of the
 member costs nothing.
 
-The local database records, with each capability, the engine and the encoding
-it was written with. A row whose engine or encoding differs from the current
-ones is a miss: the file is hashed again and looked up under the current
-encoding. Rebalance updates the rows of every object it re-encodes before it
+The local database records, with each capability, the encoding it was
+written with. A row whose encoding differs from the current one is a miss:
+the file is hashed again and looked up under the current encoding. Rebalance updates the rows of every object it re-encodes before it
 re-publishes. Without this rule a conversion reaches 100% and regresses at
-the next run, which the live network learned in 2026 and fixed with
-`prune_stale` in the current backup job.
+the next run, which the network learned on RedundaNet 2 in 2026.
 
 **Change detection.** The scan key is path, size, mtime, change time (ctime on
 Unix, ChangeTime on Windows) and file id: inode and device on Unix, the file ID
 on NTFS and APFS. Where no stable id exists, on FAT or a network share, the key
 falls back to path, size and both times. Change time catches a file rewritten
-in place with its mtime restored, which Tahoe's backupdb also checks today.
+in place with its mtime restored, which Tahoe's backupdb also checked.
 Each run also re-hashes a rolling 1% of hits, oldest first, so a file that
 defeats every timestamp is still caught within about a day of runs.
 
@@ -1530,11 +1584,11 @@ surplus, which the hub releases.
 **Per-file failures.** A file that cannot be read, because it is locked, its
 permission is denied or it vanished mid-read, is skipped, counted, listed with
 the reason and retried next run; it never fails the snapshot. A snapshot with
-skipped files is published and marked incomplete with the count, and both the
-local page and the status page show it. Permission errors are counted apart,
-because on macOS they mean the app lacks a privacy grant: the wizard probes
-each folder for access from inside the running service before accepting it,
-and a folder that becomes unreadable marks the run incomplete instead of
+skipped files is published with the count, and the local page and `backup
+list` show it by reason. Permission errors are counted apart,
+because on macOS they mean the app lacks a privacy grant: a folder is checked
+for access from inside the running service before it is accepted as a backup
+set, and a folder that becomes unreadable is counted as skipped instead of
 looking empty. Volume Shadow Copy is out of scope on Windows, since it needs
 administrator rights; a file held exclusively open is skipped by the rule
 above.
@@ -1548,7 +1602,7 @@ above.
 | Symlink | The link target as text, never followed | A symlink on Unix; on Windows when the account may create one, otherwise reported and skipped |
 | Hardlinks | Each path as its own file; convergence stores the content once | Separate files |
 | Sparse file | Its full content: holes are read as zeros and stored as data | A regular file, not sparse |
-| Cloud placeholder (OneDrive Files On-Demand, evicted iCloud Drive files, online-only Dropbox files) | Skipped and counted by default; a per-set option downloads them, against quota | Not applicable |
+| Cloud placeholder (OneDrive online-only files on Windows, evicted iCloud Drive files on macOS) | Skipped and counted as "not on this computer", never pulled down | Not applicable |
 | Device, socket, FIFO, Windows reparse point other than a symlink | Skipped and counted | Not applicable |
 
 Mode is the POSIX permission bits; on Windows only the read-only attribute is
@@ -1580,8 +1634,8 @@ offsets, and the directory entry holds the list of capabilities. Dedup is
 therefore per whole file and per fixed chunk, not content-defined: an edit in
 place re-uploads only the chunks it touched, but an insertion shifts every
 later chunk, so a 2 GB file that grows at its start each day is uploaded again
-each day. That is a deliberate first-version choice for simplicity, and the
-entry format reserves a content-defined chunk kind for a later version. The
+each day. That is a deliberate choice for simplicity; content-defined
+chunking would be a new version of the entry format. The
 chunks bound the cost of a lost connection: on a 0.5 Mbit/s uplink a 32 MiB share takes about nine minutes, and
 `PutShare` resumes by offset for a share the server already holds partially,
 so no transfer restarts from zero.
@@ -1599,7 +1653,8 @@ distinct members where the network has enough of them, then free space and
 recent success. Fewer than n eligible servers means the object is written to
 what is there if that is at least k, recorded as under-placed and left to
 repair; fewer than k pauses the backup (see Free space under Ownership).
-Uploads run several objects at a time within the bandwidth cap.
+A run stores several files at the same time, up to eight and no more than
+32 MiB of them together, within the bandwidth cap.
 
 **Publish.** Directory objects are built bottom-up, the new index object is
 written, and `PutRoot` publishes the new version. At the end of every run,
@@ -1621,32 +1676,36 @@ the same member running cleanup.
 
 **Restore.** From any device of the member: list roots, pick a device and a
 snapshot, pick folders or files. Directory objects are fetched down the chosen
-path only. Each segment is requested from the k holders with the best recent
-throughput plus one spare; the first k blocks that verify are kept and the
-rest cancelled, so one slow home uplink cannot pace a restore. Each file is
+path only. Each share number is asked of the holder that answers fastest,
+and any k shares that verify are enough, so one slow or silent home uplink
+does not hold a restore. Each file is
 rebuilt from those k shares, verified block by block and
 against the ciphertext hash, decrypted, checked against the key in its
 capability by recomputing the convergent key from the plaintext, and only then
 written with its mtime; a mismatch is reported and never written as the file.
-Existing files are skipped, overwritten or kept with a suffix, as chosen.
+A file that exists is left alone and the restored copy is written beside it
+with `.restored` added to its name, unless the member asked to overwrite.
 
 Writes are safe by construction. Each file is written under a temporary name
 in its target folder and renamed when complete, so a half-written file never
-carries the real name. The backup set covering the target pauses for the
-restored subtree until the restore ends, so the scan never uploads a file in
-the middle of being restored. Free space is checked before the first write, and
-a restore that would not fit refuses instead of filling the disk. Mode is
+carries the real name. Nothing is written outside the folder given, and a
+symlink in the restored tree is recreated as a link and never written
+through. Mode is
 applied after the data and directory mtimes after their children; ownership is
-not restored. A restore needs the recovery phrase and the network descriptor,
+not restored. Not built: the pause of a backup set whose folder is being
+restored into, and a check of free space before the first write. A restore needs the recovery phrase and the network descriptor,
 nothing else, which is the test of F15.
 
-**Restore test.** Monthly by default and unattended (F16a): from the
-device's stored keys, the app picks a sample of files across snapshots,
-restores them to a temporary location, checks each against the key in its
-capability as every restore does, compares it with the source file when that
-file is unchanged since the snapshot, and reports on the local page and to the
-status page as a per-member "last verified restore" date. It runs on headless
-devices too. Proving the paper copy is the separate, member-started phrase
+**Restore test.** Weekly by default and unattended (F16a): from the
+device's stored keys, the app reads back the files that no test read for
+longest, from the newest snapshot of every backup set, into a temporary
+location, for ten minutes unless the schedule says otherwise, so that test
+after test walks through everything the sets hold. It checks each file
+against the key in its capability as every restore does, compares it with the
+source file when that file is unchanged since the snapshot, and reports on
+the local page; the status page shows per member how many weeks in a row have
+passed. It runs on headless devices too, and reads a device's buckets of the
+S3 interface in a pass of its own. Proving the paper copy is the separate, member-started phrase
 check under Identity and keys (F16b).
 
 **The local database is a cache.** If it is lost, the device rebuilds it from
@@ -1655,19 +1714,18 @@ it.
 
 ### Health: census, check, repair, rebalance, deletion
 
-Durability is measured, not assumed. The pieces below replace Tahoe's lease
+Durability is measured, not assumed. The pieces below replaced Tahoe's lease
 crawler, the client-side sweep and the usage meter with a model where the
 server knows what it holds and the network repairs itself.
 
 **Census.** Each storage node streams `(storage index, share number, owner,
 size, k, n, descriptor hash)` deltas of its complete shares since a generation
-out of its SQLite index, plus its tombstone records, its revocation list, and a
-heartbeat with version, free space, storage state and whether it runs only
-while its member is logged in; this is today's delta protocol with the walk
-replaced by a query. The hub keeps the grid-wide placement table and computes per-object
+out of its SQLite index, plus its tombstone records, and every device sends
+each hub a heartbeat every minute with its version, free space and storage
+state. The hub keeps the grid-wide placement table and computes per-object
 copies against each object's own n, under-placed objects, the objects whose
-encoding differs from the manifest's, usage per member and per server. The status page keeps its shape and its honesty rules;
-its usage column now comes from servers.
+encoding differs from the manifest's, usage per member and per server. The
+status page's usage column comes from servers.
 
 **Check.** For one object, `HasShares` across servers against n, plus the
 integrity state servers report. In the background every server re-reads its
@@ -1685,8 +1743,8 @@ server drops nothing and logs it: that is a wrong or damaged disk, not a wrong
 index.
 
 **Down and dead.** A server is down when its census heartbeat has been
-missing for 10 minutes; its shares still count toward placement, as today's
-monitor counts them, because home servers reboot and lose power. It is dead
+missing for 10 minutes; its shares still count toward placement, because
+home servers reboot and lose power. It is dead
 after `repair_after_hours` without a heartbeat, three days by default, or at
 once when the manifest retires it. Only shares on dead servers, shares that
 failed an integrity check, and objects that never reached n are repaired; a
@@ -1706,9 +1764,9 @@ missing share numbers, verifies them against the signed share roots, and stores
 them on the named servers, which check the task before accepting. The receiving
 server accounts the bytes to the owner, and repair writes may exceed the
 owner's budget and the per-server cap, using the reserve, but never a server's
-free-space floor. When the survivors lack the room, repair stops at the floor
-and the status page shows "repair blocked: X GB short", which tells the
-community to add disk. The owner is never involved, so a member away for six
+free-space floor. When no live server has room above its floor, repair waits
+and the status page says that it is waiting for a storage device, which tells
+the community to add disk. The owner is never involved, so a member away for six
 months stays fully placed. If no hub is up, repair pauses and durability is
 unchanged in the short term.
 
@@ -1721,20 +1779,22 @@ two hubs never assign the same share twice.
 more than n complete holders. The hub lists the surplus, and a holder releases
 its share only after it has itself confirmed, by asking them directly, that n
 other servers hold complete shares under the same descriptor hash. A lying hub
-can therefore waste a release request, never a needed share.
+can therefore waste a release request, never a needed share. Under a
+retention lock a surplus share is given up only on the word of servers that
+have been listed for the lock's days.
 
 **Small networks.** A network with fewer storage servers than n places shares
 on every server and doubles up the remaining share numbers, at most
 ceil(n / S) per server, never on fewer than k distinct servers. `redundanet
 validate` refuses k greater than the number of storage servers and warns when n
 is greater. The collector's target for an object is min(n, servers not dead),
-the rule today's monitor already uses, so a two-member fork is not shown in
-permanent repair on its first afternoon.
+so a two-member fork is not shown in permanent repair on its first afternoon.
 
 **Rebalance.** When the community changes k-of-n, the hub lists the objects
 whose census encoding differs from the manifest's. Re-encoding makes a new
 object with its own key, storage index and descriptor, which only the owner's
-devices can produce, so rebalance runs there, each device converting what its
+devices can produce, so rebalance runs there, every six hours and on
+`backup rebalance`, each device converting what its
 own roots reference: fetch k shares, decode, re-encode under the new
 parameters, upload, update its local database, re-publish the directory objects
 and the index. The old objects become unreferenced and the cleanup job retires
@@ -1742,10 +1802,9 @@ them through the normal two-phase deletion, snapshot by snapshot as each is
 converted. A change of encoding is declared in the manifest as a transition,
 `{from, to, deadline}`; until the deadline, servers account shares in the old
 encoding at zero, so a member near budget can convert without first deleting
-anything, as the old grid's data costs nothing on the native grid during the
-migration. After the deadline old-encoding shares count again. The status page
-shows the conversion as a progress bar, as it did for the 1-of-2 to 2-of-4
-change.
+anything. After the deadline old-encoding shares count again. The status page
+shows the conversion as a progress bar. The live network changed from 2-of-3
+to 2-of-4 this way, with a deadline of 17 December 2026.
 
 **Deletion.** There are no leases and no expiry. An object lives while a root
 of a listed member references it. Deletion is the one irreversible act in the
@@ -1759,20 +1818,24 @@ Three mechanisms carry it:
   authenticated device of the owner sets a server-side `last_touched_at`, and
   the 7-day immunity is measured from that, not from the first upload. An
   object a device is reusing through dedup is therefore never old.
-- A device with a backup in progress publishes a pending set, the storage
-  indices it has uploaded or reused since its last confirmed root, to every
-  live server every few minutes, and the set counts as published once W hold
-  it. Cleanup treats every pending set it can read as
-  reachable, and a pending set younger than 7 days blocks deletion of what it
-  names.
-- Before `PutRoot`, a device checks with `HasShares` every capability that was
-  not in its previous root, so a run that resumes after days asleep never
-  publishes a root that points at deleted objects.
+- A cleanup looks the other way too. A backup run references what it stores
+  only when it publishes its snapshot, so a run longer than the 7 days is not
+  covered by the immunity alone. Before a cleanup deletes anything, it asks
+  the servers to take the delete token off every object the snapshots
+  reference that a server holds under one, which they do within the 30-day
+  window; and a device whose backup run took 6 days or more runs its cleanup
+  at once when the run ends. The plan had a pending set here, the storage
+  indices of a run in progress published to the servers every few minutes;
+  that is not built.
+- A cleanup that is not sure deletes nothing. It needs the root quorum above,
+  stops when a root, a note or a directory cannot be read, and refuses to
+  delete more than half of what the grid holds unless the reachable set is
+  still about as large as at the last cleanup that completed.
 
 The two phases: the owner's cleanup job, which needs the root quorum above,
-computes the reachable set over all of the member's roots and pending sets and
-sends a delete token `{network, member, storage index, descriptor hash,
-issued_at}` signed by the device key. A server refuses a token issued before
+computes the reachable set over all of the member's roots and their notes and
+sends a delete token `{network, member, device, storage index, descriptor
+hash, issued_at}` signed by the device key. A server refuses a token issued before
 the object was last touched, so a captured token cannot delete a copy uploaded
 again later. A server does not delete on it; it marks
 the object tombstoned and stops serving it to anyone but the member's devices.
@@ -1783,12 +1846,11 @@ index are refused, an upload from a device of the owner clears it, and the
 census keeps reporting it, so the collector never schedules repair for a
 deleted object. The record goes when no server reports a share of that storage
 index any more. Objects touched in the last 7 days refuse a token outright.
-A holder that was offline during cleanup still holds its share; the cleanup job
-asks the hub for the grid-wide list of the member's storage indices and sends
-tokens for every one it does not reach, wherever the census places it. Tokens
-for a holder that is offline wait in the job's local queue and are delivered
-when that holder next connects; a late token is safe, because a server refuses
-one issued before its own `last_touched_at`.
+A holder that was offline during a cleanup still holds its share: the cleanup
+lists what every server holds for the member, so the next one that reaches
+that holder sends the token then. A late token is safe, because a server
+refuses one issued before its own `last_touched_at`. Where the manifest sets
+a retention lock, the 30 days are the lock's days when those are more.
 
 Membership-driven deletion never acts on absence. A server that finds a
 member `leaving`, or no longer listed, records `first_seen_missing` for that
@@ -1801,16 +1863,17 @@ availability for at most one sync and data never.
 A corrupted or lost local database cannot cause a wrong deletion, because the
 reachable set is computed from the grid, not from the local cache.
 
-**What the status page can now say.** Per member: usage as servers see it, last
-backup, last verified restore, objects under-placed and whether repair is
-running. Per server: shares, bytes, free space, last integrity pass, relay
-traffic. Overall: the same verdict logic as today, with one fewer excuse for a
-stale number.
+**What the status page says.** Per member: usage as servers see it, last
+backup, last verified restore and the weeks in a row a restore test passed,
+objects under-placed. Per device: version, how it is reached, and for a
+storage device its shares, bytes, free space and last integrity pass.
+Overall: one line (everything stored is fully placed; repairing or waiting
+for a storage device; some objects need attention).
 
 **The public projection.** The page and `status.json` are public, so what they
 carry is a list, not whatever the collector holds. Public: per member, usage
-against allocation, as today, and the dates of the last backup and the last
-verified restore at day granularity, which a member can hide; per server,
+against allocation and the dates of the last backup and the last
+verified restore; per device,
 the figures above; overall, counts of objects per number of copies. Kept on
 the hub: storage indices, owners per object, per-device liveness and address
 candidates. Kept on the member's own device: file names, folders and anything
@@ -1827,39 +1890,35 @@ the case where it lies.
 | --- | --- | --- |
 | Rendezvous | Holds each device's address candidates and hands them to peers that want to connect | Device keys, IP addresses, liveness |
 | Relay | Forwards QUIC packets between two authenticated devices when no direct path exists; meters bytes per device | Ciphertext and volumes |
-| Directory | Mirrors the signed manifest, the revocation records and the signed release index for agents that cannot reach GitHub; fetches them from the repository itself and cannot alter any of them | Public data |
-| Status collector | Receives census streams from storage nodes and liveness from the relay; keeps the placement table; renders the page and `status.json` | Storage indices, owners, sizes, versions |
-| Join endpoint | Receives a join request carrying a signed invite, verifies it against the signed manifest, collects the inviter's signed confirmation, limits pending requests per address and per inviter, and opens a GitHub issue with an issues-only token; the repository's workflow makes the pull request | Names, member keys, contributions, source addresses |
+| Status collector | Receives census streams from storage nodes and heartbeats from every device; keeps the placement table; schedules repair; renders the page and `status.json` | Storage indices, owners, sizes, versions |
+| Mailbox for pairing | Passes the sealed frames of a pairing between two devices that are not on the same network | Ciphertext |
+| Revocations | Keeps the signed device revocations it is sent, ends the channel of a revoked device, and sends the list to every device that connects | Public records |
 
-**Two hubs.** A network lists as many hubs as it likes; devices connect to all
-of them and prefer the nearest for relay. The status collector runs on each, so
-the page is served by whichever is up; repair scheduling runs on one of them at
-a time (see Health). The relay needs a public UDP port and TCP 443, which
-a proxied platform may not offer, so a plain VPS is the reference deployment
-and a platform like fly.io serves the status page only, if at all. This
-retires the "a proxy cannot be a rendezvous" rule by making the rule explicit
-in the manifest.
+Not built, of the plan's roles: the directory that mirrors the manifest and
+the release index, and the join endpoint. Agents fetch both files from the
+repository, and a join request is an issue (see Membership).
 
-**During the migration.** The hub binary runs on hub-hetzner beside the
-containers already there and ignores them; the Tahoe introducer stays in its
-container until the last Tahoe node stops. The collector shows the old grid
-from today's census over the VPN and the new grid from the mesh census, side
-by side, until G3.
+**Several hubs.** A network lists as many hubs as it likes; devices keep a
+channel to all of them and ask them in turn for a peer. The status collector
+runs on each, so the page is served by whichever is up; repair scheduling runs
+on one of them at a time (see Health). The relay needs a public UDP port and a
+TCP port, which a proxied platform may not offer, so a plain server is the
+reference deployment. The live network has one hub.
 
-**State.** SQLite for the placement table, history and roll-ups, as today; the
-issues-only GitHub token and the hub's device key are the only secrets. Nothing on the hub is
-needed to recover any member's data.
+**State.** SQLite for the placement table and its history; the hub's device
+key is its only secret. Nothing on the hub is needed to recover any member's
+data.
 
 ### Local API, CLI and UI
 
-The agent serves an HTTP API on `127.0.0.1` only, with a bearer token kept in
-the data directory and readable only by the agent's user; the CLI and the web
-page are its only clients, and both are thin. There is no LAN binding. A
-headless node is managed with the CLI over SSH, or with the page through an SSH
-tunnel, which is how the live network's nodes are run today and keeps every
+The agent serves an HTTP API on `127.0.0.1:4470` only; the CLI and the web
+page are its only clients, and both are thin. There is no LAN binding. The
+CLI signs its requests with a secret kept in the data directory, readable
+only by the agent's user, and never sends it. A headless node is managed with
+the CLI over SSH, or with the page through an SSH tunnel, which keeps every
 byte encrypted.
 
-**Another device of the member.** Built. A member looks at one of their
+**Another device of the member.** A member looks at one of their
 devices from another: `redundanet open DEVICE`, or the link beside the device
 on the page. The device looked at serves no page. The share protocol has two
 requests for it, `view` and `act`, which every device answers for a device
@@ -1869,124 +1928,125 @@ named things, a backup, a restore test or an update check. The asking device
 draws the view inside its own page and session, so the loopback rule and the
 browser guards below are untouched. Restore, settings, pairing and everything
 that takes the phrase have no request and stay on the device itself.
-`--no-remote` turns the answers off on a device.
+`--no-remote` turns the answers off on a device. A seat and a storage node
+that holds no key are answered nothing.
 
 **Browser safety.** A page on loopback is still reachable by any website the
 member visits, through forms that post to `127.0.0.1`. So `redundanet open`
 prints a one-time link that sets an HttpOnly, SameSite=Strict session cookie;
+the page lives under the session's own address, and its links are relative;
 every state change also carries a per-session CSRF token; the API answers only
 requests whose Host is `127.0.0.1` or `localhost` and, for posts, whose Origin
-is the page itself; and no GET request changes anything. These are the guards
-Syncthing's interface has, and the threat table lists the visited web page and
-another local user as adversaries.
+is the page itself; and no GET request changes anything. The page takes no
+inline style or script. These are the guards Syncthing's interface has, and
+the threat table lists the visited web page and another local user as
+adversaries.
 
-**API surface.** `/status` (peers, roles, versions, disk, last errors),
-`/backups` (sets, schedule, queue, runs), `/restore` (roots, snapshots, browse,
-start, progress), `/settings` (bandwidth and schedule, retention, storage
-directory, roles, hubs), `/devices` (list, certify, revoke), `/join` (build and
-submit the request, poll approval), `/update` (available, apply, history),
-`/logs` (from the log files), `/diagnostics` (the bundle described under
-Supportability).
-
-**Web page.** Server-rendered HTML with little script, in the visual language
-of the status page. First-run wizard: name,
-phrase, roles, folder, join. Daily use: a backup card per set with progress and
-last run, a restore browser, a "last verified restore" date, and the peers
-table. It is the product's interface until a tray application earns its place.
+**Web page.** Server-rendered HTML with one small script of the page's own,
+in the visual language of the status page and in ten languages. Before the
+device has an identity it is the setup: phrase, roles, the join request. After
+that it has seven views: Overview, Backups, Restore, Devices and network, S3,
+Settings and Advanced, which holds the log and the diagnostics bundle. It is
+the product's interface; the tray application the plan left for later is not
+built.
 
 **CLI.** `redundanet` with `agent` (runs the daemon), `service` (install,
-uninstall, status), `hub`, and client commands that only call the API:
-`status`, `backup add|run|list`, `restore`, `join`,
-`device add [--storage]|replace|revoke`, `update`, `diagnostics`, `open`
-(prints a one-time link that logs the browser into the local page). Operator
-and migration commands that do not go through the API: `manifest sign`,
-`validate`, `identity init` and, during the migration, `migrate-node`. The command
-structure of RedundaNet 2 is dropped with its compose plumbing; the network and
-storage commands that members used map one to one.
+uninstall, status), `hub`, `setup` (identity, service and join request in one
+go), and client commands that only call the API: `status`, `backup`,
+`restore`, `device pair` and `device revoke`, `s3`, `seats`, `update`,
+`logs`, `diagnostics`, `open` (prints a one-time link that logs the browser
+into the local page). Commands that do not go through the API: `identity`,
+`join-request`, `network`, `node` (a Linux storage node's layout), `reset`,
+the operator's `operator`, `validate`, `manifest`, `release` and `report`,
+and `pod` and `migrate-node`. `docs/cli.md` has every one.
 
 ### Service integration, packaging and self-update
 
-**Packaging.** One static binary per target, built in CI from one commit:
-`windows/amd64`, `darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`.
-Release assets are an archive per target, a checksum file, and an Ed25519
-signature over the checksums made with a release key whose public half is
-embedded in the binary. The release key rotates only through its own chain: a
-rotation record `{new key, valid_from}` signed by the current release key and
-published in the release index. Neither the manifest nor the operator key can
-name a release key, so neither a repository account nor a stolen operator key
-can make a single agent run a binary. If the release key is lost rather than
-stolen, there is no automatic recovery: members install the next binary by
-hand, announced out of band, which is the price of that separation. The key
-lives offline and CI never holds it; CI builds and checksums, and the
-maintainer signs the checksums.
+**Packaging.** One static binary per target, built in CI from one commit by
+one script, `scripts/build-agent.sh`, which takes only the version:
+`windows/amd64`, `darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`
+and `linux/arm`. Release assets are an archive per target and a checksum
+file. What agents trust is the release index, `releases/index.yaml` with
+`index.sig`: every release, its channel, and per target the asset with its
+hash and size, signed offline with a release key whose public half is in the
+source of every build. The maintainer builds the tag again on the laptop with
+the same script and signs only when every binary on the release equals the
+one built there. The source can list several release keys and a quorum of
+them; today it lists one. The release key rotates only through its own chain:
+a rotation record signed by the current release key and published in the
+index. Neither the manifest nor the operator key can name a release key, so
+neither a repository account nor a stolen operator key can make a single
+agent run a binary. If the release key is lost rather than stolen, there is
+no automatic recovery: members install the next binary by hand, announced out
+of band, which is the price of that separation. The key lives offline and CI
+never holds it.
 
-**Operating system signing** is decided at G0, with a budget line, because it
-recurs and shapes CI. Apple notarization needs a Developer ID from the Apple
-Developer Program, a yearly fee; an Authenticode certificate now requires its
-key on hardware or in a cloud signing service, so CI signs through that service
-rather than holding a key file. Without them the first run is worse than one
-warning: macOS 15 no longer lets a user open an unsigned app from the Finder
-menu, and the member has to find "Open Anyway" in System Settings, Privacy and
-Security; Windows SmartScreen blocks it until the member chooses "Run anyway".
-The recommendation is to pay for both before the first device on another
-platform installs, in phase 1, because that member is also the first to see
-that screen.
+**Operating system signing.** Not active. The release workflow signs for
+Windows and notarizes for macOS once the secrets for it exist, and they do
+not: the binaries ship unsigned, the installers fetch them from a script, and
+the index is the verification. A binary a member downloads in a browser meets
+the system's warning: on macOS "Open Anyway" in System Settings, Privacy and
+Security; on Windows SmartScreen's "Run anyway". The plan wanted both paid
+for before the first device on another platform installed.
 
-**Service.** Installed and run as the user, no administrator rights:
+**Service.** On a computer, installed and run as the user, no administrator
+rights:
 
-- macOS: a launchd user agent in `~/Library/LaunchAgents` with `RunAtLoad` and
-  `KeepAlive`.
-- Linux desktop: a `systemd --user` unit plus `loginctl enable-linger` so it
-  runs without a login; the Raspberry Pi image installs a system unit under a
-  dedicated user instead.
-- Windows: a Task Scheduler task at logon with restart on failure.
+- macOS: a launchd user agent in `~/Library/LaunchAgents`.
+- Linux: a `systemd --user` unit, with lingering enabled where the system
+  allows it so that it runs without a login.
+- Windows: a Task Scheduler task at logon.
 
-**Storage that survives a reboot.** A launchd user agent stops at logout, and a
-Windows logon task does not start until someone logs in, so on those systems a
-storage node in the default install runs only while its member is logged in.
-That is fine for a laptop and wrong for an always-on machine. Such a machine
-takes one administrator step: a LaunchDaemon on macOS or a Windows service,
-each under a dedicated account whose keys sit in a file readable only by that
-account, encrypted with a key from the system keychain or machine-scope DPAPI,
-since a service cannot open the member's own keystore. The status page marks a
-storage node that runs only while logged in, so its absences are expected and
-repair waits for the dead window, not for a reboot.
+A storage node is a Linux machine. The one-line installer, run as root,
+installs a system unit under a dedicated user, `redundanet3`, which owns the
+binary it runs so that the updater can replace it; root keeps a copy of its
+own at `/usr/local/bin/redundanet3` for the commands an administrator types.
+The Raspberry Pi image is the same layout, installed ahead.
+
+**Storage on a computer.** `setup --storage` makes a computer a storage
+device under the user's own service. A launchd user agent stops at logout,
+and a Windows logon task does not start until someone logs in, so such a
+device stores only while its member is logged in. That is fine for a laptop
+and wrong for an always-on machine. The plan's answer for those systems, one
+administrator step that installs a LaunchDaemon or a Windows service under an
+account of its own, is not built: the always-on machine is the Linux node.
 
 Data lives in the platform's user directories (XDG on Linux, Application
-Support on macOS, `%LOCALAPPDATA%` on Windows); the storage directory is
-wherever the member points it, with the on-disk marker that ties it to the
-node.
+Support on macOS, `%LOCALAPPDATA%` on Windows), and under `/var/lib/redundanet3`
+on a storage node; the storage directory is wherever the member points it,
+with the on-disk marker that ties it to the node.
 
-**Self-update.** The agent checks the signed release index hourly (from the
-hub's mirror or the repository). It accepts an index only when it is signed by
-the embedded release key or by a key that key's rotation chain reaches, and
-only with a revision at least as high as the last one it saw. A release is
-applied when its version is above the running one and not marked withdrawn, and
-when the manifest's `min_version` or the member's channel asks for it;
-`min_version` selects among signed releases and never names a binary. A member
-may pick the `stable` or `early` channel in settings; both are entries in the
-same signed index. An index
-that lacks a release the signed manifest requires is stale, and the agent tries
-the other source.
+**Self-update.** The agent checks the signed release index hourly, at the
+address in its source. It accepts an index only when the quorum of its own
+release keys signed it, or keys their rotation chain reaches, and only with a
+revision at least as high as the last one it saw. A release is applied when
+its version is above the running one and not marked withdrawn, and when the
+manifest's `min_version` or the member's channel asks for it; `min_version`
+selects among signed releases and never names a binary. A member may pick the
+`stable` or `early` channel in settings; both are entries in the same signed
+index.
 
 The update runs in two stages, so a binary that cannot start can never strand
 the node. The running agent stays in charge as supervisor: it downloads the
-release, verifies it, writes it into a versions directory, and starts the
-new binary in probation with the storage and the local API handed over. The new binary must pass the health check within two
-minutes: local API up, storage index opened, census answered, and the hubs and
-peers the node reached before the update reached again, a relative check that a
-fork's first member with no peers also passes. Only then does the supervisor
-commit, by renaming the new files into place, a rename that works on Windows
-for a running executable, and exit in favour of the new version. If the new
-binary crashes, hangs or fails the check, the supervisor stops it, records the
-version as failed so it is not retried, and carries on. The outcome travels in
-the next census heartbeat, so the status page shows the version of every node
-and any rollback. The previous version is always kept. The hub updates itself
-the same way, one hub at a time.
+release, verifies it against the index, and starts the new binary in
+probation with the storage and the local API handed over. The new binary must
+pass the health check within two minutes: local API up, storage index
+opened, and the hubs and peers the node reached before the update reached
+again, a relative check that a fork's first member with no peers also passes.
+Only then does the supervisor commit, by renaming the new file into place, a
+rename that works on Windows for a running executable, and exit in favour of
+the new version; the previous binary is kept as `redundanet.old`. If the new
+binary crashes, hangs or fails the check, the supervisor stops it and carries
+on. A candidate that ran out of time is tried again after a backoff, six
+hours and then a day; one that exited or failed three times waits for
+`redundanet update retry VERSION`, or for a manifest revision whose
+`min_version` asks for it again. The version of every device is in its
+heartbeat, so the status page shows it. The hub updates itself the same way,
+with probation on the same ports.
 
 ### Security model and threat analysis
 
-The model is the one RedundaNet 2 already lives by, with two upgrades: servers
+The model is the one RedundaNet 2 lived by, with two upgrades: servers
 can verify ownership, and the transport authenticates devices instead of
 hosts. Anonymity is not a goal and the document says so: a network observer
 learns who talks to whom and how much.
@@ -1994,16 +2054,16 @@ learns who talks to whom and how much.
 | Adversary | Can | Cannot | Why |
 | --- | --- | --- | --- |
 | A storage host, curious or malicious | See ciphertext, sizes, owners and timing; delete or corrupt the shares it holds | Read a byte of content, alter a share undetected, forge a share's owner, inflate another member's usage | Per-object keys never leave the owner's devices; hash trees are verified on read; the descriptor is signed by a device certified for the owner |
-| A malicious member | Fill their own quota with garbage, hammer servers with requests, as a storage member register a descriptor of its own under a storage index it saw announced, which costs it budget and holds up the owner's upload only on a server that has not yet updated to the release that accepts a second owner (see "Planned: shares keyed by owner and storage index"), invite people the community would not have chosen, which the pull request shows with their name on it, volunteer as a repair worker and do repair badly, which the receiving server catches before it marks the share complete | Read, delete or overwrite anyone else's objects; store shares of another member's objects without a signed repair task; store past `quota_headroom` times their budget; exceed their budget without the status page showing it; store under another name | Capabilities are the only access; delete tokens and roots are signed by a device certified for the owner; the per-device rate limit and the social process handle abuse |
-| A compromised hub | See the metadata the collector sees, drop or delay relayed traffic, publish a false status page, hand out wrong address candidates, after which connections fail rather than being misdirected, serve a stale manifest within its maximum age to agents that reach only the hub, issue repair tasks that place surplus copies of real objects, at most one share per server and charged to their owners, which the census shows and the surplus rule removes | Admit a member or forge a manifest, revocation or release; read a share; impersonate a device; delete anything, including through a surplus release, which each holder confirms itself; withhold a revocation from an agent that talks to any peer | Manifests, revocations and releases carry signatures by keys the hub does not hold; revision numbers stop rollback; devices authenticate each other end to end; agents fetch revocations from peers too. The hub's GitHub token is the exception to "no key but its own"; it can only open issues, which become pull requests through the repository's workflow and take effect when an operator signs |
-| An anonymous poster | Send requests to the join endpoint until the per-address limit stops them | Open an issue, spend the hub's token or reach a human without a valid, unused invite from an active member | The hub verifies the invite against the signed manifest before it does anything else |
+| A malicious member | Fill their own quota with garbage, hammer servers with requests, as a storage member register a descriptor of its own under a storage index it saw announced, which costs it budget and holds up nobody's upload (see "Shares keyed by owner and storage index"), volunteer as a repair worker and do repair badly, which the receiving server catches before it marks the share complete | Read, delete or overwrite anyone else's objects; store shares of another member's objects without a signed repair task; store past `quota_headroom` times their budget; exceed their budget without the status page showing it; store under another name | Capabilities are the only access; delete tokens and roots are signed by a device certified for the owner; the per-device rate limit and the social process handle abuse |
+| A compromised hub | See the metadata the collector sees, drop or delay relayed traffic, publish a false status page, hand out wrong address candidates, after which connections fail rather than being misdirected, issue repair tasks that place surplus copies of real objects, at most one share per server and charged to their owners, which the census shows and the surplus rule removes | Admit a member or forge a manifest, revocation or release; read a share; impersonate a device; delete anything, including through a surplus release, which each holder confirms itself; withhold for good a revocation that the member's agent also sends to every storage server and the operator adds to the manifest | Manifests, revocations and releases carry signatures by keys the hub does not hold; revision numbers stop rollback; devices authenticate each other end to end. The hub holds no key but its own |
+| An anonymous poster | Open a join request, which is a public issue anyone with a GitHub account can open, and have the workflow open a pull request for it | Be admitted: nothing takes effect until an operator has read the request, signed and merged | The jobs that run for a stranger's issue hold a read-only token; the job that opens the pull request takes only the manifest from them |
 | A compromised repository account | Change the files on main; stop signed manifests from being published, which only delays changes; hand a first install through the one-line installer a binary of its choosing, since the script checks the archive against the index as served and not the index's signature | Change what any node runs: admit a member, change k-of-n, mark a member leaving; install a binary; read data; impersonate a device | Agents apply only manifests signed by an operator key pinned at join; release keys rotate only through their own chain; branch protection, review and 2FA stay as the first line |
-| A stolen operator key | Sign a manifest: admit a member or a device, change k-of-n or allocations, mark members leaving, replace the operator keys | Install a binary; read data; delete anything inside the grace period, which servers measure on their own clocks | Release keys are separate; deletion waits for the grace on every server, time enough to notice a signed manifest nobody merged; until a threshold of operator keys exists, recovery is a new network descriptor sent out of band, which is why the threshold is an open question |
-| A lost or stolen device | Read everything of that member, which is what the member's own device is for; write and tombstone as that device until revoked; after revocation, still decrypt any share of the member it obtains some other way, since the member secret is the same on every device and is not rotated | Certify devices, revoke the member's other devices, write another device's root, purge anything within 30 days of tombstoning it, act after revocation, read other members' data | The member signing key is never stored on a device; revocation needs the phrase and reaches servers directly; deletion is two-phase; a stolen phrase means a new identity, as a stolen GPG key does today |
-| A compromised release pipeline | Ship a malicious binary | Have it installed | Releases are signed with an offline key that CI never holds and whose public half agents already hold; the index can withdraw a version; CI builds from tags |
+| A stolen operator key | Sign a manifest: admit a member or a device, change k-of-n or allocations, mark members leaving, replace the operator keys | Install a binary; read data; delete anything inside the grace period, which servers measure on their own clocks | Release keys are separate; deletion waits for the grace on every server, time enough to notice a signed manifest nobody merged; a quorum of operators, where a manifest sets one, takes that many keys ([RFC 0002](0002-maintainer-quorum.md)), and the live network sets none yet: there, recovery is a new network descriptor sent out of band |
+| A lost or stolen device | Read everything of that member when the device holds the key, which is what the member's own device is for, and nothing of it when it is a storage node paired without the key or a seat; write and tombstone as that device until revoked; after revocation, still decrypt any share of the member it obtains some other way, since the member secret is the same on every device and is not rotated | Certify devices, revoke the member's other devices, write another device's root, purge anything within 30 days of tombstoning it, act after revocation, read other members' data | The member signing key is never stored on a device; revocation needs the phrase and reaches servers directly; deletion is two-phase; a stolen phrase means a new identity |
+| A compromised release pipeline | Put a malicious binary on a release | Have it installed by an agent | The index is signed with an offline key that CI never holds and whose public half agents already hold, and only after the maintainer's own build of the tag gave the same bytes; the index can withdraw a version |
 | The network path | See QUIC flows to hubs and peers, their volume and timing | Read or alter anything | TLS 1.3 between device keys; the relay forwards ciphertext |
 | A web page the member visits | Send requests to `127.0.0.1` from the member's browser | Change a setting, certify a device or start a restore | Session cookie with SameSite=Strict, a CSRF token on every change, Host and Origin checks, no GET that changes state |
-| Another user or process on the same machine | Connect to the loopback port | Use the API | Every request needs the bearer token or the session, kept in a file only the agent's user can read |
+| Another user or process on the same machine | Connect to the loopback port | Use the API | Every request is signed with the secret the CLI reads from a file only the agent's user can read, or carries the session |
 
 **Primitives.** Ed25519 for every signature; TLS 1.3 for every connection with
 the device key as the certificate (see Wire identity); AES-256-GCM, chosen
@@ -2014,9 +2074,9 @@ libraries; nothing custom. Key sizes and the format version are in every
 header so they can change.
 
 **The rules that rest on trust.** Principle 5 promises they are stated, and
-the design enforces none of them, so every network writes them down. The fork
-kit ships a `COMMUNITY.md` template that a network fills in and keeps beside
-its manifest, covering at least:
+the design enforces none of them, so every network writes them down. The
+repository's `COMMUNITY.md` is the live network's, and a network of its own
+writes one like it and keeps it beside its manifest, covering at least:
 
 - what members agree to store, and that hosts hold ciphertext they cannot read;
 - who may propose a member's removal, on what grounds, and who decides;
@@ -2027,125 +2087,87 @@ its manifest, covering at least:
   to it, and nothing else, because it holds nothing else;
 - who holds the operator key and how a second operator is added.
 
-RedundaNet's own network fills it in before the first native member joins.
+The live network's is filled in but for two rules it marks as still to
+confirm: removal against a member's will, and after how long a silent member
+is marked `leaving`.
 
 **What is deliberately weaker than it could be.** Servers see owner identities
 and object sizes, because accounting and repair need them; a member's number
 of objects and their sizes are visible to the servers that hold them and to the
 hub. Hiding that would cost the quota enforcement the community asked for.
 
-### Migration plan: control plane first, then the engine, then the old stack retires
+### Migration: how RedundaNet 2 ended
 
-No flag day and no moved share file. Each step has its own rollback, and at
-every step the live network keeps running on what it ran on the day before.
-The agent and the old stack share a disk and nothing else: the agent never
-speaks to Tahoe, so there is no bridge, no adapter and no moment where a
-Tahoe node depends on new code. Steps 0 and 1 are phase 1; step 2 is phase 2;
-step 3 is phase 3. The engineering in each step is the maintainer's; the pace
-of steps 0, 1 and 3 is the members', because they run on members' machines.
+The plan was a migration in three gated steps over a year, with no flag day:
+the agent beside the old stack as a control plane that carried no data, then
+the native grid beside Tahoe, then 120 days in which members moved at their
+own pace before the old servers stopped. It did not go that way, and this
+section says what happened.
 
-0. **Hubs, manifest and identities first.**
-   - *Hubs.* The hub binary goes on hub-hetzner beside the containers already
-     there. Its collector ingests today's census over the VPN and the new
-     mesh census side by side until G3, so the status page never loses a
-     node in between. The fly.io collector retires when the Hetzner page
-     covers every node; the status domain moves to the Hetzner hub at G3,
-     after which fly serves at most a redirect.
-   - *Transitional manifest.* Main carries every v2 key verbatim plus the v3
-     keys: `members[].key`, a `device` for every storage node, and the v3
-     network fields. The 2.x `redundanet validate` checks both halves and
-     fails closed; CI runs both validators; the Python readers ignore the v3
-     keys and the agent ignores the v2 keys, keeping its last valid manifest
-     when one is broken. A rollback is a revert that both readers accept.
-     Python nodes trust main as they do today; agents apply only signed
-     manifests. The v2 half is dropped at G3 with the last stack.
-   - *Identity bootstrap.* Each existing member runs `redundanet identity
-     init` on their own laptop: it shows the phrase, derives the member key
-     and prints the manifest fragment. A headless node generates its device
-     key and prints the public half; the member certifies it on the laptop
-     and copies the certificate back over SSH, so the phrase never reaches
-     the node. Migrating members sign their new member key with the GPG key
-     the v2 manifest lists, and CI checks that signature against the listed
-     fingerprint, which is what attests that the new key belongs to the same
-     person. One pull request adds every member's and node's v3 entries.
-1. **The agent beside the stack (G1).** The agent runs on each node as one
-   static binary under a system unit, beside the compose stack and on the
-   host's network so its UDP socket is the host's, with no privileges and no
-   access to the Tahoe containers or the tinc namespace. A member installs
-   it once with the node installer and certifies the node's device key on
-   their laptop; from then on the agent updates itself from the signed
-   release index with probation and rollback, the path that G1 must prove.
-   It brings the mesh, the hub channel and the census heartbeat (version,
-   liveness, free space, relay traffic); the share census stays with the
-   Python monitor until the native engine replaces it. Rollback: the
-   previous binary, kept beside the new one. New devices install the same
-   binary: a macOS or Windows laptop joins the mesh through the app's join
-   flow as a client device and shows on the status page, storing nothing
-   yet. G1 passes when every live node runs the agent under the signed
-   manifest, a signed release has rolled across the fleet with the rollback
-   path exercised on at least one node, and a device on another platform is
-   on the page.
-2. **Native grid beside Tahoe (phase 2, to G2).** Agents start the native
-   server in a second directory on the same disk. Members point the backup
-   job at their folders when they choose; the status page shows both grids.
-   Members re-upload from their sources at their own pace, within their
-   quota, which they can meet because the Tahoe shares still count only
-   against the old grid. Separate accounting creates no physical room,
-   though: both grids share one disk, so the native server's free-space
-   floor sits above Tahoe's reserved space, and the status page flags a
-   server whose free space is below the native contribution it backs, which
-   is where migration would stall. A member who needs room during the
-   overlap draws on the reserve or on a sponsor, recorded in the manifest
-   until the old grid is gone. A configured `SYNC_DIR` becomes a backup set
-   here; the SFTP frontend and the FUSE mount keep working until the node
-   drops its stack. G2 passes when the maintainer's own backups have run on
-   the native grid for a month with weekly restore tests passing and a
-   member on another platform has backed up and restored on it.
-3. **Retire the stack, node by node (phase 3, to G3).** At G2 the operator
-   announces a date, 120 days later, after which the Tahoe servers stop; the
-   status page counts down and lists, per member, what still lives only on
-   the old grid. A member whose native backups have passed a restore test
-   runs `redundanet migrate-node` on each of their nodes, which is privileged
-   because it drives Docker and the stack's files under `/opt/redundanet`.
-   The agent is a host service beside the stack already (no container build
-   of it ever shipped), so the command is small: it refuses while the folder
-   backup-sync pushed to the old grid is not held by a native backup set
-   with a complete run and a passed restore test on that device, or while
-   the agent has no hub, unless told `--force`, in which case the plan names
-   what is lost; then it stops and removes the containers with one `compose
-   down` through the installed compose file, its override and `.env`, every
-   container at once and tinc last by its dependencies, and marks the node
-   in the agent's data directory. The compose files, the `.env` and the
-   Tahoe share directories stay on disk. `migrate-node --rollback` is
-   `compose up` with the same files. The Python CLI stays installed but
-   idle until the member removes it; the `redundanet` binary is the one
-   that matters on that host from then on. The operator may extend the
-   date once, by 60 days, for the whole network. On the date the remaining
-   Tahoe servers stop, the share directories are deleted and the space
-   returns to the native grid. What a member never moved is lost from the
-   grid, not from their own disks, and the page said so for four months. G3
-   passes when no Tahoe process, no tinc and no compose stack runs on the
-   network, and the next major release drops the container build and the v2
-   half of the manifest.
+**The engine was in the first stable release.** The agent ran as a control
+plane alone for days, on the early channel from 2 November 2026, and 3.0.0,
+on 5 November 2026, had the identity, the mesh, the native engine, backup and
+restore together. So a member on another platform could store data from the
+first stable release, and the months the plan put between its phase 1 and
+its phase 2 did not pass.
 
-Two things are never done: converting Tahoe share files into native shares (a
-bit-exact reimplementation of Tahoe's formats is the one piece of work that
-could lose data), and running the two grids on the same storage accounting
-(they are separate until the old one is gone).
+**What was done as planned.**
+
+- *A transitional manifest.* Main carried every v2 key verbatim beside the v3
+  keys, and each reader ignored the other's half. Revision 10 removed the v2
+  half; the parser still sets those keys aside so that an older revision
+  reads.
+- *Identities.* Each member made a phrase on their own laptop, and a node's
+  device key was certified from there, so the phrase never reached a node.
+  The plan's attestation, the new member key signed with the member's old GPG
+  key, was part of the join process until RedundaNet 2 ended.
+- *The agent beside the stack.* On a node that ran RedundaNet 2 the agent is
+  a host service on the host's network, with no access to the Tahoe
+  containers or the tinc namespace. It never speaks to Tahoe: there is no
+  bridge and no adapter.
+- *No share was converted.* Data reached the native grid by a new backup from
+  its sources. A bit-exact reimplementation of Tahoe's formats was the one
+  piece of work that could lose data, and it was never written.
+- *`redundanet migrate-node`.* It retires the Docker stack on a node. It
+  refuses while the folder the old backup pushed is not held by a native
+  backup set with a complete run and a passed restore test on that device, or
+  while the agent has no hub, unless told `--force`, in which case the plan
+  names what is lost; on a node that holds no key it stops unless forced,
+  since such a node has no backup set. Then it stops and removes the
+  containers with one `compose down` through the installed compose file, its
+  override and `.env`, every container at once, and marks the node in the
+  agent's data directory. The compose files, the `.env` and the Tahoe share
+  directories stay on disk, and `migrate-node --rollback` is `compose up`
+  with the same files, tinc first. The Tahoe services share tinc's network
+  namespace, so the stack is only ever taken down and brought back whole.
+
+**What was not.** There was a flag day. RedundaNet 2 ended on 13 November
+2026, eight days after 3.0.0, when its two hubs, which were the VPN entry
+points and the Tahoe introducers, were shut down: no 120 days, no countdown
+on the status page. The old grid no longer connects, and what was stored only
+there can no longer be read through it. A member's own files are on their own
+disks as before, and a member who had not moved backs them up again
+(`docs/migration.md`). The gates G1, G2 and G3 were never run as gates.
+
+**What is left of RedundaNet 2 in the repository,** on purpose: the parser's
+tolerance for the v2 keys; `migrate-node`, for members whose nodes still run
+the old containers; and the name `redundanet3` for root's copy of the program
+on a storage node, because a node that ran RedundaNet 2 has the Python
+`redundanet` on PATH. The code itself is in the history at the tag `v2.7.40`.
 
 ### Language and library choices
 
-Decided at G0: Go, with the transport behind an interface so the one place
-where Rust is tempting (iroh) can be revisited if the path layer ever earns
-it. The reasons are about a solo maintainer shipping on three platforms, not
+Decided at G0, and what the agent is written in: Go, with the transport
+behind an interface so the one place where Rust is tempting (iroh) can be
+revisited if the path layer ever earns it. The reasons are about a solo maintainer shipping on three platforms, not
 about the languages themselves; the spike settled it in practice, with the
 transport, the relay and the benches written in Go in a day and
 cross-compiled to every target without cgo.
 
 | Concern | Go | Rust |
 | --- | --- | --- |
-| Cross-compilation to five targets | A flag per target, one CI job | Native runners or a cross toolchain per target |
-| Transport | quic-go for QUIC and pion for STUN, plus a path layer that moves a live connection between relay and direct paths with quic-go's path API, and a relay with a TCP 443 fallback: about a thousand lines in the spike, more with port mapping, bandwidth classes and relay failover; libp2p as the heavy alternative | iroh gives QUIC, relay, hole punching and path selection in one crate, with self-hosted relays |
+| Cross-compilation to six targets | A flag per target, one CI job | Native runners or a cross toolchain per target |
+| Transport | quic-go for QUIC, plus a path layer of the agent's own that holds a relayed and a direct connection to a peer and punches and searches for the direct one, and a relay with a TCP fallback: about a thousand lines in the spike, several times that in the agent; libp2p as the heavy alternative | iroh gives QUIC, relay, hole punching and path selection in one crate, with self-hosted relays |
 | Erasure coding | klauspost/reedsolomon, SIMD on x64 and arm64, the fastest implementation in common use | reed-solomon-simd, comparable |
 | Cryptography | Standard library for AES-GCM, Ed25519, TLS 1.3; x/crypto for HKDF; zeebo/blake3 | RustCrypto crates and blake3; equally standard |
 | SQLite | modernc.org/sqlite, pure Go, no cgo, keeps the binary static | rusqlite with the bundled engine |
@@ -2154,14 +2176,13 @@ cross-compiled to every target without cgo.
 | Learning cost for the maintainer | Weeks | Months |
 | Prior art to borrow from | Syncthing (relays, discovery, device IDs, self-update), restic (repository index, snapshots), rclone (backends, bandwidth limits) | iroh itself; fewer end-user tools of this shape |
 
-What does not carry over from Python in any case: the code. The monitor's
-logic and its tests are the best guide for the collector; the census delta
-protocol and the manifest schema are ported as protocols, not as code. The
-8,000 lines of unit tests become the specification of what must still be true.
+Nothing of the Python code carried over. The old monitor's logic and its
+tests were the guide for the collector; the census delta protocol and the
+manifest schema were ported as protocols, not as code.
 
-### Spike plan and milestones
+### The spike, and what followed
 
-**The spike (done).** The prototype the plan called for was built in Go and
+**The spike.** The prototype the plan called for was built in Go and
 measured on 2026-11-01 with the hub on hub-hetzner and agents on a laptop and
 two live nodes; the numbers, the exit criteria with their verdicts and the
 decisions are in the [G0 decision](0001-g0-decision.md). In short: direct
@@ -2172,45 +2193,36 @@ the Pi 5 spent about 15 % of a core at 20 Mbit/s; a transfer survived its
 direct path dying mid-flight with a 30-line fix to quic-go; TCP 443 works;
 AES-256-GCM is the cipher. Two things the plan listed were not measured, an
 iroh endpoint and the Pi 4, and the page says why that is acceptable. The
-spike's code stays on its branch and is not the product's start; its
-findings are.
+spike's code is in `spike/` and is not edited; it was not the product's
+start, its findings were.
 
-**Milestones and gates.** Dates assume a start in November 2026 at spare-time
-pace; they are the plan, not a promise, and each gate is a test the live
-network passes.
+**What followed.** The plan put three gates after G0, to the end of November
+2027. The work went faster and in another order, and no gate after G0 was run
+as a gate or has a record.
 
-![The engine ships in July 2027; Tahoe, tinc and Docker are gone by the end of November 2027](images/0001-roadmap.png)
+| When | What |
+| --- | --- |
+| 1 November 2026 | G0: the spike's decision page, with the numbers |
+| 2 November 2026 | The first build of the agent on the early channel, 3.0.0-alpha.1. The milestones M1 to M6 of the [phase 2 plan](0001-phase-2-plan.md) were built in the days after |
+| 5 November 2026 | 3.0.0 on the stable channel: identity, mesh, native engine, backup, restore, repair, self-update |
+| 13 November 2026 | RedundaNet 2 ends; shares keyed by owner and storage index (3.0.21, 3.0.22) |
+| November 2026 | One-line installers, `setup`, pairing by a code, the Raspberry Pi image, the page in ten languages |
+| December 2026 | A quorum of operators (3.0.62, 3.0.63), the S3 interface (3.0.65 to 3.0.68), shared buckets (3.0.78, 3.0.79), the container image, seats and Kubernetes (3.0.80 to 3.0.86), a retention lock, a storage node that holds no key (3.0.91, 3.0.92) |
 
-The accent marks G2, the first date members on other platforms can store
-data. The image is generated by `images/0001-roadmap.py`, so a change of
-dates is an edit to that script.
-
-| Gate | Passes when | Target |
-| --- | --- | --- |
-| G0 | The spike's decision page exists with the numbers | Passed on 2026-11-01 |
-| G1 | Every live node runs the agent under the signed manifest, a signed update with rollback has rolled across the fleet, and a macOS or Windows device is on the status page as a client | End of February 2027 |
-| G2 | The maintainer's own backups have run on the native engine for a month with weekly restore tests passing, and a macOS or Windows member has backed up and restored on it | End of July 2027 |
-| G3 | No Tahoe process, no tinc and no compose stack runs on the network | End of November 2027: 120 days after G2, 180 at most |
-
-The targets assume one maintainer at about 15 hours a week. Against the plan
-before G0, which put the binary on Tahoe first, G2 moves a month earlier and
-the first cross-platform backup five months later, from February to July;
-what is saved is the bridge, the Tahoe adapter and bundle, and a second
-migration. Full-time work shortens the engineering steps by roughly a factor
-of three; it does not shorten the steps that run at members' pace, which are
-step 0's identity ceremony, the fleet rollout behind G1, the month of restore
-tests behind G2 and the 120 days before G3.
+The roadmap picture the plan carried, `images/0001-roadmap.png`, shows the
+plan's dates and is kept in the repository beside the script that drew it; it
+is no longer shown here, since nothing on it happened when it says.
 
 ### Alternatives considered
 
 | Alternative | Why not | What is borrowed |
 | --- | --- | --- |
 | Keep Python, package with PyInstaller | Gives a binary but not a small or clean one; antivirus friction on Windows; and Python has ICE libraries such as aioice but nothing like iroh or magicsock, so a Go or Rust component is needed anyway | Nothing |
-| Ship the binary on Tahoe first, through a loopback bridge and a bundled Tahoe, and build the engine after (the plan until G0) | A cross-platform member five months earlier, paid for with a bridge, an adapter and a PyInstaller bundle of a dormant Python program on three platforms, all deleted later, and two migrations instead of one; the data was going to be re-uploaded in any case | Shipping the transport before the engine, which survives as phase 1's control plane |
-| Keep Tahoe behind the agent for good | No ownership, so quotas stay on trust; no repair without the owner; a dormant upstream carried indefinitely | Nothing; the old grid serves until G3 and not beyond |
+| Ship the binary on Tahoe first, through a loopback bridge and a bundled Tahoe, and build the engine after (the plan until G0) | A bridge, an adapter and a PyInstaller bundle of a dormant Python program on three platforms, all deleted later, and two migrations instead of one; the data was going to be re-uploaded in any case | Nothing |
+| Keep Tahoe behind the agent for good | No ownership, so quotas stay on trust; no repair without the owner; a dormant upstream carried indefinitely | Nothing |
 | Tailscale with a self-hosted Headscale as the mesh | Mature NAT traversal, but the control server decides who is in the network, which contradicts the no-central-authority principle | The design of rendezvous plus relay with direct-path upgrade |
 | Syncthing-style full replication | Every copy costs 1x; four copies cost 4x against 2x for 2-of-4 | Relays, discovery, device identities, self-update, the local web UI |
-| restic or similar over the mesh | Excellent encryption, dedup and snapshots, but a repository lives on one backend; cross-peer redundancy would be whole copies again, and there is no ownership accounting | The repository index and the snapshot model behind the backup job; content-defined chunking is reserved for a later format version |
-| libp2p | A complete transport, but heavy for one protocol, and it brings nothing for storage | Candidate transport if quic-go plus pion disappoints |
+| restic or similar over the mesh | Excellent encryption, dedup and snapshots, but a repository lives on one backend; cross-peer redundancy would be whole copies again, and there is no ownership accounting | The repository index and the snapshot model behind the backup job. restic itself now stores into RedundaNet through the S3 interface ([RFC 0003](0003-s3-interface.md)) |
+| libp2p | A complete transport, but heavy for one protocol, and it brings nothing for storage | The encoding of the device certificate in the TLS leaf |
 | Garage, SeaweedFS, MinIO | Designed for one trusted cluster with keys held by the servers. Garage replicates; MinIO and SeaweedFS erasure-code within a cluster, MinIO with the same Reed-Solomon library this design picks. None accounts storage per owner across untrusted homes | Garage's experience with geo-distributed home nodes is worth reading |
 | Tahoe's newer HTTP storage protocol | Replaces Foolscap but keeps the introducer, leases and mutable files; the parts that cost the most stay | Its CBOR message design |

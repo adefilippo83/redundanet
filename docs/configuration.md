@@ -14,10 +14,10 @@ Top level:
 | `revision` | A whole number, at least 1 and small enough for 64 bits, raised by one with every change; an agent applies only a revision above the last one it applied. A number written with a fraction or an exponent is refused. |
 | `network` | The network's parameters, below. |
 | `operators` | The keys whose signature makes a manifest take effect: a list of `name` and `key`. Any one of them signs, unless `network.operator_quorum` asks for more. |
-| `hubs` | The hubs: `name`, `key` (the hub's device key), `relay` (host:port of the QUIC relay), `tcp` (host:port of the TLS carrier; without it, port 443 on the relay's host), `status` and `join` (https URLs, optional). `status` is where the hub's status page is, where devices look for its pairing mailbox, under `/pair/`, and where a device asks for the manifest, under `/manifests/`, when the address it joined with does not give it. `join` is where a device with an invite sends its join request, under `/request`; a network without one takes no invites. A running agent keeps a channel to every hub listed, in this order: it dials a hub that a revision adds when it applies the revision, within five minutes of its publication, and leaves a hub that a revision takes off. |
+| `hubs` | The hubs: `name`, `key` (the hub's device key), `relay` (host:port of the QUIC relay), `tcp` (host:port of the TLS carrier; without it, port 443 on the relay's host), `status` and `join` (https URLs, optional). `status` is where the hub's status page is, where devices look for its pairing mailbox, under `/pair/`, and where a device asks for the manifest, under `/manifests/`, when the address it joined with does not give it. `join` is where a device with an invite sends its join request, under `/request`; a network without one takes no invites. The hub of this program answers neither `/manifests/` nor `/request`: a network that wants them serves them itself at those addresses. A running agent keeps a channel to every hub listed, in this order: it dials a hub that a revision adds when it applies the revision, within five minutes of its publication, and leaves a hub that a revision takes off. |
 | `members` | One entry per member, below. |
 | `storage` | One entry per storage device: `member`, `device` (its device key), `name`, and optionally `udp_port`, a port between 1024 and 65535 the member forwards on their router. |
-| `revocations` | Signed device revocation records, added by the operator from the output of `redundanet device revoke`; every agent and server refuses a revoked device from then on. New in 3.0.0. |
+| `revocations` | Signed device revocation records, added by the operator from the output of `redundanet device revoke`; every agent and server refuses a revoked device from then on. |
 
 `network`:
 
@@ -28,13 +28,13 @@ Top level:
 | `encoding_transition` | none | `{from, to, deadline}`: a k-of-n change in progress. `to` must equal `encoding`; the deadline is a date. Until it, servers account shares under `from` at zero when a member stores under `to`, so members convert without deleting first (a new share under `from` is still measured against everything the member holds); `validate` warns once it has passed. |
 | `reserve_percent` | 15 | The share of contributions held back for repair, 0 to 50. Allocations come out of the rest. |
 | `grace_days` | 30 | How long servers keep a leaving or unlisted member's shares and roots, on their own clocks, before purging them. |
-| `retention_lock` | none | `{days: N}`, N from 30 to 365: storage servers drop nothing in less than N days, whoever asks. A deleted object, a leaving or removed member's data, a surplus share and the roots of earlier days all wait that long. Setting or raising it applies at once; lowering it or taking it out applies on each server only after the days in force have run on its own clock. The key in any other shape is an error. An agent from before the key refuses a manifest that carries it; [operators.md](operators.md#the-retention-lock) has the rules and the order of a rollout. |
+| `retention_lock` | none | `{days: N}`, N from 30 to 365: storage servers drop nothing in less than N days, whoever asks. A deleted object, a leaving or removed member's data, a surplus share and the roots of earlier days all wait that long. Setting or raising it applies at once; lowering it or taking it out applies on each server only after the days in force have run on its own clock. The key in any other shape is an error. [operators.md](operators.md#the-retention-lock) has the rules. |
 | `min_version` | none | The lowest agent version admitted; the self-updater installs a release that satisfies it. MAJOR.MINOR.PATCH with an optional pre-release suffix. |
 | `signature_max_age_days` | 90 | Past this age of `manifest.sig`, a node keeps working for devices it already admitted and refuses new ones until an operator re-signs. |
 | `quota_headroom` | 2 | Servers refuse a member's writes past this multiple of the member's budget; the exact budget is the client's. |
 | `objects_per_gb` | 1000 | The object-count bound per GB of allocation. |
 | `repair_after_hours` | 72 | A server silent this long is dead: its shares count no more and repair is scheduled. Down is ten minutes without a heartbeat. |
-| `operator_quorum` | 1 | How many of the listed operators must sign the revision after this one: a whole number from 1 to the number of operators. A device counts a revision's signatures against the operators and the quorum of the manifest it has in force, so the key takes effect from the next revision on. The key with nothing under it, or with a number in words, is an error. An agent from before the key refuses a manifest that carries it, as it refuses any key it does not know; [operators.md](operators.md#more-than-one-operator-the-quorum) has the order of a rollout. |
+| `operator_quorum` | 1 | How many of the listed operators must sign the revision after this one: a whole number from 1 to the number of operators. A device counts a revision's signatures against the operators and the quorum of the manifest it has in force, so the key takes effect from the next revision on. The key with nothing under it, or with a number in words, is an error. [operators.md](operators.md#more-than-one-operator-the-quorum) has the rules. |
 
 A member entry:
 
@@ -90,7 +90,7 @@ retention:
   monthly: 12         # then one per month
 ```
 
-`excludes` are base-name globs or relative path prefixes beside the defaults listed in [backups.md](backups.md). Durations are Go durations (`24h`, `168h`). A file saved by an earlier version with the old monthly restore test moves to weekly on load.
+`excludes` are base-name globs or relative path prefixes beside the defaults listed in [backups.md](backups.md). Durations are Go durations (`24h`, `168h`).
 
 ## Data directories
 
@@ -107,10 +107,15 @@ What is in it:
 
 | File | What |
 | --- | --- |
-| `identity` | The device key, the member secret and the device certificate. On a storage node that holds no key (from 3.0.92) the member secret is not in it: the field is there and holds zeros, and an agent that finds a secret beside such a certificate does not start. Sealed with XChaCha20-Poly1305 under an Argon2id key when made with `--passphrase`; otherwise the file mode is its protection, as on a headless node. An agent started as a service cannot be asked for a passphrase, so the file the installers make is not sealed, on a computer and on a storage node alike: the disk's encryption is what protects it when the machine is taken ([security.md](security.md#which-devices-hold-the-key-and-their-disks)). The member signing key is never in it. |
+| `identity` | The device key, the member secret and the device certificate. On a storage node that holds no key the member secret is not in it: the field is there and holds zeros, and an agent that finds a secret beside such a certificate does not start. Sealed with XChaCha20-Poly1305 under an Argon2id key when made with `--passphrase`; otherwise the file mode is its protection, as on a headless node. An agent started as a service cannot be asked for a passphrase, so the file the installers make is not sealed, on a computer and on a storage node alike: the disk's encryption is what protects it when the machine is taken ([security.md](security.md#which-devices-hold-the-key-and-their-disks)). The member signing key is never in it. |
 | `network.yaml` | The network descriptor the device joined with: the pinned operator keys, their quorum where it is more than one, the hubs, where the manifest is served. |
 | `manifest.yaml`, `manifest.sig` | The last good signed manifest, for offline starts. |
 | `backup.yaml` | Above. |
+| `runs.json`, `cleanup.json`, `conversion.json` | The last run of every backup set, the report of the last cleanup and the word of the last conversion, kept across restarts so that an update does not read as sets that never ran. |
+| `devices.yaml` | The devices this one paired: key, host name, roles and certificate. `setup` and `join-request` find the storage node for the join request there. |
+| `storage-server` | The member's answer to whether this computer is their storage server. |
+| `invite` | On a device that joined with an invite: the invite, the owner's alone to read, until the manifest lists the member. |
+| `revocations.cbor` | The revocations the device keeps between starts. |
 | `local.sqlite` | The device's local database: files by scan key and hash, capabilities, placement, restore tests. A cache, rebuilt when lost. It records the member and the device it served: under a new device key its root counters start again, and under another member it is emptied. |
 | `statements.json` | Only on a device whose hub asked for signed statements: the statements no hub has acknowledged yet (backup runs and restore tests, and on a storage server its scrub, its inventory and its retention lock), kept for at most 100 days and no more than the newest 512 of each kind, and the number the next one of each kind gets. Mode 0600. Lost or written by another device key, it starts empty, and the hub says how far the device's statements went. |
 | `s3.json` | Only on a device where the S3 interface was turned on or given a setting ([s3.md](s3.md)): whether it is on, its address, its key pair and each bucket's history days. Mode 0600. The key pair guards the interface's port and encrypts nothing. |
@@ -118,17 +123,23 @@ What is in it:
 | `s3-listings/`, `s3-readback.json` | The S3 interface's copies of the folder listings it read from the network, at most 256 MB, removed and read again without loss; and where the restore test's pass through the buckets stopped. They name buckets and keys, and are the owner's alone. |
 | `api.addr`, `api.token` | Where the local API listens and the token the CLI proves itself with, mode 0600. The CLI signs its requests with the token and never sends it. |
 | `service.log` | The service's output on macOS; Linux uses the journal. At start and once a day, when it is over 50 MB, the agent moves its newest 10 MB to `service.log.1` and the log starts again empty; the diagnostics bundle reads across both. A status line with every session the device holds is written a minute after start and then hourly (`--status-every`). |
+| `seats.json` | Only on a device that made seats ([s3.md](s3.md#seats-for-devices-that-hold-no-key-of-yours)): the book of them, free, lent or ended. A file this version does not read lends nothing, answers no seat and is not written over. |
+| `seat-keeper.json` | Only on a device on a seat: the device that made its seat, the one it attaches to. An agent on a seat does not start without it. |
 | `spool/` | Staging for uploads. |
+| `bin/` | The agent's own copy of the program, `redundanet`, which the updater replaces, and the one before it, `redundanet.old`. |
+| `launcher/` | On macOS: the copy of the program the service starts the agent through, made once and never replaced. |
+| `pod.lock` | In a container: the lock by which one agent holds the device's volume. |
 | `versions/`, `updates/state.yaml` | Downloaded releases and the self-updater's record, including candidates that failed probation. |
 | `device-key.pending` | On a headless node between `identity device-key` and `identity accept-certificate` only. |
+| `pairing.state` | On a device that waits to be paired with `identity pair --code-file`: the code's secret and port, so the next run shows the same code. Gone once the pairing is done. |
 
-A storage node also has its store in `STORAGE_PATH/redundanet3`: share files, a SQLite index and a marker that ties the store to its disk. A hub keeps `census.json` and `placement.sqlite`.
+A storage node also has its store in `STORAGE_PATH/redundanet3`: share files, a SQLite index and a marker that ties the store to its disk, of which the data directory keeps a copy (`storage-id`). A hub keeps `census.json` and `placement.sqlite`.
 
 Removing the data directory removes everything the agent knows; `redundanet service uninstall` removes the service.
 
 ## Channels
 
-`stable` is the default and where 3.0.0 lives; `early` gets pre-releases first. A laptop chooses at `redundanet service install [--channel early]`; a node sets `CHANNEL` in `agent.env`. `redundanet update check|apply|status [--channel early]` query and drive the updater by hand.
+`stable` is the default; `early` gets pre-releases first, and every stable release too. A laptop chooses at `redundanet service install [--channel early]`; a node sets `CHANNEL` in `agent.env`. `redundanet update check|apply|status [--channel early]` query and drive the updater by hand.
 
 ## The local API
 

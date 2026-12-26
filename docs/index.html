@@ -722,7 +722,7 @@
         <div class="container">
             <span class="hero-badge" data-i18n="hero.badge">Community encrypted backup, open source</span>
             <h1 data-i18n="hero.title">Give disk. Get backup.</h1>
-            <p data-i18n="hero.subtitle">Members give each other disk space. Every file is encrypted on its owner's device and split into pieces kept on other members' machines: four on today's network, any two of which rebuild it. No company holds your files. No subscription. Nothing collected.</p>
+            <p data-i18n="hero.subtitle">Members give each other disk space. Every file is encrypted on its owner's device and split into pieces kept on other members' machines, and only some of the pieces are needed to rebuild it. No company holds your files. No subscription. Nothing collected.</p>
             <div class="hero-buttons">
                 <a href="#join" class="btn btn-primary" data-i18n="hero.installBtn">Install in one line</a>
                 <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="hero.statusBtn">See the live network</a>
@@ -768,7 +768,7 @@
         <div class="container give">
             <div>
                 <h2 data-i18n="give.title">What you give, what you get</h2>
-                <p data-i18n="give.body">Backup space comes from the disk members contribute. On the live network your allocation is what you give, less a 15 percent reserve the network keeps for repairs, divided by two, because every file is stored as four pieces of which any two are enough.</p>
+                <p data-i18n="give.body">Backup space comes from the disk members contribute. What you can back up follows from what you give: the network keeps a reserve for repairs, and every file takes more room than its size, because it is stored as pieces of which only some are needed.</p>
                 <p data-i18n="give.need">To contribute you need a machine that stays on: a home server, an old PC or a Raspberry Pi with a USB disk is enough.</p>
                 <p class="muted" data-i18n="give.nodisk">No disk to give? Another member can sponsor you, or the network can grant a small allocation from its reserve.</p>
             </div>
@@ -776,7 +776,7 @@
                 <label for="give-gb" class="calc-row"><span data-i18n="give.calc.give">You give</span> <strong><output id="give-out">1000</output> GB</strong></label>
                 <input type="range" id="give-gb" min="100" max="4000" step="100" value="1000">
                 <div class="calc-row big"><span data-i18n="give.calc.get">You can back up</span> <strong><output id="get-out">425</output> GB</strong></div>
-                <p class="calc-note" data-i18n="give.calc.note">Today's live network: 2-of-4, 15 percent reserve.</p>
+                <p class="calc-note" data-i18n="give.calc.note">With the live network's settings today. They change as it grows.</p>
             </div>
         </div>
     </section>
@@ -872,7 +872,7 @@
                         <span class="flow-arrow">&#8594;</span>
                         <div class="flow-box highlight">
                             <h5 data-i18n="how.flow.split">Split</h5>
-                            <p data-i18n="how.flow.splitDesc">Erasure coding, 2-of-4</p>
+                            <p data-i18n="how.flow.splitDesc">Erasure coding</p>
                         </div>
                     </div>
                     <div class="flow-row">
@@ -886,9 +886,7 @@
                             <div class="flow-node"><span data-i18n="how.flow.share">Piece</span> 4<br><span data-i18n="how.flow.member">Member</span> D</div>
                         </div>
                     </div>
-                    <p class="flow-note" data-i18n="how.flow.note">
-                        <strong>On the live network any 2 of the 4 pieces rebuild the object</strong>; the two numbers are a setting of each network. Storage servers hold ciphertext only; file names and folder structure are inside encrypted objects too.
-                    </p>
+                    <p class="flow-note" data-i18n="how.flow.note"><strong>Only some of the pieces are needed to rebuild a file</strong>; how many is a setting of each network. Storage servers hold ciphertext only; file names and folder structure are inside encrypted objects too.</p>
                 </div>
             </div>
 
@@ -897,23 +895,23 @@
                 <div class="process-steps">
                     <div class="process-step">
                         <h4 data-i18n="how.step1.title">Identity from a 12-word phrase</h4>
-                        <p data-i18n="how.step1.desc"><code>redundanet identity init</code> shows a twelve-word phrase once. Your member key (Ed25519) comes from it. Every device gets a certificate signed by the member key.</p>
+                        <p data-i18n="how.step1.desc">The twelve words are shown once. Your member key comes from them, and each of your devices gets a certificate signed with it, so a lost device can be shut out without changing the words.</p>
                     </div>
                     <div class="process-step">
-                        <h4 data-i18n="how.step2.title">A signed manifest</h4>
-                        <p data-i18n="how.step2.desc">Member and storage lists live in a manifest in the GitHub repository, signed offline with the maintainers' operator keys: as many as the network's quorum asks for, one on the live network today. Agents fetch it every five minutes and apply a newer signed revision at once.</p>
+                        <h4 data-i18n="how.step2.title">A signed member list</h4>
+                        <p data-i18n="how.step2.desc">Who is a member and which machines store is a public list, signed offline by the network's maintainers: as many of them as the network asks for. Every device fetches it and applies a newer one only with those signatures.</p>
                     </div>
                     <div class="process-step">
-                        <h4 data-i18n="how.step3.title">Hubs for rendezvous and relay</h4>
-                        <p data-i18n="how.step3.desc">The agent reaches every hub the manifest lists, outbound. Devices connect to each other directly through hole punching when they can, otherwise through a hub's relay. No inbound firewall rule needed.</p>
+                        <h4 data-i18n="how.step3.title">Hubs to meet through</h4>
+                        <p data-i18n="how.step3.desc">Devices reach the network's hubs with outgoing connections only. They connect to each other directly when they can, and through a hub's relay when they cannot. Nothing to open on your router.</p>
                     </div>
                     <div class="process-step">
-                        <h4 data-i18n="how.step4.title">QUIC with TLS 1.3</h4>
-                        <p data-i18n="how.step4.desc">Devices authenticate each other over QUIC with TLS 1.3, by their device keys. A storage node may forward a UDP port to be reached directly more often.</p>
+                        <h4 data-i18n="how.step4.title">Every connection authenticated</h4>
+                        <p data-i18n="how.step4.desc">Devices prove who they are to each other with their own keys, and everything between them is encrypted in transit, on top of the encryption of the files themselves.</p>
                     </div>
                     <div class="process-step">
                         <h4 data-i18n="how.step5.title">Self-update with probation and rollback</h4>
-                        <p data-i18n="how.step5.desc">The agent checks the release index hourly, takes it only with the signatures of as many release keys as its own source asks for, downloads, verifies the hash, runs the new version in probation for up to two minutes, keeps the old binary as <code>redundanet.old</code>, and rolls back by itself if the new one does not reconnect.</p>
+                        <p data-i18n="how.step5.desc">The agent looks for new releases by itself and takes one only with the signatures its own source asks for. It runs the new version on probation, keeps the old one, and goes back to it by itself if the new one does not connect.</p>
                     </div>
                 </div>
                 <p class="hood-link"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/architecture.md" data-i18n="how.archLink">The architecture, in detail</a></p>
@@ -1048,7 +1046,7 @@ helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
                 <div class="card">
                     <div class="icon"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></div>
                     <h3 data-i18n="many.code.title">Any k of n pieces</h3>
-                    <p data-i18n="many.code.desc">How many pieces a file is split into, and how many rebuild it, is one line of the network's signed member list. The live network is 2-of-4 today, because it is still small. The aim as it grows is 3-of-10: any three of ten pieces rebuild a file, so seven of the ten machines that hold them can be lost at once, at the price of more disk for each gigabyte backed up. When the numbers change, every device converts its own data by itself.</p>
+                    <p data-i18n="many.code.desc">How many pieces a file is split into, and how many rebuild it, is a choice of each network, written in its signed member list. The live network keeps few pieces today, because it is still small. With 3 of 10, for example, any three of ten pieces rebuild a file, so seven of the ten machines that hold them can be lost at once, at the price of more disk for each gigabyte backed up. When the numbers change, every device converts its own data by itself.</p>
                 </div>
                 <div class="card">
                     <div class="icon"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.5 6h7M7.2 8.2l3.6 7.6M16.8 8.2l-3.6 7.6"/></svg></div>
@@ -1077,10 +1075,10 @@ helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
                         <tr><th></th><th data-i18n="see.col.can">Can see</th><th data-i18n="see.col.cannot">Cannot see or do</th></tr>
                     </thead>
                     <tbody>
-                        <tr><th data-i18n="see.device.part">Your devices</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.device.can">Everything you back up, and your phrase only when you type it</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.device.cannot">Another member's files</span></td></tr>
+                        <tr><th data-i18n="see.device.part">Your devices</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.device.can">Everything you back up, and your phrase only when you type it. A storage node paired from your computer holds no key and sees none of it.</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.device.cannot">Another member's files</span></td></tr>
                         <tr><th data-i18n="see.servers.part">Other members' storage servers</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.servers.can">Encrypted pieces, their sizes, your member key, when you store</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.servers.cannot">File names, folders or contents; change a piece without it being noticed</span></td></tr>
                         <tr><th data-i18n="see.hub.part">A hub</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.hub.can">Device keys, IP addresses, which devices are online, sizes and timing</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.hub.cannot">Your files, their names, or any key that opens them</span></td></tr>
-                        <tr><th data-i18n="see.maint.part">The maintainer</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.maint.can">The public list of members and storage servers, and the signature that admits them</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.maint.cannot">Read your data, install software on your devices, or delete anything within the grace period</span></td></tr>
+                        <tr><th data-i18n="see.maint.part">The maintainer</th><td><span class="cell-label" data-i18n="see.col.can">Can see</span><span data-i18n="see.maint.can">The public list of members and storage servers, and the signature that admits them</span></td><td><span class="cell-label" data-i18n="see.col.cannot">Cannot see or do</span><span data-i18n="see.maint.cannot">Read your data, or delete anything within the grace period</span></td></tr>
                     </tbody>
                 </table>
             </div>
@@ -1170,7 +1168,7 @@ irm https://redundanet.com/<wbr>install.ps1 | iex</code></pre>
                         <div class="join-step-number">2</div>
                         <h4 data-i18n="joinp.s2.title">Prepare a storage node, if you contribute disk</h4>
                     </div>
-                    <p data-i18n="joinp.s2.desc">A Linux machine with at least 10 GiB free. One line on the node and one command on your laptop pair it and give you its device key for the form.</p>
+                    <p data-i18n="joinp.s2.desc">A Linux machine or a Raspberry Pi with a disk to share. One line on it and one step on your computer pair the two, and the node holds no key to your backups.</p>
                     <a href="installation.html#node" class="btn btn-secondary" data-i18n="joinp.s2.btn">Storage node setup &#8594;</a>
                 </div>
 
@@ -1179,7 +1177,7 @@ irm https://redundanet.com/<wbr>install.ps1 | iex</code></pre>
                         <div class="join-step-number">3</div>
                         <h4 data-i18n="joinp.s3.title">Send the join request</h4>
                     </div>
-                    <p data-i18n="joinp.s3.desc">The form opens a GitHub issue. A workflow validates it and opens a pull request; the maintainer signs the manifest offline and merges. Every agent applies it within five minutes, and your devices are in.</p>
+                    <p data-i18n="joinp.s3.desc">The form opens a public request on GitHub. It is checked automatically, the maintainer signs the new member list offline, and within minutes every device on the network knows yours.</p>
                     <a href="join.html" class="btn btn-primary" data-i18n="joinp.s3.btn">Join form &#8594;</a>
                 </div>
             </div>

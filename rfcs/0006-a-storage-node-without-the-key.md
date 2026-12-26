@@ -1,12 +1,12 @@
 # RFC 0006: A storage node that holds no key
 
 A member's storage node stores other members' shares and repairs them.
-None of that needs the key that reads the member's own backups, and
-today the node holds it all the same. This RFC lets a node be without it.
+None of that needs the key that reads the member's own backups, and until
+3.0.92 every node held it all the same. A node can now be without it.
 
-- Status: Draft. Steps 2 and 3 are built: release A (the network knows a storage node that holds no key) for 3.0.91, and release B (pairing makes one, and the agent runs on it) for 3.0.92, tried with one build on one machine. Neither exit has run with released binaries. Step 4, a node that holds the key made keyless in place, is not built. The seven questions are decided, each as recommended.
-- Version: 3
-- Date: 2026-12-25
+- Status: Implemented for steps 1 to 3. They are built and released: release A (the network knows a storage node that holds no key) in 3.0.91, and release B (pairing makes one, and the agent runs on it) in 3.0.92, both on 25 December 2026. Each was tried with one build on one machine; neither exit has run with released binaries. Step 4, a node that holds the key made keyless in place, is not built. The seven questions are decided, each as recommended.
+- Version: 4
+- Date: 2026-12-25; brought up to the released agent 3.0.92 on 2026-12-26
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -14,11 +14,11 @@ today the node holds it all the same. This RFC lets a node be without it.
 
 ## Summary
 
-Every device of a member holds the member secret: the one secret, made
-from the twelve words, from which the key of every object and of every
-root of the member is made. A laptop needs it. A storage node has it
-too, in a file that is not sealed, on a machine that is often the least
-guarded one a member has: a server at a provider, a Raspberry Pi on a
+Before this RFC every device of a member held the member secret, a seat
+aside: the one secret, made from the twelve words, from which the key of
+every object and of every root of the member is made. A laptop needs it. A
+storage node had it too, in a file that is not sealed, on a machine that is
+often the least guarded one a member has: a server at a provider, a Raspberry Pi on a
 shelf, a disk that is thrown away one day. Whoever takes that machine
 takes the key to every backup of the member.
 
@@ -28,14 +28,15 @@ It scrubs, and signs what it holds. The key is there because a node can
 also back up folders of its own, and because every identity is made the
 same way.
 
-This RFC adds a second kind of storage node:
+This RFC added a second kind of storage node, which is in the released
+agent from 3.0.92:
 
 1. **A keyless storage node.** Its identity file holds no secret of the
    member. Its certificate says so, and every storage server, hub and
    device holds it to a list by that: it stores and repairs, and it is
    given nothing of its member's backups. It cannot back up, restore,
    keep a bucket or see the member's other devices.
-2. **A storage node with the key stays what it is today.** It has both
+2. **A storage node with the key stays what it was.** It has both
    roles, `client` and `storage`, it backs up folders of its own, and it
    holds the key. A computer that only backs up has `client` and holds
    the key. So the rule a person can keep in mind is one line: **a device
@@ -44,8 +45,10 @@ This RFC adds a second kind of storage node:
 3. **A node paired from a computer is keyless unless the member says
    otherwise** (question 2). A node that makes its own identity from the
    phrase holds the key, as it must: the phrase was on it.
-4. **A node that holds the key today can be made keyless**, with the
-   limit that the key was once on its disk.
+4. **A node that already holds the key is made keyless by starting it
+   over**: `node reset`, and it is paired again. Doing it in place, with
+   the node's key kept, is step 4 and is not built. Either way the limit
+   is that the key was once on its disk.
 
 The pages already say which devices hold the key and that their disks
 should be encrypted ([security.md](../docs/security.md#which-devices-hold-the-key-and-their-disks)).
@@ -66,15 +69,21 @@ bucket through a device that holds the key.
 
 It is not protection for what the node stores. That is other members'
 shares, which were encrypted before they left their owners' devices. A
-node that is taken gives those away as ciphertext today and will after
-this RFC, and the network repairs them elsewhere.
+node that is taken gives those away as ciphertext, as it did before this
+RFC, and the network repairs them elsewhere.
 
 It does not change what a storage node with the key is, and it takes
 nothing away from one.
 
-## What is there today
+## What was there before
 
-Read in the released agent (3.0.89).
+Read in the released agent of the day (3.0.89). These were the ground the
+design stood on, and the rows are left as they were read. Releases A and B
+changed four of them: a storage node paired without the key keeps no member
+secret; `device pair --storage`, `identity certify --storage` and the page
+give such a node `storage` and `keyless` and no `client`; the `client` role
+is now what decides whether a device is one of its member's backups; and a
+device of the member answers a node without the key nothing.
 
 | Fact | What it means here |
 | --- | --- |
@@ -217,9 +226,10 @@ never sees it.
 - **Pairing.** The node shows its code (`sudo redundanet3 identity
   pair`, or the Raspberry Pi image at its first start). On the computer,
   `redundanet device pair --storage CODE`, or the page's pairing view,
-  certifies it. Today the computer hands the node an identity with the
-  member secret in it. For a keyless node it hands one without. Whether
-  that is the default is question 2. The computer says in its first
+  certifies it. Before 3.0.92 the computer handed the node an identity
+  with the member secret in it. For a keyless node it hands one without,
+  and that is what `--storage` alone makes (question 2): `--with-key`, or
+  the page's second box, pairs a node with the key. The computer says in its first
   sealed frame that it pairs a node without the key, so that a node from
   before release B, which would not take such an identity, gives no
   answer and is not certified ("Step 3 as built").
@@ -229,16 +239,17 @@ never sees it.
   makes.
 - **A node on its own** (`node init`, `setup --storage`, `identity init
   --storage`) makes or takes the phrase on the node itself. It holds the
-  key and gets both roles, as today. Those commands take no `--keyless`.
+  key and gets both roles, as before. Those commands take no `--keyless`.
 
 The join request of a storage node carries its certificate as before,
 and the manifest names the node by its key as before. Nothing in the
 manifest says whether a node holds the key. That is between the member
 and the node, and the certificate says it to whoever the node talks to.
 
-### A node that holds the key today
+### A node that already holds the key
 
-A node that was paired or set up before has the key on its disk.
+A node that was paired or set up before 3.0.92, or set up from the phrase,
+has the key on its disk. Every storage node of the live network is one.
 
 One way works with release B and nothing more: `sudo redundanet3 node
 reset`, and the node is paired again. It is then a new device with a new
@@ -246,7 +257,8 @@ key. The manifest names a storage node by its key, so that is a join
 request, a revision the operator signs, and a node that is away from the
 network in between.
 
-The other way keeps the node's key, and with it the manifest:
+The other way is step 4 and is not built. What follows is its design. It
+keeps the node's key, and with it the manifest:
 
 1. The node asks for a new certificate for the key it has, with a
    pairing code.
@@ -257,9 +269,9 @@ The other way keeps the node's key, and with it the manifest:
 4. The computer revokes the node's old certificate by its serial. The
    revocation is not one of serial 0, which would end the new one too.
 
-No command replaces an identity in place today, and the agent says so
-where one is asked to (`hasIdentity`). This would be the one that does,
-and it is held narrowly: the same device key, the same member, the same
+No command replaces an identity in place, and the agent says so where one
+is asked to (`hasIdentity`). This would be the one that does, and it would
+be held narrowly: the same device key, the same member, the same
 network, a certificate with `storage` and `keyless`, and a file that
 differs from the old one in the certificate and in the secret that is no
 longer there. It gives a device nothing it did not have. Nothing goes
@@ -297,13 +309,14 @@ the disk beside it.
 
 Two releases, as for the seat.
 
-**Release A: the network knows a keyless node.** The role, the rule on
+**Release A: the network knows a keyless node** (3.0.91). The role, the rule on
 `client`, and the three lists, on every storage server, hub and device.
 No command makes a keyless certificate. Nothing changes for any device
 that exists, since every certificate that exists has `client`.
 
-**Release B: a node can be one.** The makers, the agent on a keyless
-identity, the conversion, the page and the Install page.
+**Release B: a node can be one** (3.0.92). The makers, the agent on a keyless
+identity, the page and the Install page. The conversion is step 4, a step
+of its own after B (question 3).
 
 Between the two, and after B, an agent from before A refuses a keyless
 node whole. That is safe and it is a cost: such an agent stores nothing
@@ -324,8 +337,9 @@ hand stops with a line and harms nothing.
 
 - **A node that held the key once may still hold it.** Writing a file
   over does not clean a disk, and on flash the old bytes can stay for a
-  long time. A node made keyless by conversion is a node whose disk had
-  the member secret on it. Whoever reads the old bytes holds what a lost
+  long time. A node that held the key and is started over without it, or
+  converted in place once step 4 is built, is a node whose disk had the
+  member secret on it. Whoever reads the old bytes holds what a lost
   device's holder holds ([security.md](../docs/security.md), "What a
   lost device can do"): the member secret is never changed, and the only
   end to that is a new identity and a new backup. A node that is to be
@@ -385,7 +399,7 @@ member's contribution, and a key is still on the node for no use.
 
 ## Step 2 as built
 
-Release A, for 3.0.91. Version 1 of this document said that nothing was
+Release A, released in 3.0.91 on 25 December 2026. Version 1 of this document said that nothing was
 tried; this is what was built and tried since, on the day the questions
 were decided.
 
@@ -450,7 +464,7 @@ release beside one of it. Both are step 2's exit, with released binaries.
 
 ## Step 3 as built
 
-Release B, for 3.0.92.
+Release B, released in 3.0.92 on 25 December 2026.
 
 **The makers.** `pairedRoles` in `cmd/redundanet` says what a device
 that another device certifies is: a computer, with `client`; a storage
@@ -572,6 +586,19 @@ and the Windows page. Those are step 3's exit, and it has not run.
 
 Step 4 comes after release B, as its own step (question 3).
 
+Where they stand on 26 December 2026:
+
+- Step 1 is done.
+- Step 2 is released in 3.0.91 and step 3 in 3.0.92. Each was tried with
+  one build on one machine ("Step 2 as built", "Step 3 as built").
+- Neither exit has run: released binaries on a test network of separate
+  machines, an agent from before release A beside one of it, Linux, a
+  Raspberry Pi and the Windows page are not tried.
+- Step 4 is not built. A node that holds the key is made keyless by
+  `node reset` and a new pairing, which is a new device and a join
+  request.
+- No storage node of the live network has been paired without the key.
+
 ## The questions, as decided
 
 Version 1 ended with seven questions. The maintainer answered them on 25
@@ -580,8 +607,8 @@ A and B.
 
 | | Question | Decided |
 | --- | --- | --- |
-| 1 | The certificate: `storage` with the new word `keyless`, or `storage` alone? | With the word. `storage` alone is taken for a whole device by every agent released so far, and nothing but the certificate itself keeps those out. The word for the role is open: `keyless` is the working one. |
-| 2 | Is a node paired from a computer keyless by default? | Yes, with `--with-key` and a choice on the page for today's kind. It is what the first two paths of the Install page promise: the computer is backed up, the other machine shares its disk. A node that is asked to back up says in one line why it does not, and how to pair it with the key. |
+| 1 | The certificate: `storage` with the new word `keyless`, or `storage` alone? | With the word. `storage` alone is taken for a whole device by every agent released so far, and nothing but the certificate itself keeps those out. The word for the role was open then; it is built as `keyless`. |
+| 2 | Is a node paired from a computer keyless by default? | Yes, with `--with-key` and a choice on the page for the kind that holds the key. It is what the first two paths of the Install page promise: the computer is backed up, the other machine shares its disk. A node that is asked to back up says in one line why it does not, and how to pair it with the key. |
 | 3 | Is a node that holds the key made keyless in place, and in release B? | In place, yes, as its own step after B. The live network's nodes hold the key today, and starting each of them over is a revision of the manifest and a node away for a while. It is the one exception to "an identity is not replaced in place", so it is built and tried by itself. It is also the step whose promise is weaker than it sounds, since the key was on the disk, and the page has to say that where the command is. |
 | 4 | When is release B allowed to make a keyless node? | When the maker's own device is at B, with no check of the network: an agent from before A refuses the node, which costs space for a while and gives nothing away. The release notes say to wait for the hub's page to show the network at A. |
 | 5 | Does a keyless node answer its member's computers for its status? | Yes: status and a check for an update, to a device of its member that has `client`. Without it the member's page loses sight of the node. It starts nothing else and is answered nothing in return. |

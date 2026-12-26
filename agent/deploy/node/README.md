@@ -22,9 +22,9 @@ curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage
 redundanet device pair --storage                                                   # on the laptop: asks for the code the node shows
 ```
 
-From 3.0.92 a node paired this way holds no key of its member: it stores
+A node paired this way holds no key of its member: it stores
 and repairs for the network and backs up nothing of its own. `redundanet
-device pair --storage --with-key` makes the node as it was before, with
+device pair --storage --with-key` makes a node with
 the key, for one that also backs up its own folders
 ([install.md](../../../docs/install.md#a-node-paired-without-your-key)).
 
@@ -72,7 +72,7 @@ RFC's headless flow):
 # 1. on the node, as root: user, directories, binary, unit; prints the device key
 curl -fsSLO https://raw.githubusercontent.com/adefilippo83/redundanet/main/agent/deploy/node/install.sh
 curl -fsSLO https://raw.githubusercontent.com/adefilippo83/redundanet/main/agent/deploy/node/redundanet-agent.service
-sudo STORAGE_PATH=/mnt/storage CHANNEL=stable bash install.sh prepare 3.0.6
+sudo STORAGE_PATH=/mnt/storage CHANNEL=stable bash install.sh prepare 3.0.92
 
 # 2. on the laptop: certify the node's device key with the member key
 redundanet identity certify --device <KEY> --storage > node.cert
@@ -82,7 +82,7 @@ scp node.cert node:
 sudo bash install.sh finish node.cert
 ```
 
-From 3.0.92 `identity certify --storage` writes a certificate with the
+`identity certify --storage` writes a certificate with the
 roles `storage` and `keyless` and no member secret, so `node.cert` gives
 away nothing of the member's backups; `--storage --with-key` puts the
 member secret in it, for a node that keeps the key.
@@ -114,7 +114,7 @@ peers through hole punching or the relay. The local page is on
 `sudo redundanet3 open --print`. As root, the
 commands that talk to the running agent (`status`, `backup`, `restore`,
 `open`, `logs`, `update`) find the node's data directory on their own,
-and from 3.0.47 on so does `sudo redundanet3 identity show`, which only
+and so does `sudo redundanet3 identity show`, which only
 reads; the other identity commands and the join commands run as the
 service user with `--data-dir`, as the installer does. With `--data-dir`
 a command means the network the node has joined, so `--network` is not
@@ -125,9 +125,7 @@ so a fault in the agent could replace it, and the next `sudo` of it would
 run whatever is there as root. `sudo redundanet3` is the copy root owns;
 it does not follow the service's updates. An older copy keeps talking to a
 newer agent as long as the local API it uses is still there; run the node's
-one-line installer again to refresh it. A node installed before 3.0.16 has no such copy until
-the installer is run once more: until then its documented commands were
-`sudo /var/lib/redundanet3/bin/redundanet ...`. `migrate-node --rollback`
+one-line installer again to refresh it. `migrate-node --rollback`
 builds its command from the stack's own files and takes only the service
 names from the marker in the data directory, each checked.
 

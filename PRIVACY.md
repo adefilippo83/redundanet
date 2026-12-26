@@ -20,8 +20,9 @@ those exchanges.
   computer: it listens on 127.0.0.1 and asks for a token kept in the data
   directory.
 - The diagnostics bundle (`redundanet diagnostics`) is written to a file on
-  your computer with every path, URL and address replaced. It is never
-  uploaded. You send it by hand, to whom you choose.
+  your computer with paths, URLs and addresses replaced by pattern; a name
+  in a form the patterns do not know stays, so look through its `log.txt`
+  first. It is never uploaded. You send it by hand, to whom you choose.
 - The website redundanet.com is a static site on GitHub Pages. It loads no
   analytics and no third-party scripts, and stores only your language choice
   in your browser. Its join form builds a GitHub issue in your browser;
@@ -57,6 +58,10 @@ Every minute the RedundaNet 3 agent sends each hub a heartbeat with:
 - the date of the last backup and whether it was partial, the date of the
   last restore test, whether it passed, and how many weeks in a row tests
   have passed;
+- while the network changes its encoding, how many of its snapshots it has
+  converted, of how many;
+- which hubs it has a channel to, and what it learned about its router
+  (below);
 - whether it volunteers as a repair worker.
 
 A storage server also sends the hubs its share census: for every share it
@@ -78,6 +83,18 @@ minutes and sees only the two addresses and that a pairing happened, not
 the keys or the identity inside. Hub logs and the hub's
 placement table (which server holds which share, with sizes and times) stay
 on the hub operator's machine, under that operator's retention.
+
+A hub can also ask devices for signed statements: of each run of a backup
+set and each restore test of a device, and from a storage server of what
+its daily check did, of what it holds for each member and of the retention
+lock it enforces. They are counts, sizes and times, with no path, no file
+name and no bucket name. A device signs one only for a hub that asked. The
+community's hub does not ask.
+
+A device that joins a network with an invite sends that network's hub its
+member key, its device key, its certificate and the invite's one-time
+code. A member who revokes a device or a seat sends the signed revocation
+to the hubs and the storage servers, which pass it on.
 
 ### What the hubs publish
 
@@ -156,7 +173,8 @@ ports and regions) and, for two members, a PGP fingerprint and signature;
 revision 10 removed them from the current file, not from the history.
 
 Devices fetch the manifest and its signature from the repository every five
-minutes, check the release index and its signature on GitHub every hour, and
+minutes (and from a hub's status address when the repository does not
+answer), check the release index and its signature on GitHub every hour, and
 download new releases from GitHub releases. GitHub sees the device's IP
 address and the user agent `redundanet/3`; no identifier is sent.
 
@@ -173,15 +191,24 @@ revisions published is described above.
 
 ## What stays on your device
 
-- Your identity, sealed with a passphrase, your member secret and the
-  network descriptor.
+- Your identity file, with your device key and your member secret, and the
+  network descriptor. The file is sealed with a passphrase only when you
+  asked for one; as the installers make it, the file's mode and the disk's
+  encryption are what protect it. A storage node paired without your key
+  has no member secret in it.
 - A local database of the files in your backup sets: paths, sizes,
   modification times, hashes and the capabilities to read the objects back;
   and the record of your restore tests.
 - The service log, with operational messages that include peer addresses.
 - The backup configuration: sets, folders, excludes, schedule.
+- With the S3 interface: its key pair, the names of the buckets you share
+  or attach to, the seats you made, and a cache of folder listings.
 
-None of it is sent anywhere. Removing the data directory removes it all; the
+None of it is sent anywhere. What your own devices tell each other, over
+the network's encrypted connections and only between devices of one
+member: a device's status, with its last log lines, when you open one
+device's page from another, and the questions about a bucket that one of
+your devices keeps for the others. Removing the data directory removes it all; the
 `redundanet service uninstall` command removes the service.
 
 ## Retention and deletion
@@ -189,7 +216,9 @@ None of it is sent anywhere. Removing the data directory removes it all; the
 - An object you delete is tombstoned on every server. The tombstone takes
   effect after 7 days of immunity on the server's clock, the share data is
   purged 30 days after the tombstone, and the record is dropped 90 days
-  after the purge.
+  after the purge. Where a network's manifest sets a retention lock, the 30
+  days and the grace period below are the lock's days when those are more;
+  the community network sets none.
 - A member who leaves is removed from the manifest; servers keep that
   member's shares for the grace period the manifest sets, then drop them.
 - Hub placement tables and logs follow the hub operator's retention.

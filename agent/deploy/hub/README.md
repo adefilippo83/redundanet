@@ -7,8 +7,8 @@ unit, no Docker.
 
 What it needs before the first start, in this order:
 
-1. **A release that has the hub features**: `agent/v3.0.0` or later
-   in `releases/index.yaml`.
+1. **A release** in `releases/index.yaml`: the hub is the agent's own
+   binary.
 2. **The name and the web server**: `hub.redundanet.com` resolves to the
    host; ports 80 and 443 TCP are open in the Hetzner cloud firewall and
    in nftables (`tcp dport { 80, 443 } accept`); Caddy is installed from
@@ -31,7 +31,7 @@ useradd --system --home /var/lib/redundanet3 --shell /usr/sbin/nologin redundane
 install -d -o redundanet3 -g redundanet3 -m 0750 /var/lib/redundanet3
 
 # binary: the asset named in releases/index.yaml, hash checked against it
-version=3.0.0
+version=3.0.92
 curl -fsSL -o /tmp/rn.tgz "https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv$version/redundanet-$version-linux-amd64.tar.gz"
 echo "<sha256 from releases/index.yaml>  /tmp/rn.tgz" | sha256sum -c
 install -d -o redundanet3 -g redundanet3 -m 0750 /var/lib/redundanet3/bin
@@ -63,7 +63,7 @@ pairing, derived from the code; sealed frames the hub cannot read; ten
 minutes). Caddy proxies every path, so nothing to configure.
 
 The page is public, so the hub bounds what a caller costs it. The status is
-computed once in thirty seconds however many ask: a request is answered from the last status at once, the next is computed meanwhile, and only a status older than two minutes makes a request wait for the new one. Computing one reads the placement table once, and not at all while nothing changed since the last reading, the repair scheduler's included: on a quiet grid a status costs the hub next to nothing. While the table is read the hub goes on taking what its devices send: the reading is of the table as it was when it began, on a connection of its own, and up to 3.0.73 a heartbeat or a census waited for it to end. One source address opens at
+computed once in thirty seconds however many ask: a request is answered from the last status at once, the next is computed meanwhile, and only a status older than two minutes makes a request wait for the new one. Computing one reads the placement table once, and not at all while nothing changed since the last reading, the repair scheduler's included: on a quiet grid a status costs the hub next to nothing. While the table is read the hub goes on taking what its devices send: the reading is of the table as it was when it began, on a connection of its own. One source address opens at
 most eight pairing rooms at a time, and a room holds at most two full frames
 nobody has read. The hub tells sources apart by the address Caddy writes in
 `X-Forwarded-For`, which it reads only on a connection from loopback, and
@@ -92,24 +92,14 @@ address its channel comes from, and on it the hub tells a device the
 address its question came from; it answers only a device that has a
 channel and sends that channel's token, with a packet no longer than the
 one it received. The port is below 1024, so the unit gives the service
-user `CAP_NET_BIND_SERVICE`. `--probe-udp` exists from 3.0.24: put the
-flag in the unit only once the hub runs that version, since an older
-binary does not start with a flag it does not know. A hub that cannot
+user `CAP_NET_BIND_SERVICE`. A hub that cannot
 open the port logs "no NAT probe" and runs without it.
 
 The hub serves the status page on loopback (`127.0.0.1:4480`) and Caddy
 publishes it as <https://hub.redundanet.com/> with `/status.json` beside
 it. Over SSH it is `ssh -L 4480:127.0.0.1:4480 root@hub-hetzner` as well.
 
-The hub depends on nothing outside its host for the page. Until 3.0.19
-it could publish a copy elsewhere (`--publish`, `--publish-token-file`)
-and mirror the RedundaNet 2 status (`--legacy-status`); those flags are
-gone from the binary. A unit that still passes one of them makes a newer
-hub refuse to start, which the self-update answers by keeping the old
-version. Such a host is brought in line before it updates: replace
-`/etc/systemd/system/redundanet-hub.service` with the file here, remove
-`/etc/redundanet3/publish.token`, `systemctl daemon-reload`, and restart
-the hub at a quiet moment.
+The hub depends on nothing outside its host for the page.
 
 ## Check
 
