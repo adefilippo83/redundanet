@@ -5,15 +5,18 @@ your device. It describes what the code does today. The code is the
 reference; this page is kept beside it and changes with it, and git shows
 what changed and when.
 
-RedundaNet is run by its members, not by a company. There are no accounts, no
-analytics, no crash reporting and no telemetry: the project collects nothing
-about you. The software talks only to the network you joined and to the
-places it fetches its own updates from. The rest of this page lists exactly
-those exchanges.
+RedundaNet is run by its members, not by a company. It has no accounts of its
+own, no analytics, no crash reporting and no telemetry: the project collects
+nothing about you. The software talks only to the network you joined and to
+the places it fetches its own updates from. The rest of this page lists
+exactly those exchanges.
 
 ## The project collects nothing
 
-- No account is created anywhere to use RedundaNet.
+- RedundaNet has no accounts of its own: nothing is registered with the
+  project to use it. Asking to join the community network takes a GitHub
+  account, because the request is an issue in the public repository (see
+  "The manifest and the repository" below).
 - Nothing in the software reports usage, errors or statistics to the
   maintainers.
 - The local page and the command line talk only to the agent on the same
