@@ -54,7 +54,8 @@ Every minute the RedundaNet 3 agent sends each hub a heartbeat with:
   the manifest revision in force;
 - for a storage server: free and total bytes of the contributed disk, its
   state, the number and bytes of shares held, the date of the last integrity
-  check and the write floor;
+  check, how many of the shares were read back and checked in the last 30
+  days, and the write floor;
 - which other devices it currently reaches, by device key, and whether
   directly or through a relay;
 - the self-updater's last word;
@@ -87,6 +88,19 @@ the keys or the identity inside. Hub logs and the hub's
 placement table (which server holds which share, with sizes and times) stay
 on the hub operator's machine, under that operator's retention.
 
+Every few minutes a hub also notes what it sees, in a history of its own
+that it keeps on its machine. Of the network: one row a day with how many
+storage devices were online, how many objects and bytes were stored, how
+much space was free, and for how much of the day the network was fully
+placed. Of each storage device the manifest lists: for each day, how many
+of the hub's looks found it online, kept for 400 days. And a short list of
+what happened, kept for 90 days: a storage device that was away and for
+how long (to the day), a new manifest revision, a new version of the hub,
+repair that began and ended. It keeps no such record of a device that is a
+client only: when a laptop is open is its owner's business. The history
+holds no address. Each hub keeps its own, of what it heard itself, and
+hands it to no other hub.
+
 A hub can also ask devices for signed statements: of each run of a backup
 set and each restore test of a device, and from a storage server of what
 its daily check did, of what it holds for each member and of the retention
@@ -101,12 +115,15 @@ to the hubs and the storage servers, which pass it on.
 
 ### What the hubs publish
 
-Each hub publishes a public status page and a `status.json` beside it. Per
-device they show: the device name from the manifest, the device key, the
+Each hub publishes a public status page and a `status.json` beside it,
+its history (above) as `history.json`, and the same counts for a
+monitoring system at `metrics`. Per
+device the page and `status.json` show: the device name from the manifest, the device key, the
 member name, online state, how it connects and since when, when it was last
 seen, software version, operating system and architecture, uptime, manifest
 revision, free and total bytes, storage state, number of shares and bytes
-stored, how many peers it reaches directly or through a relay, how reachable
+stored, how many of those shares it read back and checked in its last 30
+days, how many peers it reaches directly or through a relay, how reachable
 its router leaves it for a direct connection (one word, with whether it has
 public IPv6), who holds its public address (its own router, something beyond
 it such as the provider, or unknown), how its router hands out ports (the
@@ -115,7 +132,11 @@ the few ranges together, they fall in, never a port; whether it got more than on
 whether something upstream answers the port control protocol), and relayed
 byte counts. Per member: name, status, contribution and allocation, devices
 and how many are online, bytes stored, object counts, the day of the last
-backup and the restore-test streak. Plus grid totals and repair counters.
+backup and the restore-test streak. Plus grid totals and repair counters,
+how many storage devices the stored objects can lose and still be read,
+and what the loss of every storage device of one member would leave.
+`history.json` and `metrics` name only the storage devices the manifest
+lists, and `metrics` names them without their keys.
 IP addresses are not published.
 
 To learn who holds its public address, a device behind a router asks that
@@ -224,7 +245,9 @@ your devices keeps for the others. Removing the data directory removes it all; t
   the community network sets none.
 - A member who leaves is removed from the manifest; servers keep that
   member's shares for the grace period the manifest sets, then drop them.
-- Hub placement tables and logs follow the hub operator's retention.
+- Hub placement tables and logs follow the hub operator's retention. A
+  hub's history keeps a storage device's days for 400 days and what
+  happened for 90; the network's own daily row stays.
 - The manifest's git history is permanent.
 
 ## Children

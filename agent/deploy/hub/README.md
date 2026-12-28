@@ -62,8 +62,24 @@ devices of a member pair when they cannot reach each other (a room per
 pairing, derived from the code; sealed frames the hub cannot read; ten
 minutes). Caddy proxies every path, so nothing to configure.
 
+Beside the page the hub answers `/status.json` (the same numbers),
+`/history.json` (what it remembers, below) and `/metrics` (the same
+numbers in the text format Prometheus reads: point a scrape job at
+`https://hub.redundanet.com/metrics`, every thirty seconds or slower,
+since the numbers change no faster). All four are of one computed status.
+
+The hub remembers what it saw in `history.sqlite`, beside the placement
+table: every five minutes it notes which storage devices are online and
+what is stored, and keeps a row a day for the network, a row a day for
+each storage device the manifest lists (400 days) and a list of what
+happened (90 days). The page draws the last 90 days from it. A day the hub
+did not run has no record, and is not a day a device was away. The file
+is this hub's own: with several hubs each keeps one, of what it heard
+itself, and each page links to the others'. Removing the file loses the
+history and nothing else; the hub starts a new one.
+
 The page is public, so the hub bounds what a caller costs it. The status is
-computed once in thirty seconds however many ask: a request is answered from the last status at once, the next is computed meanwhile, and only a status older than two minutes makes a request wait for the new one. Computing one reads the placement table once, and not at all while nothing changed since the last reading, the repair scheduler's included: on a quiet grid a status costs the hub next to nothing. While the table is read the hub goes on taking what its devices send: the reading is of the table as it was when it began, on a connection of its own. One source address opens at
+computed once in thirty seconds however many ask, and the hub computes the next one by itself ten seconds after it starts and after every scheduling pass, so a request is answered from memory: a request is answered from the last status at once, the next is computed meanwhile, and only a status older than two minutes makes a request wait for the new one, which happens in the hub's first ten seconds. Each answer is kept compressed beside the status, and sent that way to whoever accepts gzip. Computing one reads the placement table once, and not at all while nothing changed since the last reading, the repair scheduler's included: on a quiet grid a status costs the hub next to nothing. While the table is read the hub goes on taking what its devices send: the reading is of the table as it was when it began, on a connection of its own. One source address opens at
 most eight pairing rooms at a time, and a room holds at most two full frames
 nobody has read. The hub tells sources apart by the address Caddy writes in
 `X-Forwarded-For`, which it reads only on a connection from loopback, and
@@ -96,8 +112,8 @@ user `CAP_NET_BIND_SERVICE`. A hub that cannot
 open the port logs "no NAT probe" and runs without it.
 
 The hub serves the status page on loopback (`127.0.0.1:4480`) and Caddy
-publishes it as <https://hub.redundanet.com/> with `/status.json` beside
-it. Over SSH it is `ssh -L 4480:127.0.0.1:4480 root@hub-hetzner` as well.
+publishes it as <https://hub.redundanet.com/> with `/status.json`,
+`/history.json` and `/metrics` beside it. Over SSH it is `ssh -L 4480:127.0.0.1:4480 root@hub-hetzner` as well.
 
 The hub depends on nothing outside its host for the page.
 
@@ -108,6 +124,7 @@ The hub depends on nothing outside its host for the page.
   network and the hub, with `generated_at` within the last minute, and
   `curl -sI https://hub.redundanet.com/ | head -1` answers 200 over TLS.
 - `/var/lib/redundanet3/census.json` appears after the first heartbeat,
+  `history.sqlite` at the start, with its first row five minutes later,
   `placement.sqlite` with the first share census; the repair tasks the
   hub issues are in its `tasks` table, and `repair task issued` lines
   in the journal name the worker and the object.

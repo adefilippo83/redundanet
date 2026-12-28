@@ -99,6 +99,10 @@ type Store struct {
 	// store under a storage index another member uses here: see
 	// AcceptSecondOwners.
 	secondOwners bool
+	// checked is the last count of Checked and checkedAt when it was made.
+	checkedMu sync.Mutex
+	checked   int64
+	checkedAt time.Time
 }
 
 // Open establishes or verifies the marker and opens the index.

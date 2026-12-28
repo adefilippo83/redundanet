@@ -10,6 +10,7 @@ package collector
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"embed"
 	"encoding/json"
@@ -23,6 +24,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +61,9 @@ type Config struct {
 	// Placement is the SQLite file of the placement table; "" keeps it in
 	// memory, for tests.
 	Placement string
+	// History is the SQLite file of what the hub remembers of the network
+	// day by day (history.go); "" keeps it in memory, for tests.
+	History string
 	// Signer is the hub's device key, which signs repair tasks; nil means
 	// this hub never schedules repair.
 	Signer  *identity.DeviceKey
@@ -106,14 +111,14 @@ type Collector struct {
 	mu      sync.Mutex
 	entries map[identity.Key]*entry
 	pl      *placement // the placement table, from the share census
+	hist    *history   // what the hub remembers, day by day; it has a lock of its own
 	send    func(device identity.Key, typ byte, v any) error
 	rep     repairState
 	dirty   bool
 
-	pageMu   sync.Mutex // the served copy; never held with mu
-	pageAt   time.Time  // when the served copy was ready
-	pageJSON []byte
-	pageHTML []byte
+	pageMu sync.Mutex // the served copy; never held with mu
+	pageAt time.Time  // when the served copy was ready
+	page   *served    // nil until the first is ready
 	// pageNext is closed when the status being computed is ready or has
 	// failed; nil while none is being computed.
 	pageNext chan struct{}
@@ -143,17 +148,25 @@ func New(cfg Config) (*Collector, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Collector{cfg: cfg, log: cfg.Log.With("component", "collector"), entries: map[identity.Key]*entry{}, pl: pl, rep: repairState{hinted: map[objectKey]time.Time{}}}
-	funcs := template.FuncMap{"short": short, "since": c.since, "gb": gb, "size": size, "dur": dur, "pct": pct, "plural": plural, "gaps": gaps}
+	hist, err := openHistory(cfg.History)
+	if err != nil {
+		_ = pl.close()
+		return nil, err
+	}
+	c := &Collector{cfg: cfg, log: cfg.Log.With("component", "collector"), entries: map[identity.Key]*entry{}, pl: pl, hist: hist, rep: repairState{hinted: map[objectKey]time.Time{}}}
+	funcs := template.FuncMap{"short": short, "since": c.since, "gb": gb, "size": size, "dur": dur, "pct": pctOf, "plural": plural, "gaps": gaps, "num": num, "dots": dots,
+		"gbytes": func(gb int) int64 { return int64(gb) * 1e9 }, "pathsOf": func(a, b int) int { return a + b }}
 	tmpl, err := template.New("status.html").Funcs(funcs).ParseFS(templates, "templates/status.html")
 	if err != nil {
 		_ = pl.close()
+		_ = hist.close()
 		return nil, err
 	}
 	c.tmpl = tmpl
 	if cfg.Path != "" {
 		if err := c.load(); err != nil {
 			_ = pl.close()
+			_ = hist.close()
 			return nil, err
 		}
 	}
@@ -177,7 +190,7 @@ func (c *Collector) Close() error {
 	defer c.pass.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.pl.close()
+	return errors.Join(c.pl.close(), c.hist.close())
 }
 
 // SetLive gives the collector the hub's live view once the hub exists.
@@ -349,10 +362,21 @@ func (c *Collector) aliveServers(now time.Time, m *manifest.Manifest) (map[ident
 func (c *Collector) Run(ctx context.Context) {
 	save := time.NewTicker(saveEvery)
 	schedule := time.NewTicker(scheduleEvery)
+	// The first sample is a whole interval after the start: by then the
+	// devices that were on a channel before the hub restarted are back.
+	sample := time.NewTicker(sampleEvery)
+	// The first status is made a moment after the start and not at it:
+	// a status of the hub's first second says that no device is on a
+	// channel, and would be served for as long as it is fresh.
+	settled := time.NewTimer(warmAfter)
 	defer save.Stop()
 	defer schedule.Stop()
+	defer sample.Stop()
+	defer settled.Stop()
 	for {
 		select {
+		case <-settled.C:
+			c.warm()
 		case <-ctx.Done():
 			if err := c.Save(); err != nil {
 				c.log.Warn("census not saved", "err", err)
@@ -360,6 +384,11 @@ func (c *Collector) Run(ctx context.Context) {
 			return
 		case <-schedule.C:
 			c.Schedule(ctx)
+			// Right after the pass, whose reading of the table the
+			// status shares: the page is ready before anybody asks.
+			c.warm()
+		case <-sample.C:
+			c.Sample()
 		case <-save.C:
 			c.Forget()
 			if err := c.Save(); err != nil {
@@ -510,6 +539,7 @@ func (c *Collector) Save() error {
 type Status struct {
 	Network          string    `json:"network"`
 	Hub              string    `json:"hub"`
+	HubName          string    `json:"hub_name,omitempty"` // as the manifest names this hub
 	HubVersion       string    `json:"hub_version,omitempty"`
 	HubUptime        string    `json:"hub_uptime"`
 	ManifestRevision uint64    `json:"manifest_revision"`
@@ -517,6 +547,16 @@ type Status struct {
 	Devices          []Device  `json:"devices"`
 	Members          []Member  `json:"members"`
 	Grid             *Grid     `json:"grid,omitempty"`
+	// Hubs is the network's other hubs, as the manifest lists them. Every
+	// hub keeps its own view and its own history: a page links to the
+	// others' and says nothing of what they see.
+	Hubs []HubLink `json:"hubs,omitempty"`
+}
+
+// HubLink is another hub of the network and where its status page is.
+type HubLink struct {
+	Name   string `json:"name"`
+	Status string `json:"status,omitempty"`
 }
 
 // Device is one device of the network as the collector knows it.
@@ -539,8 +579,13 @@ type Device struct {
 	Shares     uint64     `json:"shares"`             // complete shares the node holds
 	Stored     uint64     `json:"stored_bytes"`       // their bytes as accounted
 	Verified   string     `json:"verified,omitempty"` // day the oldest integrity check of a share dates from: every share was read back since
-	Direct     int        `json:"peers_direct"`
-	Relayed    int        `json:"peers_relayed"`
+	// Checked is how many of the complete shares the node read back and
+	// checked in its last CheckedDays days; nil from a node that does not
+	// say.
+	Checked     *uint64 `json:"checked_shares,omitempty"`
+	CheckedDays int     `json:"checked_days,omitempty"`
+	Direct      int     `json:"peers_direct"`
+	Relayed     int     `json:"peers_relayed"`
 	// Reach is how reachable the device found itself for a direct
 	// connection (wire.Reach*), and IPv6 whether it has a public IPv6
 	// address: labels the device worked out, never an address.
@@ -642,8 +687,25 @@ func (c *Collector) Status() Status {
 		grid.Scheduler = c.rep.scheduler
 	}
 	c.mu.Unlock()
+	if grid != nil && m != nil {
+		safe := c.safety(comp, m)
+		grid.Spare = make(map[string]int, len(safe.bySpare))
+		for n, objects := range safe.bySpare {
+			grid.Spare[fmt.Sprint(n)] = objects
+		}
+		grid.Without = append([]Without(nil), safe.without...)
+		grid.TombstonedBytes = safe.deletedBytes
+	}
 
 	st := Status{Hub: c.cfg.Device.String(), HubVersion: c.cfg.Version, HubUptime: now.Sub(c.cfg.Started).Round(time.Second).String(), GeneratedAt: now}
+	if m != nil {
+		st.HubName = c.hubName(m)
+		for _, h := range m.Hubs {
+			if h.Key != c.cfg.Device {
+				st.Hubs = append(st.Hubs, HubLink{Name: h.Name, Status: h.Status})
+			}
+		}
+	}
 	deadAfter := defaultDeadAfter
 	type listed struct{ name, member string }
 	storage := map[identity.Key]listed{}
@@ -711,6 +773,10 @@ func (c *Collector) Status() Status {
 				d.Storage, d.Shares, d.Stored = s.State, s.Shares, s.Bytes
 				if !s.Verified.IsZero() {
 					d.Verified = s.Verified.UTC().Format("2006-01-02")
+				}
+				if ch := s.Checked; ch != nil && ch.Days > 0 {
+					n := ch.Shares
+					d.Checked, d.CheckedDays = &n, int(ch.Days)
 				}
 			}
 			if n := e.Census.NAT; n != nil {
@@ -885,6 +951,27 @@ func pct(part, whole int) int {
 	return part * 100 / whole
 }
 
+// pctOf is pct for the page, which has counts and bytes of several types.
+func pctOf(part, whole any) int {
+	p, w := asFloat(part), asFloat(whole)
+	if w <= 0 {
+		return 100
+	}
+	return int(p * 100 / w)
+}
+
+func asFloat(v any) float64 {
+	switch x := v.(type) {
+	case int:
+		return float64(x)
+	case int64:
+		return float64(x)
+	case uint64:
+		return float64(x)
+	}
+	return 0
+}
+
 func boolInt(b bool) int {
 	if b {
 		return 1
@@ -910,7 +997,10 @@ func httpFetch(ctx context.Context, url string) ([]byte, error) {
 
 // ---- the page ----
 
-// Handler serves the page at / and the JSON at /status.json.
+// Handler serves the page at /, the status at /status.json, the hub's
+// history at /history.json and the same numbers for a monitoring system at
+// /metrics. All four are of one computed status, and none of them is
+// computed for a request: see served.
 func (c *Collector) Handler() http.Handler {
 	mux := http.NewServeMux()
 	if c.cfg.Pair != nil {
@@ -918,31 +1008,72 @@ func (c *Collector) Handler() http.Handler {
 		mux.Handle("GET /pair/", c.cfg.Pair)
 		mux.Handle("POST /pair/", c.cfg.Pair)
 	}
-	mux.HandleFunc("GET /status.json", func(w http.ResponseWriter, r *http.Request) {
-		js, _, err := c.served()
-		if err != nil {
-			http.Error(w, "status could not be rendered", http.StatusInternalServerError)
-			return
+	answer := func(what, contentType string, pick func(*served) body) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			sv, err := c.served()
+			if err != nil {
+				http.Error(w, what+" could not be rendered", http.StatusInternalServerError)
+				return
+			}
+			c.headers(w)
+			w.Header().Set("Content-Type", contentType)
+			b := pick(sv)
+			// The compressed copy was made once, with the status: a
+			// request costs the hub the bytes it sends and nothing else.
+			w.Header().Set("Vary", "Accept-Encoding")
+			send := b.plain
+			if b.gz != nil && acceptsGzip(r) {
+				w.Header().Set("Content-Encoding", "gzip")
+				send = b.gz
+			}
+			// The length is known, so the answer is sent whole and not in
+			// chunks.
+			w.Header().Set("Content-Length", strconv.Itoa(len(send)))
+			_, _ = w.Write(send)
 		}
-		c.headers(w)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(js)
-	})
+	}
+	mux.HandleFunc("GET /status.json", answer("status", "application/json", func(s *served) body { return s.json }))
+	mux.HandleFunc("GET /history.json", answer("history", "application/json", func(s *served) body { return s.history }))
+	mux.HandleFunc("GET /metrics", answer("metrics", "text/plain; version=0.0.4; charset=utf-8", func(s *served) body { return s.metrics }))
+	page := answer("page", "text/html; charset=utf-8", func(s *served) body { return s.html })
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
 		}
-		_, html, err := c.served()
-		if err != nil {
-			http.Error(w, "page could not be rendered", http.StatusInternalServerError)
-			return
-		}
-		c.headers(w)
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(html)
+		page(w, r)
 	})
 	return mux
+}
+
+// acceptsGzip says whether a request takes a gzip answer.
+func acceptsGzip(r *http.Request) bool {
+	for _, enc := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		name, q, _ := strings.Cut(strings.TrimSpace(enc), ";")
+		if strings.EqualFold(strings.TrimSpace(name), "gzip") && strings.TrimSpace(q) != "q=0" {
+			return true
+		}
+	}
+	return false
+}
+
+// body is one answer as it is sent: as it is, and compressed.
+type body struct {
+	plain, gz []byte
+}
+
+func bodyOf(plain []byte) body {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(plain); err != nil || zw.Close() != nil {
+		return body{plain: plain}
+	}
+	return body{plain: plain, gz: buf.Bytes()}
+}
+
+// served is what the listener answers with, all of one status.
+type served struct {
+	json, html, history, metrics body
 }
 
 // pageTTL is how long the listener answers from one computed status
@@ -962,65 +1093,159 @@ const pageTTL = 30 * time.Second
 // served from here never says that.
 const pageStale = 2 * time.Minute
 
-// served is the status as JSON and as the page. A status younger than
-// pageStale is answered at once; when it is older than pageTTL the next
-// is computed meanwhile, one at a time, and whoever asks after that gets
-// the new one. Only a request that finds no status, or one older than
-// pageStale, waits for the computation: the first after the hub started,
-// and the first after a long quiet.
-func (c *Collector) served() (js, html []byte, err error) {
+// served is the status as JSON, as the page, and with it the history and
+// the metrics. A status younger than pageStale is answered at once; when
+// it is older than pageTTL the next is computed meanwhile, one at a time,
+// and whoever asks after that gets the new one. Only a request that finds
+// no status, or one older than pageStale, waits for the computation: in
+// the hub's first seconds, since Run keeps one ready from then on (warm).
+func (c *Collector) served() (*served, error) {
 	c.pageMu.Lock()
 	now := c.cfg.Now()
 	age := now.Sub(c.pageAt)
-	have := c.pageJSON != nil && age >= 0
+	have := c.page != nil && age >= 0
 	if (!have || age >= pageTTL) && c.pageNext == nil {
 		c.pageNext = make(chan struct{})
 		go c.compute(c.pageNext)
 	}
 	if have && age < pageStale {
-		js, html = c.pageJSON, c.pageHTML
+		sv := c.page
 		c.pageMu.Unlock()
-		return js, html, nil
+		return sv, nil
 	}
 	next := c.pageNext
 	c.pageMu.Unlock()
 	<-next
 	c.pageMu.Lock()
 	defer c.pageMu.Unlock()
-	if c.pageJSON == nil || c.cfg.Now().Sub(c.pageAt) >= pageStale {
-		return nil, nil, errors.New("collector: the status could not be computed")
+	if c.page == nil || c.cfg.Now().Sub(c.pageAt) >= pageStale {
+		return nil, errors.New("collector: the status could not be computed")
 	}
-	return c.pageJSON, c.pageHTML, nil
+	return c.page, nil
+}
+
+// warmAfter is how long after its start a hub makes its first status
+// unasked: long enough for the devices that were on a channel to be back.
+const warmAfter = 10 * time.Second
+
+// warm has the next status computed when the one served is older than
+// pageTTL and none is being computed. Run calls it a moment after the hub
+// starts and after every scheduling pass, so the status a request finds is
+// about a minute old at most and is answered from memory: reading the
+// table takes seconds on a network of some size, and without this the
+// first to ask after a quiet while waited for it.
+func (c *Collector) warm() {
+	c.pageMu.Lock()
+	defer c.pageMu.Unlock()
+	age := c.cfg.Now().Sub(c.pageAt)
+	if (c.page == nil || age < 0 || age >= pageTTL) && c.pageNext == nil {
+		c.pageNext = make(chan struct{})
+		go c.compute(c.pageNext)
+	}
 }
 
 // compute makes the next status to serve and closes done when it is
 // there, or when it could not be made: what was served before stays then.
 func (c *Collector) compute(done chan struct{}) {
 	st := c.Status()
+	hist, herr := c.hist.read(st)
+	if herr != nil {
+		// The page is served without its history, which says so by its
+		// absence: the status does not wait on the record.
+		c.log.Warn("history not read", "err", herr)
+	}
+	var sv *served
 	js, err := json.Marshal(st)
-	var html []byte
 	if err == nil {
 		js = append(js, '\n')
-		html, err = c.render(st)
+		var html, hjs []byte
+		if html, err = c.renderWith(st, hist); err == nil {
+			if hjs, err = json.Marshal(hist); err == nil {
+				hjs = append(hjs, '\n')
+				sv = &served{json: bodyOf(js), html: bodyOf(html), history: bodyOf(hjs), metrics: bodyOf(metrics(st))}
+			}
+		}
 	}
 	c.pageMu.Lock()
 	if err != nil {
 		c.log.Error("page", "err", err)
 	} else {
-		c.pageAt, c.pageJSON, c.pageHTML = c.cfg.Now(), js, html
+		c.pageAt, c.page = c.cfg.Now(), sv
 	}
 	c.pageNext = nil
 	c.pageMu.Unlock()
 	close(done)
 }
 
-// render is the page for a status.
-func (c *Collector) render(st Status) ([]byte, error) {
+// render is the page for a status, of a hub with no history.
+func (c *Collector) render(st Status) ([]byte, error) { return c.renderWith(st, History{}) }
+
+// renderWith is the page for a status and the hub's history.
+func (c *Collector) renderWith(st Status, h History) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := c.tmpl.Execute(&buf, pageData(st)); err != nil {
+	if err := c.tmpl.Execute(&buf, pageWith(st, h)); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// safety is the counts of how many devices the objects of a computation
+// can lose, counted once for it and for the manifest's list of storage
+// devices, and kept with it: a status is computed far more often than the
+// table changes. The caller holds none of the collector's locks.
+func (c *Collector) safety(comp *computed, m *manifest.Manifest) *safetyCounts {
+	members := make(map[identity.Key]string, len(m.Storage))
+	var of strings.Builder
+	for _, s := range m.Storage {
+		members[s.Device] = s.Member
+		of.Write(s.Device[:])
+		of.WriteString(s.Member)
+		of.WriteByte(0)
+	}
+	c.mu.Lock()
+	kept := comp.safety
+	c.mu.Unlock()
+	if kept != nil && kept.of == of.String() {
+		return kept
+	}
+	counted := countSafety(comp.objects, members)
+	counted.of = of.String()
+	c.mu.Lock()
+	comp.safety = counted
+	c.mu.Unlock()
+	return counted
+}
+
+// Sample notes in the hub's history what the network looks like now. Run
+// calls it every sampleEvery. It is a tick like the scheduler's: Close
+// waits for one that is being made.
+func (c *Collector) Sample() {
+	c.tick.Lock()
+	defer c.tick.Unlock()
+	st := c.Status()
+	p := pageData(st)
+	s := sample{at: st.GeneratedAt, verdict: p.Verdict, free: p.FreeSum, total: p.TotalSum, dataBytes: p.Data,
+		revision: st.ManifestRevision, version: st.HubVersion, deadAfter: defaultDeadAfter}
+	if g := st.Grid; g != nil {
+		s.objects, s.bytes, s.due, s.unreadable = g.Objects-g.Tombstoned, g.Bytes, g.Repair+g.RepairRunning+g.BeyondRepair, g.Unreadable
+	}
+	for _, d := range st.Devices {
+		if d.Name == "" {
+			continue // only the storage devices the manifest lists have days
+		}
+		key, err := identity.ParseKey(d.Device)
+		if err != nil {
+			continue
+		}
+		sd := sampleDevice{device: key, name: d.Name, state: d.State, version: d.Version}
+		if d.LastSeen != nil {
+			sd.lastSeen = *d.LastSeen
+		}
+		s.devices = append(s.devices, sd)
+	}
+	if err := c.hist.record(s); err != nil {
+		c.log.Warn("history not kept", "err", err)
+	}
 }
 
 func (c *Collector) headers(w http.ResponseWriter) {
@@ -1056,78 +1281,6 @@ func (c *Collector) Serve(ctx context.Context, addr string) (net.Addr, func(), e
 	}()
 	c.log.Info("status page up", "addr", ln.Addr())
 	return ln.Addr(), stop, nil
-}
-
-type page struct {
-	Status
-	// Online and Storage count the storage devices, with or without the
-	// client role: a laptop that is closed says nothing about the network.
-	Online   int
-	Storage  int
-	Groups   []group
-	Active   int
-	FreeSum  uint64
-	TotalSum uint64
-	// Verdict is the page's first line: ok when everything stored is fully
-	// placed and no storage device that was seen is away, warn when repair
-	// is due or running or a storage device is away (a client that is away
-	// is a closed laptop), bad when an object is unreadable,
-	// beyond repair or in conflict; "" before the hub tracks placement.
-	Verdict string
-}
-
-func pageData(st Status) page {
-	p := page{Status: st}
-	if g := st.Grid; g != nil {
-		p.Verdict = "ok"
-		if g.UnderPlaced > 0 || g.Repair > 0 || g.RepairRunning > 0 || g.RepairBlocked > 0 {
-			p.Verdict = "warn"
-		}
-		for _, d := range st.Devices {
-			if stores(d) && (d.State == "recent" || d.State == "down") {
-				p.Verdict = "warn"
-			}
-		}
-		if g.Unreadable > 0 || g.BeyondRepair > 0 || g.Conflicts > 0 {
-			p.Verdict = "bad"
-		}
-	}
-	servers, clients := group{Title: "Storage devices", Storage: true}, group{Title: "Client devices"}
-	for _, d := range st.Devices {
-		g := &clients
-		if stores(d) {
-			g = &servers
-		}
-		g.Devices = append(g.Devices, d)
-		if d.State == "online" {
-			g.Online++
-		}
-		if d.FreeBytes != nil && d.State != "dead" && d.State != "never" {
-			p.FreeSum += *d.FreeBytes
-			p.TotalSum += *d.TotalBytes
-		}
-	}
-	p.Online, p.Storage = servers.Online, len(servers.Devices)
-	for _, g := range []group{servers, clients} {
-		if len(g.Devices) > 0 {
-			p.Groups = append(p.Groups, g)
-		}
-	}
-	for _, m := range st.Members {
-		if m.Status == "active" || m.Status == "" {
-			p.Active++
-		}
-	}
-	return p
-}
-
-// group is one table of devices on the page: the storage devices, which
-// have the columns about their store, or the devices that are clients only.
-type group struct {
-	Title   string
-	Storage bool
-	Online  int
-	Devices []Device
 }
 
 // stores says whether a device belongs with the storage devices: the
@@ -1236,7 +1389,7 @@ func dur(secs uint64) string {
 	case d >= time.Minute:
 		return fmt.Sprintf("%d min", int(d.Minutes()))
 	}
-	return strings.TrimSuffix(d.String(), "0s")
+	return fmt.Sprintf("%d s", int(d.Seconds()))
 }
 
 // gaps writes port differences the way the page shows them: "+1 +1 -3".

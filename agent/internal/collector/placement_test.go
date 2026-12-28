@@ -141,7 +141,9 @@ func TestPlacementRules(t *testing.T) {
 	rec := httptest.NewRecorder()
 	w.c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	page := rec.Body.String()
-	for _, want := range []string{"6 objects", "under-placed", "unreadable", "objects due", "beyond repair", "checked since"} {
+	// Six objects are known and one of them is deleted: the page counts
+	// what is stored and says the deleted one apart.
+	for _, want := range []string{"5 objects", "<dt>deleted</dt><dd>1 object", "under-placed", "unreadable", "objects due", "beyond repair", "checked since"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("page lacks %q:\n%s", want, page)
 		}

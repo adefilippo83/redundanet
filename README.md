@@ -83,7 +83,7 @@ Sets, schedule, excludes, skipped files, restore tests, cleanup and the 30-day w
 
 ## Status page
 
-[https://hub.redundanet.com/](https://hub.redundanet.com/) shows members, devices, grid health, repair, and per member the day of the last backup and the restore-test streak. It never shows an IP address, a path or a storage index. Your own device's view is the local page: `redundanet open`.
+[https://hub.redundanet.com/](https://hub.redundanet.com/) shows how many storage devices the stored objects can lose and still be read, the last 90 days of the network and of each storage device as the hub saw them, members, devices, repair, and per member the day of the last backup and the restore tests of the last weeks. The same numbers are at `/status.json`, the hub's history at `/history.json`, and `/metrics` is for a monitoring system. None of them shows an IP address, a path or a storage index. Your own device's view is the local page: `redundanet open`.
 
 ## Security and privacy
 

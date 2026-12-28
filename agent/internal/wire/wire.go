@@ -194,6 +194,20 @@ type CensusStorage struct {
 	// share awaits its first check.
 	Verified time.Time `cbor:"verified" json:"verified"`
 	Floor    uint64    `cbor:"floor,omitempty" json:"floor,omitempty"` // free bytes below which the node refuses writes
+	// Checked is how much of what the node holds it read back lately. A
+	// node that does not say it sends none, which is not the same as a
+	// node that checked nothing: a hub reads the heartbeat leniently, so
+	// one that does not know the field leaves it out.
+	Checked *CensusChecked `cbor:"checked,omitempty" json:"checked,omitempty"`
+}
+
+// CensusChecked is, of a node's complete shares, how many had their last
+// integrity check within Days days. The node reads every share back about
+// once a month, so most of what it holds is in it, and what is not is
+// what the node is behind with.
+type CensusChecked struct {
+	Shares uint64 `cbor:"shares" json:"shares"`
+	Days   uint32 `cbor:"days" json:"days"`
 }
 
 // ShareCensus is a storage node's share census since a generation, in

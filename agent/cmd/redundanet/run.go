@@ -416,7 +416,8 @@ func runHub(args []string) error {
 	start := func() (*bundle, error) {
 		bctx, cancel := context.WithCancel(ctx)
 		col, err := collector.New(collector.Config{Device: rc.device, Signer: hubKey, Manifest: rc.current, Path: filepath.Join(rc.dataDir, "census.json"),
-			Placement: filepath.Join(rc.dataDir, "placement.sqlite"), Started: rc.started, Version: version.Version, Log: rc.log,
+			Placement: filepath.Join(rc.dataDir, "placement.sqlite"),
+			History:   filepath.Join(rc.dataDir, "history.sqlite"), Started: rc.started, Version: version.Version, Log: rc.log,
 			Pair: pairRelay, Revocations: revocations, Day: *trialDay})
 		if err != nil {
 			cancel()
@@ -1249,6 +1250,9 @@ func runAgent(args []string) error {
 				}
 				if t, err := st.VerifiedSince(); err == nil {
 					cs.Storage.Verified = t
+				}
+				if n, err := st.Checked(); err == nil {
+					cs.Storage.Checked = &wire.CensusChecked{Shares: uint64(n), Days: store.CheckedDays}
 				}
 			}
 		}
