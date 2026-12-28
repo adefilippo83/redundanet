@@ -139,7 +139,7 @@ svg { display: block }
     <p class="big">{{.Margin}}</p><p class="muted">{{.MarginOf}}</p>{{with .MarginRest}}<p class="muted">{{.}}</p>{{end}}
   </div>{{end}}
   <div class="tile"><h2>Storage devices</h2>
-    <p class="big">{{.Online}} of {{.Storage}}</p><p class="muted">online{{with .Hist.Up}} · {{.}} of the time over 30 days{{end}}</p>{{.Hist.OnlineFig}}
+    <p class="big">{{.Online}} of {{.Storage}}</p><p class="muted">online{{with .Hist.UpNote}} · {{.}}{{end}}</p>{{.Hist.OnlineFig}}
   </div>
   <div class="tile"><h2>Storage free</h2>
     {{if .TotalSum}}<p class="big">{{size .FreeSum}} of {{size .TotalSum}}</p><p class="muted">{{if .Hist.Room}}{{.Hist.Room}}{{else}}on the storage devices reporting{{end}}</p>{{.Hist.SpaceFig}}{{else}}<p class="big muted">no storage device reporting</p>{{end}}
@@ -192,7 +192,7 @@ svg { display: block }
   <td>{{if .Manifest}}{{.Manifest}}{{end}}</td>
   <td>{{if .Verified}}{{.Verified}}{{else if .Shares}}<span class="muted">not all yet</span>{{end}}</td>
   <td>{{template "reach" .}}</td>
-  <td>{{if or .RelayIn .RelayOut}}{{size .RelayIn}} in, {{size .RelayOut}} out{{end}}</td>
+  <td>{{if or .RelayIn .RelayOut}}{{size .RelayIn}} in<small>{{size .RelayOut}} out</small>{{end}}</td>
   <td>{{.Update}}</td>
 </tr>{{end}}</tbody>
 </table></div></details>
@@ -207,9 +207,9 @@ svg { display: block }
   <td>{{.OS}}</td>
   <td>{{if .Uptime}}{{dur .Uptime}}{{end}}</td>
   <td>{{if .Manifest}}{{.Manifest}}{{end}}</td>
-  <td>{{if or .Direct .Relayed}}{{.Direct}} direct, {{.Relayed}} relayed{{end}}</td>
+  <td>{{if or .Direct .Relayed}}{{.Direct}} direct<small>{{.Relayed}} relayed</small>{{end}}</td>
   <td>{{template "reach" .}}</td>
-  <td>{{if or .RelayIn .RelayOut}}{{size .RelayIn}} in, {{size .RelayOut}} out{{end}}</td>
+  <td>{{if or .RelayIn .RelayOut}}{{size .RelayIn}} in<small>{{size .RelayOut}} out</small>{{end}}</td>
   <td>{{.Update}}</td>
 </tr>{{end}}</tbody>
 </table></div>{{end}}
@@ -245,4 +245,4 @@ svg { display: block }
 </body>
 </html>
 {{define "state"}}{{if eq .State "online"}}<span class="ok">online</span> <span class="muted">{{.Carrier}}</span>{{else if eq .State "recent"}}<span class="warn">reconnecting</span>{{else if eq .State "down"}}<span class="bad">down</span>{{else if eq .State "dead"}}<span class="bad">dead</span>{{else}}<span class="muted">never seen</span>{{end}}{{end}}
-{{define "reach"}}{{if eq .Reach "open"}}<span class="ok">open</span>{{else if eq .Reach "easy"}}<span class="ok">easy</span>{{else if eq .Reach "predictable"}}<span class="warn">predictable</span>{{else if eq .Reach "hard"}}<span class="bad">hard</span>{{end}}{{if .IPv6}} <span class="muted">IPv6</span>{{end}}{{if .Router}} <span class="muted" title="who holds the device's public address: its own router (public), something beyond it (carrier), or the router did not say (silent)">{{.Router}}</span>{{end}}{{if .PortGaps}} <span class="muted" title="differences between the public ports the router gave to sockets opened one after the other{{if .PortKept}}; each kept its own port number{{end}}">{{gaps .PortGaps}}</span>{{end}}{{if .PortBand}} <span class="muted" title="how wide the band of public ports the device was seen at is">band {{.PortBand}}</span>{{end}}{{if .PortPooled}} <span class="muted" title="sockets opened together got more than one public address">pooled</span>{{end}}{{if .PCP}} <span class="muted" title="something upstream answers the port control protocol">PCP</span>{{end}}{{end}}
+{{define "reach"}}{{if eq .Reach "open"}}<span class="ok">open</span>{{else if eq .Reach "easy"}}<span class="ok">easy</span>{{else if eq .Reach "predictable"}}<span class="warn">predictable</span>{{else if eq .Reach "hard"}}<span class="bad">hard</span>{{end}}{{if or .IPv6 .Router .PortGaps .PortBand .PortPooled .PCP}}<small>{{if .IPv6}} <span class="muted">IPv6</span>{{end}}{{if .Router}} <span class="muted" title="who holds the device's public address: its own router (public), something beyond it (carrier), or the router did not say (silent)">{{.Router}}</span>{{end}}{{if .PortGaps}} <span class="muted" title="differences between the public ports the router gave to sockets opened one after the other{{if .PortKept}}; each kept its own port number{{end}}">{{gaps .PortGaps}}</span>{{end}}{{if .PortBand}} <span class="muted" title="how wide the band of public ports the device was seen at is">band {{.PortBand}}</span>{{end}}{{if .PortPooled}} <span class="muted" title="sockets opened together got more than one public address">pooled</span>{{end}}{{if .PCP}} <span class="muted" title="something upstream answers the port control protocol">PCP</span>{{end}}</small>{{end}}{{end}}

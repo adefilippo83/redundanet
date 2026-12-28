@@ -156,7 +156,7 @@ func metrics(st Status) []byte {
 	device("redundanet_device_shares_bytes", "Bytes of the complete shares the storage device holds.", func(d Device) (float64, bool) {
 		return float64(d.Stored), d.FreeBytes != nil
 	})
-	device("redundanet_device_checked_shares", "Complete shares the storage device read back and checked in its last 30 days.", func(d Device) (float64, bool) {
+	device("redundanet_device_checked_shares", "Complete shares the storage device read back and checked within the days it counts over (checked_days in status.json).", func(d Device) (float64, bool) {
 		if d.Checked == nil {
 			return 0, false
 		}

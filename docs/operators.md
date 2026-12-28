@@ -165,7 +165,7 @@ At its top the page says how many storage devices the stored objects can lose an
 
 The hub remembers what it sees. Every five minutes it notes which storage devices are online and what is stored, in `history.sqlite` in its data directory, and the page draws the last 90 days from it: a strip of days for the network, where a day is marked when the hub found something to repair or something unreadable in it, a strip for each storage device with the share of the time the hub found it online, the shares stored day by day, and a list of what happened (a storage device that was away and for how long, a new manifest revision, a new version of the hub, repair that began and ended). A day on which the hub did not run has no record and counts against no device. The record is this hub's own: with several hubs each keeps one of what it heard itself, and each page links to the others'. `history.json` has the record for a program, and `metrics` has the page's current numbers in the text format Prometheus reads.
 
-In the storage table, "read back" is how many of its shares a device read back and checked in its last 30 days. A device that does not say shows the day since which all of them were checked.
+In the storage table, "read back" is how many of its shares a device read back and checked in its last 40 days. A node reads every share back about once a month, so one that keeps up shows all of them, and one that shows less is behind. A device that does not say shows the day since which all of them were checked.
 
 ## Changing k-of-n
 
