@@ -432,3 +432,36 @@ func TestTheHistoryAndTheMetricsHoldWhatTheListSays(t *testing.T) {
 		}
 	}
 }
+
+// A hub that began its record yesterday draws ninety days in a few
+// elements: the days without a record that follow each other are one
+// mark, and a day that was not full keeps a mark of its own.
+func TestDaysWithoutARecordAreOneMark(t *testing.T) {
+	day := func(i int) time.Time { return time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC).AddDate(0, 0, i) }
+	var days []stripDay
+	for i := 0; i < 90; i++ {
+		switch {
+		case i == 40:
+			days = append(days, deviceDay(day(i), DeviceDay{Seen: 100, Samples: 288}, true))
+		case i >= 88:
+			days = append(days, deviceDay(day(i), DeviceDay{Seen: 288, Samples: 288}, true))
+		default:
+			days = append(days, deviceDay(day(i), DeviceDay{}, false))
+		}
+	}
+	svg := string(strip(days, 4, 2, 30, "the last 90 days"))
+	if n := strings.Count(svg, "<rect"); n != 6 {
+		t.Fatalf("%d rectangles for two runs without a record and one day away, want 6: %s", n, svg)
+	}
+	for _, want := range []string{"<title>30 Sep to 8 Nov: no record</title>", "<title>10 Nov to 26 Dec: no record</title>", "<title>9 Nov: away for about ",
+		`<rect class="m-none" x="0" y="28" width="238" height="2">`, `<rect class="m-none" x="246" y="28" width="280" height="2">`} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("the strip lacks %q: %s", want, svg)
+		}
+	}
+	// One day without a record between two with one is named by itself.
+	one := string(strip([]stripDay{deviceDay(day(0), DeviceDay{Seen: 1, Samples: 1}, true), deviceDay(day(1), DeviceDay{}, false), deviceDay(day(2), DeviceDay{Seen: 1, Samples: 1}, true)}, 4, 2, 30, ""))
+	if !strings.Contains(one, "<title>1 Oct: no record</title>") || strings.Count(one, "<rect") != 2 {
+		t.Fatalf("one day without a record: %s", one)
+	}
+}

@@ -74,6 +74,7 @@ type histView struct {
 	Strip     template.HTML // the network day by day
 	StripNote string
 	Up        string        // how much of the last 30 days the storage devices were on
+	UpNote    string        // the same in the tile's words, with how many days it is of
 	OnlineFig template.HTML // storage devices online, a day a point
 	SpaceFig  template.HTML // space used
 	Room      string        // how long the free space lasts at the pace of the last 30 days
@@ -461,27 +462,41 @@ func netDay(day time.Time, d NetDay, ok bool) stripDay {
 
 // strip draws days as bars of width w with gap between them, h high. The
 // full days are one dashed line, and only a day that was not full is a
-// mark of its own: ninety days are a few elements.
+// mark of its own: ninety days are a few elements. Days without a record
+// that follow each other are one mark however many they are: a hub in
+// its first months has a strip of ninety days and a record of few.
 func strip(days []stripDay, w, gap, h int, label string) template.HTML {
 	total := len(days)*(w+gap) - gap
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg class="strip" viewBox="0 0 %d %d" width="100%%" height="%d" preserveAspectRatio="none" role="img" aria-label="%s">`, total, h, h, template.HTMLEscapeString(label))
 	fmt.Fprintf(&b, `<line class="l-full" x1="0" y1="%g" x2="%d" y2="%g" stroke-width="%d" stroke-dasharray="%d %d"><title>a full day, but for the days marked</title></line>`,
 		float64(h)/2, total, float64(h)/2, h, w, gap)
-	for i, d := range days {
+	for i := 0; i < len(days); i++ {
+		d := days[i]
 		if d.State == "full" {
 			continue
 		}
-		x := i * (w + gap)
-		fmt.Fprintf(&b, `<rect class="m-cover" x="%d" y="0" width="%d" height="%d"/>`, x, w, h)
+		x, width, title := i*(w+gap), w, d.Title
 		y, class := h-2, "m-none"
 		switch d.State {
 		case "part":
 			y, class = h*36/100, "m-part"
 		case "low":
 			y, class = h*68/100, "m-low"
+		default:
+			last := i
+			for last+1 < len(days) && days[last+1].State == d.State {
+				last++
+			}
+			if last > i {
+				from, _, _ := strings.Cut(d.Title, ":")
+				to, rest, _ := strings.Cut(days[last].Title, ":")
+				width, title = (last-i)*(w+gap)+w, from+" to "+to+":"+rest
+				i = last
+			}
 		}
-		fmt.Fprintf(&b, `<rect class="%s" x="%d" y="%d" width="%d" height="%d"><title>%s</title></rect>`, class, x, y, w, h-y, template.HTMLEscapeString(d.Title))
+		fmt.Fprintf(&b, `<rect class="m-cover" x="%d" y="0" width="%d" height="%d"/>`, x, width, h)
+		fmt.Fprintf(&b, `<rect class="%s" x="%d" y="%d" width="%d" height="%d"><title>%s</title></rect>`, class, x, y, width, h-y, template.HTMLEscapeString(title))
 	}
 	b.WriteString(`</svg>`)
 	return template.HTML(b.String())
@@ -672,6 +687,14 @@ func historyView(st Status, h History, free uint64) histView {
 		}
 	}
 	v.Up = percent(seen, samples)
+	if v.Up != "" {
+		// A record younger than thirty days says how many days it has.
+		if n := len(online); n >= 30 {
+			v.UpNote = v.Up + " of the time over 30 days"
+		} else {
+			v.UpNote = fmt.Sprintf("%s of the time over %d %s on record", v.Up, n, plural(n, "day"))
+		}
+	}
 	if len(online) >= 2 {
 		v.OnlineFig = spark(online, min(top-2, floor(online)), top+0.2, fmt.Sprintf("Storage devices online over the last %d days on record", len(online)))
 	}

@@ -54,7 +54,7 @@ Every minute the RedundaNet 3 agent sends each hub a heartbeat with:
   the manifest revision in force;
 - for a storage server: free and total bytes of the contributed disk, its
   state, the number and bytes of shares held, the date of the last integrity
-  check, how many of the shares were read back and checked in the last 30
+  check, how many of the shares were read back and checked in the last 40
   days, and the write floor;
 - which other devices it currently reaches, by device key, and whether
   directly or through a relay;
@@ -122,7 +122,7 @@ device the page and `status.json` show: the device name from the manifest, the d
 member name, online state, how it connects and since when, when it was last
 seen, software version, operating system and architecture, uptime, manifest
 revision, free and total bytes, storage state, number of shares and bytes
-stored, how many of those shares it read back and checked in its last 30
+stored, how many of those shares it read back and checked in its last 40
 days, how many peers it reaches directly or through a relay, how reachable
 its router leaves it for a direct connection (one word, with whether it has
 public IPv6), who holds its public address (its own router, something beyond

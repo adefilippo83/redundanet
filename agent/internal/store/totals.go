@@ -180,9 +180,13 @@ func (s *Store) Totals() (shares int64, bytes int64, err error) {
 	return n.Int64, b.Int64, err
 }
 
-// CheckedDays is the days Checked counts over: the node reads every share
-// back about once a month, so within them is "this pass".
-const CheckedDays = 30
+// CheckedDays is the days Checked counts over. The node reads every share
+// back once in just under thirty days (storeTick paces it), and a share
+// that is new is read before one that waits its turn: a count over thirty
+// days would fall short on a node that keeps up, by what it restarted and
+// by what it was given lately. Over forty, a node that keeps up has read
+// all of it, and one that shows less is behind.
+const CheckedDays = 40
 
 // checkedEvery is how often Checked counts again. The count is in every
 // heartbeat, and a heartbeat that changed is sent again to every hub: a
