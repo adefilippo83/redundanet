@@ -13,6 +13,7 @@
   --accent: #4338ca; --btn: #4f46e5; --btn-fg: #ffffff;
   --ok: #15803d; --warn: #92400e; --bad: #b91c1c;
   --ok-bg: #dcfce7; --warn-bg: #fef3c7; --bad-bg: #fee2e2;
+  --series: #4f46e5; --m-ok: #16a34a; --m-warn: #d97706; --m-bad: #dc2626;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
@@ -21,14 +22,16 @@
     --accent: #a5b4fc;
     --ok: #4ade80; --warn: #fbbf24; --bad: #fca5a5;
     --ok-bg: #12351f; --warn-bg: #3a2c0b; --bad-bg: #451a1a;
+    --series: #818cf8; --m-ok: #4ade80; --m-warn: #fbbf24; --m-bad: #f87171;
   }
 }
 * { box-sizing: border-box }
 html { -webkit-text-size-adjust: 100% }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif }
-h1, h2, p, dl, dd { margin: 0; padding: 0 }
+h1, h2, h3, p, dl, dd, ol { margin: 0; padding: 0 }
 h1 { font-size: 26px; line-height: 1.2; font-weight: 700; text-wrap: balance }
 h2 { font-size: 17px; font-weight: 600 }
+h3 { font-size: 14px; font-weight: 600 }
 a { color: var(--accent) }
 a:hover { color: var(--fg) }
 code { font-family: var(--mono); font-size: 13px }
@@ -43,8 +46,12 @@ code { font-family: var(--mono); font-size: 13px }
 main { display: flex; flex-direction: column; gap: 20px; padding: 24px; max-width: 1240px; margin: 0 auto }
 .card, .tile, .hero { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px }
 .card { display: flex; flex-direction: column; gap: 14px }
-.hero { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding: 24px }
-.hero div { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px }
+.hero { display: flex; flex-direction: column; gap: 18px; padding: 24px }
+.hero-top { display: flex; flex-wrap: wrap; align-items: center; gap: 20px }
+.hero-text { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px }
+.lead { font-size: 17px }
+.days { display: flex; flex-direction: column; gap: 6px }
+.days p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; font-size: 13px; color: var(--muted) }
 .hero-icon { width: 60px; height: 60px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none; background: var(--sunk); color: var(--muted) }
 .hero-ok .hero-icon { background: var(--ok-bg); color: var(--ok) }
 .hero-warn .hero-icon { background: var(--warn-bg); color: var(--warn) }
@@ -53,8 +60,13 @@ main { display: flex; flex-direction: column; gap: 20px; padding: 24px; max-widt
 .tile { display: flex; flex-direction: column; gap: 6px }
 .tile h2 { font-size: 14px; font-weight: 500; color: var(--muted) }
 .card h2 .muted { font-size: 14px; font-weight: 400; margin-left: 6px }
-.tile .muted { font-size: 14px }
+.tile .muted, .level .muted { font-size: 14px }
 .big { font-size: 24px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px }
+.levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px }
+.level { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px }
+.level-ok { border-left-color: var(--m-ok) } .level-warn { border-left-color: var(--m-warn) } .level-bad { border-left-color: var(--m-bad) }
+.level-none .big { color: var(--muted); font-weight: 600 }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px }
 .facts .full { grid-column: 1 / -1 }
 .facts dt { font-size: 13px; color: var(--muted) }
@@ -64,12 +76,41 @@ progress { display: block; width: 100%; max-width: 320px; height: 8px; margin: 6
 progress::-webkit-progress-bar { background: var(--sunk); border-radius: 999px }
 progress::-webkit-progress-value { background: #6366f1; border-radius: 999px }
 progress::-moz-progress-bar { background: #6366f1; border-radius: 999px }
+td progress { width: 130px; margin: 4px 0 0 }
 .wrap { overflow-x: auto }
 table { width: 100%; border-collapse: collapse; font-size: 14px }
 th, td { text-align: left; padding: 8px; border-top: 1px solid var(--line); vertical-align: top; white-space: nowrap }
 thead th { border-top: 0; color: var(--muted); font-weight: 500; font-size: 13px }
 td:first-child { font-weight: 600 }
 td:first-child code { font-weight: 400 }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums }
+td.days90 { min-width: 240px; width: 34% }
+td small { display: block; font-size: 13px; color: var(--muted) }
+details summary { cursor: pointer; color: var(--accent); font-size: 14px; width: fit-content }
+details[open] summary { margin-bottom: 10px }
+/* The drawings: the days of a device or of the network, a day a bar, and
+   the lines. A color is always beside a height, a label or a title. */
+svg { display: block }
+.strip { border-radius: 3px }
+.l-full { stroke: var(--m-ok) } .m-cover { fill: var(--card) }
+.m-part { fill: var(--m-warn) } .m-low { fill: var(--m-bad) } .m-none { fill: var(--line) }
+.spark { width: 100%; max-width: 220px; height: 40px }
+.chart { width: 100%; max-width: 660px; height: auto }
+.series { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round }
+.dot { fill: var(--series); stroke: var(--card); stroke-width: 2 }
+.wash { fill: var(--series); opacity: .1 }
+.grid { stroke: var(--line) } .base { stroke: var(--muted) }
+.axis { fill: var(--muted); font-size: 12px } .end { fill: var(--fg); font-size: 13px; font-weight: 600 }
+.hit { fill: var(--fg); opacity: 0 } .hit:hover { opacity: .07 }
+.d-on { fill: var(--m-ok) } .d-off { fill: var(--sunk); stroke: var(--line) }
+.key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted) }
+.key span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--line) }
+.key .k-ok::before { background: var(--m-ok) } .key .k-warn::before { background: var(--m-warn); height: 7px } .key .k-bad::before { background: var(--m-bad); height: 4px }
+.events { list-style: none; display: flex; flex-direction: column }
+.events li { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 8px 0; border-top: 1px solid var(--line) }
+.events li:first-child { border-top: 0; padding-top: 0 }
+.events time { flex: 0 0 150px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; padding-top: 2px }
+.events span { flex: 1 1 320px; min-width: 0 }
 :focus-visible { outline: 2px solid #818cf8; outline-offset: 2px }
 @media (max-width: 520px) { .top, main { padding-left: 16px; padding-right: 16px } }
 </style>
@@ -80,63 +121,128 @@ td:first-child code { font-weight: 400 }
 </header>
 <main>
 <section class="hero hero-{{.Verdict}}">
+  <div class="hero-top">
   <span class="hero-icon" aria-hidden="true">{{if eq .Verdict "ok"}}<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{else if .Verdict}}<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v6"/><path d="M12 17h.01"/></svg>{{else}}<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M7 12h10"/></svg>{{end}}</span>
-  <div>
+  <div class="hero-text">
     <h1>{{if eq .Verdict "ok"}}Everything stored is fully placed{{else if eq .Verdict "warn"}}The network is repairing or waiting for a storage device{{else if eq .Verdict "bad"}}Some stored objects need attention{{else}}Network status{{end}}</h1>
-    <p class="muted">hub <code>{{short .Hub}}</code>{{if .HubVersion}} · version {{.HubVersion}}{{end}} · up {{.HubUptime}} · manifest revision {{.ManifestRevision}}</p>
+    {{with .Summary}}<p class="lead">{{.}}</p>{{end}}
+    <p class="muted">hub {{with .HubName}}{{.}} {{end}}<code>{{short .Hub}}</code>{{if .HubVersion}} · version {{.HubVersion}}{{end}} · up {{.Up}} · manifest revision {{.ManifestRevision}}</p>
   </div>
+  </div>
+  {{if .Hist.Strip}}<div class="days">{{.Hist.Strip}}
+    <p><span>Last 90 days, as this hub saw them · {{.Hist.StripNote}}</span><span class="key"><span class="k-ok">fully placed</span><span class="k-warn">repairing or waiting</span><span class="k-bad">needed attention</span><span>no record</span></span></p>
+  </div>{{end}}
 </section>
 
 <section class="tiles">
+  {{if .Margin}}<div class="tile"><h2>Objects can lose</h2>
+    <p class="big">{{.Margin}}</p><p class="muted">{{.MarginOf}}</p>{{with .MarginRest}}<p class="muted">{{.}}</p>{{end}}
+  </div>{{end}}
   <div class="tile"><h2>Storage devices</h2>
-    <p class="big">{{.Online}} of {{.Storage}}</p><p class="muted">online</p>
+    <p class="big">{{.Online}} of {{.Storage}}</p><p class="muted">online{{with .Hist.Up}} · {{.}} of the time over 30 days{{end}}</p>{{.Hist.OnlineFig}}
   </div>
   <div class="tile"><h2>Storage free</h2>
-    {{if .TotalSum}}<p class="big">{{size .FreeSum}} of {{size .TotalSum}}</p><p class="muted">on the storage devices reporting</p>{{else}}<p class="big muted">no storage device reporting</p>{{end}}
+    {{if .TotalSum}}<p class="big">{{size .FreeSum}} of {{size .TotalSum}}</p><p class="muted">{{if .Hist.Room}}{{.Hist.Room}}{{else}}on the storage devices reporting{{end}}</p>{{.Hist.SpaceFig}}{{else}}<p class="big muted">no storage device reporting</p>{{end}}
   </div>
-  <div class="tile"><h2>Members</h2>
-    <p class="big">{{.Active}} of {{len .Members}}</p><p class="muted">active · manifest revision {{.ManifestRevision}}</p>
+  <div class="tile"><h2>Backups</h2>
+    <p class="big">{{.Fresh}} of {{.WithData}}</p><p class="muted">{{plural .WithData "member"}} with data backed up since yesterday</p><p class="muted">{{.Tested}} with a restore test passed this week</p>
   </div>
 </section>
 
-{{with .Grid}}<section class="card"><h2>Objects</h2><dl class="facts">
-  <div><dt>stored</dt><dd>{{if .Objects}}{{.Objects}} {{plural .Objects "object"}}, {{size .Bytes}} of shares on {{.Servers}} {{plural .Servers "server"}}{{else}}<span class="muted">none yet</span>{{end}}</dd></div>
-  <div><dt>placement</dt><dd>{{if not .Objects}}<span class="muted">nothing to place</span>{{else if .UnderPlaced}}<span class="warn">{{.UnderPlaced}} under-placed</span>{{if .Unreadable}}, <span class="bad">{{.Unreadable}} unreadable</span>{{end}}{{else}}<span class="ok">all {{.Placed}} fully placed</span>{{end}}</dd></div>
-  <div><dt>copies</dt><dd>{{range $k, $v := .Copies}}{{$v}} with {{$k}} · {{end}}{{if .Surplus}}{{.Surplus}} with surplus{{end}}</dd></div>
+{{with .Grid}}<section class="card"><h2>How safe the data is</h2>
+{{if $.Spare}}<div class="levels">{{range $.Spare}}<div class="level level-{{.Tone}}"><p class="muted">{{.Label}}</p><p class="big">{{num .Objects}}</p><p class="muted">{{.Note}}</p></div>{{end}}</div>{{end}}
+{{if .Without}}<h3>If every storage device of one member were lost at once</h3>
+<div class="wrap"><table>
+<thead><tr><th>member</th><th class="num">storage devices</th><th class="num">objects with a share there</th><th class="num">left with no device to lose</th><th class="num">could not be read</th></tr></thead>
+<tbody>{{range .Without}}<tr><td>{{.Member}}</td><td class="num">{{.Devices}}</td><td class="num">{{num .Objects}}</td><td class="num">{{if .NoSpare}}<span class="warn">{{num .NoSpare}}</span>{{else}}none{{end}}</td><td class="num">{{if .Unreadable}}<span class="bad">{{num .Unreadable}}</span>{{else}}<span class="ok">none</span>{{end}}</td></tr>{{end}}</tbody>
+</table></div>{{end}}
+<dl class="facts">
+  <div><dt>stored</dt><dd>{{if $.Live}}{{num $.Live}} {{plural $.Live "object"}}, {{size .Bytes}} of shares on {{.Servers}} {{plural .Servers "server"}}{{else}}<span class="muted">none yet</span>{{end}}</dd></div>
+  <div><dt>placement</dt><dd>{{if not $.Live}}<span class="muted">nothing to place</span>{{else if .UnderPlaced}}<span class="warn">{{num .UnderPlaced}} under-placed</span>{{if .Unreadable}}, <span class="bad">{{num .Unreadable}} unreadable</span>{{end}}{{else}}<span class="ok">all {{num .Placed}} fully placed</span>{{end}}</dd></div>
+  <div><dt title="how many different shares of an object the servers hold">shares of an object</dt><dd>{{$.SharesLine}}</dd></div>
   <div><dt>scheduler</dt><dd>{{if .Scheduler}}{{.Scheduler}}{{else}}<span class="muted">none yet</span>{{end}}</dd></div>
-  <div class="full"><dt>repair</dt><dd>{{if .RepairRunning}}<span class="warn">{{.RepairRunning}} running</span>{{if .Repair}}, {{.Repair}} {{plural .Repair "object"}} due{{end}}{{else if .Repair}}<span class="warn">{{.Repair}} {{plural .Repair "object"}} due</span>{{else if .Quiescing}}{{.Quiescing}} waiting out the quiescence window{{else if not .BeyondRepair}}<span class="muted">nothing to do</span>{{end}}{{if .BeyondRepair}}{{if or .RepairRunning .Repair .Quiescing}} · {{end}}<span class="bad">{{.BeyondRepair}} beyond repair</span>{{end}}{{if .RepairBlocked}} · <span class="bad">{{.RepairBlocked}} blocked{{if .RepairShort}}: {{size .RepairShort}} short above the floors{{end}}</span>{{end}}{{if .RepairDone}} · {{.RepairDone}} repaired in 24 h{{end}}{{if .RepairFailed}} · <span class="warn">{{.RepairFailed}} {{plural .RepairFailed "task"}} failed in 24 h</span>{{end}}{{if .Conflicts}} · <span class="bad">{{.Conflicts}} with servers disagreeing</span>{{end}}{{if .Tombstoned}} · {{.Tombstoned}} deleted{{end}}</dd></div>
+  <div class="full"><dt>repair</dt><dd>{{if .RepairRunning}}<span class="warn">{{.RepairRunning}} running</span>{{if .Repair}}, {{.Repair}} {{plural .Repair "object"}} due{{end}}{{else if .Repair}}<span class="warn">{{.Repair}} {{plural .Repair "object"}} due</span>{{else if .Quiescing}}{{.Quiescing}} waiting out the quiescence window{{else if not .BeyondRepair}}<span class="muted">nothing to do</span>{{end}}{{if .BeyondRepair}}{{if or .RepairRunning .Repair .Quiescing}} · {{end}}<span class="bad">{{.BeyondRepair}} beyond repair</span>{{end}}{{if .RepairBlocked}} · <span class="bad">{{.RepairBlocked}} blocked{{if .RepairShort}}: {{size .RepairShort}} short above the floors{{end}}</span>{{end}}{{if .RepairDone}} · {{.RepairDone}} repaired in 24 h{{end}}{{if .RepairFailed}} · <span class="warn">{{.RepairFailed}} {{plural .RepairFailed "task"}} failed in 24 h</span>{{end}}{{if .Conflicts}} · <span class="bad">{{.Conflicts}} with servers disagreeing</span>{{end}}</dd></div>
+  {{if .Tombstoned}}<div class="full"><dt>deleted</dt><dd>{{num .Tombstoned}} {{plural .Tombstoned "object"}}{{if .TombstonedBytes}} <span class="muted">· {{size .TombstonedBytes}} of their shares are held until the purge</span>{{end}}</dd></div>{{end}}
   {{with .Conversion}}<div class="full"><dt>encoding</dt><dd>{{.From}} to {{.To}} by {{.Deadline}}: {{.Converted}} of {{.Objects}} {{plural .Objects "object"}} converted{{if .OldCopies}}, {{.OldCopies}} old {{if eq .OldCopies 1}}copy{{else}}copies{{end}} awaiting deletion{{end}}{{if .OldBytes}}, {{size .OldBytes}} under the old encoding{{if .Counting}} counting again{{else}} not counted yet{{end}}{{end}}
     <progress value="{{.Converted}}" max="{{.Objects}}">{{pct .Converted .Objects}}%</progress></dd></div>{{end}}
 </dl></section>{{end}}
 
-{{range .Groups}}{{$storage := .Storage}}<section class="card"><h2>{{.Title}} <span class="muted">{{.Online}} of {{len .Devices}} online</span></h2><div class="wrap"><table>
-<thead><tr><th>device</th><th>member</th>{{if $storage}}<th>roles</th>{{end}}<th>state</th><th>seen</th><th>version</th><th>platform</th><th>up</th><th>manifest</th>{{if $storage}}<th>free</th><th>shares</th><th>checked since</th>{{end}}<th>peers</th><th title="how reachable the device found itself for a direct connection, who holds its public address, and how its router hands out ports">reach</th><th>relayed</th><th>update</th></tr></thead>
+{{range .Groups}}<section class="card"><h2>{{.Title}} <span class="muted">{{.Online}} of {{len .Devices}} online</span></h2>
+{{if .Storage}}<div class="wrap"><table>
+<thead><tr><th>device</th><th>state</th><th>last 90 days</th><th>disk</th><th>shares</th><th title="how much of what the device holds it read back from its disk and checked">read back</th><th>paths</th><th>version</th></tr></thead>
+<tbody>{{range .Devices}}{{$row := index $.Rows .Device}}<tr>
+  <td>{{if .Name}}{{.Name}}{{else}}<code>{{short .Device}}</code>{{end}}<small>{{.Member}}</small></td>
+  <td>{{template "state" .}}</td>
+  <td class="days90">{{if $row.Strip}}{{$row.Strip}}<small>online {{$row.Up}} of the time on record</small>{{else}}<span class="muted">no record yet</span>{{end}}</td>
+  <td>{{if .FreeBytes}}{{gb .FreeBytes}} free of {{gb .TotalBytes}}{{if $row.Total}}<progress value="{{$row.Used}}" max="{{$row.Total}}">{{pct $row.Used $row.Total}}% used</progress>{{end}}{{end}}{{if and .Storage (ne .Storage "ok")}} <span class="bad">{{.Storage}}</span>{{end}}</td>
+  <td>{{if .Shares}}{{num .Shares}}<small>{{size .Stored}}</small>{{end}}</td>
+  <td>{{if $row.ReadBack}}{{$row.ReadBack}}<small>in the last {{.CheckedDays}} days</small>{{else if .Verified}}all<small>since {{.Verified}}</small>{{else if .Shares}}<span class="muted">not all yet</span>{{end}}</td>
+  <td>{{if or .Direct .Relayed}}{{.Direct}} direct<small>{{.Relayed}} relayed</small>{{end}}</td>
+  <td>{{.Version}}</td>
+</tr>{{end}}</tbody>
+</table></div>
+<details><summary>Technical details</summary><div class="wrap"><table>
+<thead><tr><th>device</th><th>roles</th><th>seen</th><th>platform</th><th>up</th><th>manifest</th><th>checked since</th><th title="how reachable the device found itself for a direct connection, who holds its public address, and how its router hands out ports">reach</th><th>relayed</th><th>update</th></tr></thead>
 <tbody>{{range .Devices}}<tr>
   <td>{{if .Name}}{{.Name}} <code class="muted">{{short .Device}}</code>{{else}}<code>{{short .Device}}</code>{{end}}</td>
+  <td>{{range $i, $r := .Roles}}{{if $i}} {{end}}{{$r}}{{end}}{{with .RoleNote}} <span class="warn">{{.}}</span>{{end}}</td>
+  <td>{{if eq .State "online"}}since {{since .Since}}{{else}}{{since .LastSeen}}{{end}}</td>
+  <td>{{.OS}}</td>
+  <td>{{if .Uptime}}{{dur .Uptime}}{{end}}</td>
+  <td>{{if .Manifest}}{{.Manifest}}{{end}}</td>
+  <td>{{if .Verified}}{{.Verified}}{{else if .Shares}}<span class="muted">not all yet</span>{{end}}</td>
+  <td>{{template "reach" .}}</td>
+  <td>{{if or .RelayIn .RelayOut}}{{size .RelayIn}} in, {{size .RelayOut}} out{{end}}</td>
+  <td>{{.Update}}</td>
+</tr>{{end}}</tbody>
+</table></div></details>
+{{else}}<div class="wrap"><table>
+<thead><tr><th>device</th><th>member</th><th>state</th><th>seen</th><th>version</th><th>platform</th><th>up</th><th>manifest</th><th>peers</th><th title="how reachable the device found itself for a direct connection, who holds its public address, and how its router hands out ports">reach</th><th>relayed</th><th>update</th></tr></thead>
+<tbody>{{range .Devices}}<tr>
+  <td><code>{{short .Device}}</code></td>
   <td>{{.Member}}</td>
-  {{if $storage}}<td>{{range $i, $r := .Roles}}{{if $i}} {{end}}{{$r}}{{end}}{{with .RoleNote}} <span class="warn">{{.}}</span>{{end}}</td>{{end}}
-  <td>{{if eq .State "online"}}<span class="ok">online</span> <span class="muted">{{.Carrier}}</span>{{else if eq .State "recent"}}<span class="warn">reconnecting</span>{{else if eq .State "down"}}<span class="bad">down</span>{{else if eq .State "dead"}}<span class="bad">dead</span>{{else}}<span class="muted">never seen</span>{{end}}</td>
+  <td>{{template "state" .}}</td>
   <td>{{if eq .State "online"}}since {{since .Since}}{{else}}{{since .LastSeen}}{{end}}</td>
   <td>{{.Version}}</td>
   <td>{{.OS}}</td>
   <td>{{if .Uptime}}{{dur .Uptime}}{{end}}</td>
   <td>{{if .Manifest}}{{.Manifest}}{{end}}</td>
-  {{if $storage}}<td>{{if .FreeBytes}}{{gb .FreeBytes}} of {{gb .TotalBytes}}{{end}}{{if and .Storage (ne .Storage "ok")}} <span class="bad">{{.Storage}}</span>{{end}}</td>
-  <td>{{if .Shares}}{{.Shares}}, {{size .Stored}}{{end}}</td>
-  <td>{{if .Verified}}{{.Verified}}{{else if .Shares}}<span class="muted">not all yet</span>{{end}}</td>{{end}}
   <td>{{if or .Direct .Relayed}}{{.Direct}} direct, {{.Relayed}} relayed{{end}}</td>
-  <td>{{if eq .Reach "open"}}<span class="ok">open</span>{{else if eq .Reach "easy"}}<span class="ok">easy</span>{{else if eq .Reach "predictable"}}<span class="warn">predictable</span>{{else if eq .Reach "hard"}}<span class="bad">hard</span>{{end}}{{if .IPv6}} <span class="muted">IPv6</span>{{end}}{{if .Router}} <span class="muted" title="who holds the device's public address: its own router (public), something beyond it (carrier), or the router did not say (silent)">{{.Router}}</span>{{end}}{{if .PortGaps}} <span class="muted" title="differences between the public ports the router gave to sockets opened one after the other{{if .PortKept}}; each kept its own port number{{end}}">{{gaps .PortGaps}}</span>{{end}}{{if .PortBand}} <span class="muted" title="how wide the band of public ports the device was seen at is">band {{.PortBand}}</span>{{end}}{{if .PortPooled}} <span class="muted" title="sockets opened together got more than one public address">pooled</span>{{end}}{{if .PCP}} <span class="muted" title="something upstream answers the port control protocol">PCP</span>{{end}}</td>
+  <td>{{template "reach" .}}</td>
   <td>{{if or .RelayIn .RelayOut}}{{size .RelayIn}} in, {{size .RelayOut}} out{{end}}</td>
   <td>{{.Update}}</td>
 </tr>{{end}}</tbody>
-</table></div></section>{{end}}
+</table></div>{{end}}
+</section>{{end}}
 
-<section class="card"><h2>Members</h2><div class="wrap"><table>
-<thead><tr><th>member</th><th>status</th><th>contribution</th><th>allocation</th><th>stored</th><th>placement</th><th>last backup</th><th>last verified restore</th><th>devices</th></tr></thead>
-<tbody>{{range .Members}}<tr><td>{{.Name}}</td><td>{{.Status}}</td><td>{{.ContributionGB}} GB</td><td>{{.AllocationGB}} GB</td><td>{{if .Objects}}{{size .StoredData}} of data <span class="muted">({{size .StoredBytes}} of shares)</span> in {{.Objects}} objects{{if .ToConvert}}, <span class="warn">{{.ToConvert}} still to convert</span>{{end}}{{if .OldUndecided}}, <span class="warn">{{.OldUndecided}} under the old encoding</span>{{end}}{{if .OldCopies}}, <span class="muted">{{.OldCopies}} old {{if eq .OldCopies 1}}copy{{else}}copies{{end}} awaiting deletion</span>{{end}}{{else}}<span class="muted">nothing yet</span>{{end}}</td><td>{{if not .Objects}}{{else if .Unreadable}}<span class="bad">{{.Unreadable}} unreadable</span>, {{.UnderPlaced}} under-placed{{else if .UnderPlaced}}<span class="warn">{{.UnderPlaced}} under-placed</span>{{else}}<span class="ok">complete</span>{{end}}</td><td>{{if .LastBackup}}{{.LastBackup}}{{else}}<span class="muted">none</span>{{end}}</td><td>{{if .LastVerified}}{{.LastVerified}}{{if .VerifyStreak}}, {{.VerifyStreak}} week{{if ne .VerifyStreak 1}}s{{end}} in a row{{end}}{{else}}<span class="muted">none</span>{{end}}</td><td>{{.Online}} online of {{.Devices}}</td></tr>{{end}}</tbody>
+<section class="card"><h2>Members <span class="muted">{{.Active}} of {{len .Members}} active</span></h2><div class="wrap"><table>
+<thead><tr><th>member</th><th>gives</th><th>stored, of its allocation</th><th>placement</th><th>last backup</th><th title="the last eight weeks: a week is filled when a restore test passed in it">restore tests</th><th>devices</th></tr></thead>
+<tbody>{{range .Members}}<tr><td>{{.Name}}{{if and .Status (ne .Status "active")}}<small>{{.Status}}</small>{{end}}</td><td>{{.ContributionGB}} GB</td><td>{{if .Objects}}{{size .StoredData}} of data <span class="muted">({{size .StoredBytes}} of shares)</span>{{if .AllocationGB}}<progress value="{{.StoredData}}" max="{{gbytes .AllocationGB}}">{{pct .StoredData (gbytes .AllocationGB)}}%</progress>{{end}}<small>of {{.AllocationGB}} GB · {{num .Objects}} {{plural .Objects "object"}}{{if .ToConvert}}, <span class="warn">{{.ToConvert}} still to convert</span>{{end}}{{if .OldUndecided}}, <span class="warn">{{.OldUndecided}} under the old encoding</span>{{end}}{{if .OldCopies}}, {{.OldCopies}} old {{if eq .OldCopies 1}}copy{{else}}copies{{end}} awaiting deletion{{end}}</small>{{else}}<span class="muted">nothing yet</span>{{if .AllocationGB}}<small>of {{.AllocationGB}} GB</small>{{end}}{{end}}</td><td>{{if not .Objects}}{{else if .Unreadable}}<span class="bad">{{.Unreadable}} unreadable</span>, {{.UnderPlaced}} under-placed{{else if .UnderPlaced}}<span class="warn">{{.UnderPlaced}} under-placed</span>{{else}}<span class="ok">complete</span>{{end}}</td><td>{{if .LastBackup}}{{.LastBackup}}{{else}}<span class="muted">none</span>{{end}}</td><td>{{if .LastVerified}}{{dots .VerifyStreak}}<small>{{.LastVerified}}{{if .VerifyStreak}}, {{.VerifyStreak}} {{plural .VerifyStreak "week"}} in a row{{end}}</small>{{else}}<span class="muted">none</span>{{end}}</td><td>{{.Online}} online of {{.Devices}}</td></tr>{{end}}</tbody>
 </table></div></section>
 
-<p class="meta">Generated {{.GeneratedAt.Format "2006-01-02 15:04:05 MST"}} · <a href="status.json">status.json</a></p>
+<div class="two">
+{{if .Hist.Growth}}<section class="card"><h2>Shares stored <span class="muted">the last 90 days on record</span></h2>
+{{.Hist.Growth}}
+{{if .Data}}<p class="muted">{{size .Data}} of members' data is held as {{with .Grid}}{{size .Bytes}}{{end}} of shares.</p>{{end}}
+</section>{{end}}
+<section class="card"><h2>How the devices reach each other</h2><dl class="facts">
+  <div class="full"><dt>paths between devices, each counted at its own end</dt><dd>{{if or .Direct .Relayed}}{{num .Direct}} direct, {{num .Relayed}} through a hub's relay<progress value="{{.Direct}}" max="{{pathsOf .Direct .Relayed}}">{{pct .Direct (pathsOf .Direct .Relayed)}}% direct</progress>{{else}}<span class="muted">none reported</span>{{end}}</dd></div>
+  {{with .Carriers}}<div><dt>channels to this hub</dt><dd>{{.}}</dd></div>{{end}}
+  {{with .Reach}}<div><dt title="how reachable each device found itself for a direct connection">reach</dt><dd>{{.}}</dd></div>{{end}}
+  {{if .Through}}<div class="full"><dt>carried by this hub's relay for the devices now connected</dt><dd>{{size .Through}}</dd></div>{{end}}
+  {{with .Versions}}<div class="full"><dt>versions</dt><dd>{{.}}</dd></div>{{end}}
+  {{if and .Data (not .Hist.Growth)}}<div class="full"><dt>data and shares</dt><dd>{{size .Data}} of members' data is held as {{with .Grid}}{{size .Bytes}}{{end}} of shares</dd></div>{{end}}
+</dl></section>
+</div>
+
+<section class="card"><h2>What happened <span class="muted">as this hub recorded it</span></h2>
+{{if .Hist.Events}}<ol class="events">{{range .Hist.Events}}<li><time>{{.When}}</time><span>{{.Text}}</span></li>{{end}}</ol>
+{{else}}<p class="muted">Nothing on record yet. This hub notes what it sees every few minutes, from the moment it starts.</p>{{end}}
+</section>
+
+<p class="meta">Generated {{.GeneratedAt.Format "2006-01-02 15:04:05 MST"}}{{if .Hist.Since}} · history since {{.Hist.Since}}{{end}} · <a href="status.json">status.json</a> · <a href="history.json">history.json</a> · <a href="metrics">metrics</a>{{range .Hubs}}{{if .Status}} · the hub <a href="{{.Status}}" rel="noreferrer">{{.Name}}</a> keeps its own{{end}}{{end}}</p>
 </main>
 </body>
 </html>
+{{define "state"}}{{if eq .State "online"}}<span class="ok">online</span> <span class="muted">{{.Carrier}}</span>{{else if eq .State "recent"}}<span class="warn">reconnecting</span>{{else if eq .State "down"}}<span class="bad">down</span>{{else if eq .State "dead"}}<span class="bad">dead</span>{{else}}<span class="muted">never seen</span>{{end}}{{end}}
+{{define "reach"}}{{if eq .Reach "open"}}<span class="ok">open</span>{{else if eq .Reach "easy"}}<span class="ok">easy</span>{{else if eq .Reach "predictable"}}<span class="warn">predictable</span>{{else if eq .Reach "hard"}}<span class="bad">hard</span>{{end}}{{if .IPv6}} <span class="muted">IPv6</span>{{end}}{{if .Router}} <span class="muted" title="who holds the device's public address: its own router (public), something beyond it (carrier), or the router did not say (silent)">{{.Router}}</span>{{end}}{{if .PortGaps}} <span class="muted" title="differences between the public ports the router gave to sockets opened one after the other{{if .PortKept}}; each kept its own port number{{end}}">{{gaps .PortGaps}}</span>{{end}}{{if .PortBand}} <span class="muted" title="how wide the band of public ports the device was seen at is">band {{.PortBand}}</span>{{end}}{{if .PortPooled}} <span class="muted" title="sockets opened together got more than one public address">pooled</span>{{end}}{{if .PCP}} <span class="muted" title="something upstream answers the port control protocol">PCP</span>{{end}}{{end}}

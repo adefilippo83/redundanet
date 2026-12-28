@@ -119,6 +119,18 @@ that chain.
 - **The status page and the diagnostics bundle carry no address, path or
   storage index.** Keep the allowlists in `internal/collector` and
   `internal/diag`.
+- **What a hub remembers and publishes is on a list.** Each hub keeps
+  its own history in a file of its own (`history.sqlite`, the one place
+  `internal/collector` keeps one), which is copied to no other hub. It
+  has days and events of the storage devices the manifest lists and of
+  the network as a whole, and nothing of another device: no day and no
+  event of a laptop. `history.json` and `metrics` hold the fields and
+  labels on the list of
+  `TestTheHistoryAndTheMetricsHoldWhatTheListSays`, which names a device
+  by its manifest name: a new field or label is not published until that
+  list says so. The four answers are made once for every status and sent
+  from memory. The page takes no script and no inline style: what it
+  draws is built in Go and coloured by its style sheet (`TestVerdict`).
 - **Only `internal/head` writes a device's root.** A backup run, a
   conversion and whatever else changes the device's index hand it a change,
   which it makes to the index as the storage servers hold it at that

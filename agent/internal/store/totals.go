@@ -180,6 +180,40 @@ func (s *Store) Totals() (shares int64, bytes int64, err error) {
 	return n.Int64, b.Int64, err
 }
 
+// CheckedDays is the days Checked counts over: the node reads every share
+// back about once a month, so within them is "this pass".
+const CheckedDays = 30
+
+// checkedEvery is how often Checked counts again. The count is in every
+// heartbeat, and a heartbeat that changed is sent again to every hub: a
+// figure that moved with each share read back would send one every ten
+// minutes.
+const checkedEvery = time.Hour
+
+// checkedWithin counts the complete shares checked since a time: a range
+// of the index on the state and the time of the check, and no row of the
+// table.
+const checkedWithin = `SELECT COUNT(*) FROM shares INDEXED BY shares_verified WHERE state = 'complete' AND verified >= ?`
+
+// Checked is how many of the complete shares had their last integrity
+// check within the last CheckedDays days, counted at most once in
+// checkedEvery. The days are days of the clock, whatever day the store
+// counts its waits by.
+func (s *Store) Checked() (int64, error) {
+	s.checkedMu.Lock()
+	defer s.checkedMu.Unlock()
+	now := s.now()
+	if !s.checkedAt.IsZero() && now.Sub(s.checkedAt) >= 0 && now.Sub(s.checkedAt) < checkedEvery {
+		return s.checked, nil
+	}
+	var n int64
+	if err := s.db.QueryRow(checkedWithin, now.Add(-CheckedDays*24*time.Hour).Unix()).Scan(&n); err != nil {
+		return 0, err
+	}
+	s.checked, s.checkedAt = n, now
+	return n, nil
+}
+
 // verifiedSince reads the complete share checked longest ago.
 const verifiedSince = `SELECT verified FROM shares INDEXED BY shares_verified WHERE state = 'complete' ORDER BY verified LIMIT 1`
 

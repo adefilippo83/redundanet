@@ -19,12 +19,13 @@ import (
 func TestPreview(t *testing.T) {
 	spec := os.Getenv("REDUNDANET_STATUS_PREVIEW")
 	if spec == "" {
-		t.Skip("set REDUNDANET_STATUS_PREVIEW=status.json:out.html to render the page from a status")
+		t.Skip("set REDUNDANET_STATUS_PREVIEW=status.json:out.html, or status.json:out.html:history.json, to render the page from a status and a hub's history")
 	}
 	in, out, ok := strings.Cut(spec, ":")
 	if !ok {
-		t.Fatal("REDUNDANET_STATUS_PREVIEW is IN.json:OUT.html")
+		t.Fatal("REDUNDANET_STATUS_PREVIEW is IN.json:OUT.html, with :HISTORY.json after it for a page with its history")
 	}
+	out, past, _ := strings.Cut(out, ":")
 	b, err := os.ReadFile(in)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +38,17 @@ func TestPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	html, err := c.render(st)
+	var hist History
+	if past != "" {
+		hb, err := os.ReadFile(past)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(hb, &hist); err != nil {
+			t.Fatal(err)
+		}
+	}
+	html, err := c.renderWith(st, hist)
 	if err != nil {
 		t.Fatal(err)
 	}
