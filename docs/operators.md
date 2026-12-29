@@ -161,6 +161,12 @@ In the storage table a device is marked when its storage role and the manifest d
 
 In the members table, a member's stored column says the data its objects hold, which is what its allocation counts, and the share bytes the servers hold for it beside that: with 2-of-4, twice the data. Shares under an encoding a transition retires count for nothing in both until the deadline. Sizes on the page are in decimal units (a GB is 10^9 bytes), as disks are sold.
 
+At its top the page says how many storage devices the stored objects can lose and still be read: an object stored 2-of-4 with its four shares on four devices can lose two. It counts devices, so two shares on one device count once, and it counts the devices the placement counts, a dead one not among them. Under it, when at least two members have storage devices, a table says for each of them what the loss of all its storage devices at once would leave: how many objects would have no device left to lose, and how many could not be read.
+
+The hub remembers what it sees. Every five minutes it notes which storage devices are online and what is stored, in `history.sqlite` in its data directory, and the page draws the last 90 days from it: a strip of days for the network, where a day is marked when the hub found something to repair or something unreadable in it, a strip for each storage device with the share of the time the hub found it online, the shares stored day by day, and a list of what happened (a storage device that was away and for how long, a new manifest revision, a new version of the hub, repair that began and ended). A day on which the hub did not run has no record and counts against no device. The record is this hub's own: with several hubs each keeps one of what it heard itself, and each page links to the others'. `history.json` has the record for a program, and `metrics` has the page's current numbers in the text format Prometheus reads.
+
+In the storage table, "read back" is how many of its shares a device read back and checked in its last 40 days. A node reads every share back about once a month, so one that keeps up shows all of them, and one that shows less is behind. A device that does not say shows the day since which all of them were checked.
+
 ## Changing k-of-n
 
 Declare the transition beside the new encoding:
@@ -237,7 +243,7 @@ Releases are the maintainer's: tag `agent/vX.Y.Z`; the workflow builds it and op
 
 The live network has one hub, `hub-hetzner` (relay `hub.redundanet.com:8443`, UDP and TCP), listed under `hubs:` by its device key. With it down there are no new connections, no repair scheduling and no status page; existing direct connections continue. Install, firewall, checks and the hub's self-update are in the hub runbook, [../agent/deploy/hub/README.md](../agent/deploy/hub/README.md). The hub updates itself like a node, with probation on the same ports; a candidate that does not report healthy in time is tried again after 24 hours, twice; after a third failure, or when the candidate exits by itself, it waits for `redundanet3 update retry VERSION`, run as root on the hub.
 
-The hub serves its status page and `status.json` itself at <https://hub.redundanet.com/>, through Caddy on the same host with a certificate it renews on its own; the hub runbook has the setup. It depends on nothing outside its host for that.
+The hub serves its status page, `status.json`, `history.json` and `metrics` itself at <https://hub.redundanet.com/>, through Caddy on the same host with a certificate it renews on its own; the hub runbook has the setup. It depends on nothing outside its host for that.
 
 The network descriptor (name, hubs, operator keys, where the signed manifest is served) is built into every binary, as `Network` in `agent/internal/version/version.go`, so members never see it: every `--network` flag defaults to its name and a device that never joined by hand is seeded from it. It is printed from the manifest:
 

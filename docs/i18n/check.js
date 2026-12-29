@@ -5,7 +5,7 @@ const path = require("path");
 
 const docs = path.join(__dirname, "..");
 const langs = ["it", "es", "fr", "de", "pt", "zh", "ja", "ko", "ru"];
-const skip = /^(talk|redundanet3|linuxday[a-z0-9]*|overcode26|walkthrough)\.html$/;
+const skip = /^(talk|redundanet3|linuxday[a-z0-9]*|overcode26|walkthrough|fosdem27)\.html$/;
 
 function pages(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

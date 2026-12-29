@@ -565,6 +565,18 @@ type Grid struct {
 	RepairBlocked int    `json:"repair_blocked"`      // objects due with no server to place on
 	RepairShort   int64  `json:"repair_short_bytes"`  // bytes the live servers lack above their floors for them
 	Scheduler     string `json:"scheduler,omitempty"` // the hub scheduling repair, as this hub sees it
+	// Spare is the objects not deleted by how many storage devices each
+	// can lose, whichever they are, and still be read: "2" counts the
+	// ones that are read whichever two devices go. An object that cannot
+	// be read now is in Unreadable and in none of these. Without is what
+	// the loss of every storage device of one member would leave, for
+	// each member that has one. Both are filled by the collector
+	// (spare.go).
+	Spare   map[string]int `json:"spare,omitempty"`
+	Without []Without      `json:"without,omitempty"`
+	// TombstonedBytes is the bytes of shares the servers still hold of
+	// deleted objects: what their purge gives back.
+	TombstonedBytes int64 `json:"tombstoned_bytes,omitempty"`
 	// Conversion is the k-of-n change in progress, when the manifest
 	// declares one.
 	Conversion *Conversion `json:"conversion,omitempty"`
@@ -630,6 +642,9 @@ type computed struct {
 	// usage is what every server accounts to each owner under each
 	// encoding, dead or not: bytes, and the objects it holds a share of.
 	usage map[usageKey]usageSum
+	// safety is counted from objects when a status first asks, under the
+	// collector's lock: see Collector.safety.
+	safety *safetyCounts
 }
 
 type usageKey struct {
