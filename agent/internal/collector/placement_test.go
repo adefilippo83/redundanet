@@ -63,7 +63,28 @@ func TestPlacementRules(t *testing.T) {
 		w.c.RecordShares(identity.Peer{Device: dev, Member: alice}, &wire.ShareCensus{Since: 1, Generation: 2, Tombstones: []wire.TombstoneEntry{tombstone(6, alice)}})
 	}
 
+	// A share told a moment ago is one of an object that is arriving: the
+	// short ones are that and nothing else until arriving has passed, in
+	// the grid and in their members' rows.
 	objs, grid := objectsBySI(t, w)
+	if grid.Arriving != 3 || grid.Placed != 2 || grid.UnderPlaced != 0 || grid.Unreadable != 0 || grid.Quiescing != 0 || grid.Repair != 0 ||
+		grid.Surplus != 1 || grid.Tombstoned != 1 || len(grid.Copies) != 1 || grid.Copies["4"] != 2 {
+		t.Fatalf("grid while they arrive: %+v", grid)
+	}
+	for si, want := range map[byte]bool{1: false, 2: true, 3: false, 4: true, 5: true, 6: false} {
+		if objs[si].Arriving != want {
+			t.Fatalf("object %d arriving %v, want %v", si, objs[si].Arriving, want)
+		}
+	}
+	for _, m := range w.c.Status().Members {
+		if m.UnderPlaced != 0 || m.Unreadable != 0 {
+			t.Fatalf("%s while they arrive: %+v", m.Name, m)
+		}
+	}
+	w.advance(arriving)
+	w.heartbeat(falcon)
+	w.heartbeat(spare)
+	objs, grid = objectsBySI(t, w)
 	if o := objs[1]; !o.Placed || len(o.Shares) != 4 || o.Spread != 2 || o.Target != 2 || o.Need != "" || !o.Readable {
 		t.Fatalf("object 1: %+v", o)
 	}
@@ -82,7 +103,7 @@ func TestPlacementRules(t *testing.T) {
 	if o := objs[6]; !o.Tombstoned || o.Need != "" {
 		t.Fatalf("object 6: %+v", o)
 	}
-	if grid.Servers != 2 || grid.Objects != 6 || grid.Placed != 2 || grid.UnderPlaced != 3 || grid.Unreadable != 1 || grid.Surplus != 1 || grid.Tombstoned != 1 || grid.Quiescing != 3 || grid.Repair != 0 {
+	if grid.Servers != 2 || grid.Objects != 6 || grid.Placed != 2 || grid.UnderPlaced != 3 || grid.Unreadable != 1 || grid.Surplus != 1 || grid.Tombstoned != 1 || grid.Quiescing != 3 || grid.Repair != 0 || grid.Arriving != 0 {
 		t.Fatalf("grid: %+v", grid)
 	}
 	if grid.Copies["4"] != 3 || grid.Copies["3"] != 1 || grid.Copies["1"] != 1 {

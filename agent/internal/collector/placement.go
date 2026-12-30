@@ -28,6 +28,15 @@ const (
 	// left alone before it becomes a repair task: a slow first backup is
 	// still sending its shares.
 	quiescence = 24 * time.Hour
+	// arriving is how long after the last change to an object that never
+	// reached its target the object counts as arriving and as nothing
+	// else. A storage server tells a new share within seconds, each on
+	// its own beat, so while a backup runs the table holds objects of
+	// which one share is told, then two: they are neither short of a
+	// share nor unreadable, and the page that counted them so marked a
+	// day for every backup. One that stays short for longer than this is
+	// counted short, as before.
+	arriving = 15 * time.Minute
 )
 
 type placement struct {
@@ -533,6 +542,10 @@ type Object struct {
 	Reached      bool                     // it was fully placed at some point: a loss since is a server's death or a failed check
 	LastChange   time.Time                // when a holder last gained or lost one of its shares
 	Need         string                   // "" (nothing to do), "quiescing" or "repair"
+	// Arriving says that its shares are still coming in: it never had
+	// them all, and one was told less than arriving ago. Such an object
+	// is quiescing, and is in none of the grid's counts of placement.
+	Arriving bool
 }
 
 func (o Object) key() objectKey {
@@ -541,6 +554,11 @@ func (o Object) key() objectKey {
 
 // Grid is the public projection of the placement table: counts, never a
 // storage index or an owner.
+//
+// An object is one of deleted, arriving, placed and under-placed. One
+// whose shares are still coming in (see arriving) is in Arriving and in
+// none of Copies, Placed, UnderPlaced, Unreadable, Surplus, Quiescing and
+// Spare: it is not short of what no server has told yet.
 type Grid struct {
 	Servers     int            `json:"servers"`      // storage servers not dead
 	Objects     int            `json:"objects"`      // with at least one complete share on a server not dead
@@ -548,10 +566,11 @@ type Grid struct {
 	Placed      int            `json:"placed"`       // fully placed
 	UnderPlaced int            `json:"under_placed"` // short of a share number or of spread
 	Unreadable  int            `json:"unreadable"`   // fewer than k shares: lost unless a dead server returns
+	Arriving    int            `json:"arriving"`     // shares still coming in: see below
 	Surplus     int            `json:"surplus"`      // objects with more complete shares than n
 	Conflicts   int            `json:"conflicts"`    // objects whose servers disagree on the descriptor
 	Tombstoned  int            `json:"tombstoned"`   // deleted by their owner, in the 30-day window or purged
-	Quiescing   int            `json:"quiescing"`    // under-placed but younger than the quiescence window
+	Quiescing   int            `json:"quiescing"`    // under-placed, no longer arriving, and younger than the quiescence window
 	Repair      int            `json:"repair"`       // objects a repair task is due for
 	// BeyondRepair counts objects due for repair that no task can rebuild:
 	// fewer than k shares remain. They stay until a dead server returns or
@@ -619,8 +638,8 @@ func encodingOf(k, n int) string { return fmt.Sprintf("%d-of-%d", k, n) }
 //   - the same servers count, and as many;
 //   - the manifest's encoding and its transition are the same, and the
 //     transition's deadline has not passed since;
-//   - no object has grown out of its quiescence window, which is the one
-//     thing the clock alone changes.
+//   - no object has grown out of its quiescence window or stopped
+//     arriving, which are the two things the clock alone changes.
 //
 // What is handed out of a kept computation is the same list of objects,
 // which nobody changes, and a copy of the summary, which the collector
@@ -635,7 +654,7 @@ type computed struct {
 	// counting says the transition's deadline had passed.
 	counting bool
 	at       time.Time // when it was made
-	until    time.Time // the moment the first quiescing object is due; zero when none is
+	until    time.Time // the moment the first quiescing object is due or stops arriving; zero when none is
 
 	objects []Object
 	grid    Grid
@@ -1018,9 +1037,14 @@ func (p *placement) read(q querier, want *computed, now time.Time, alive map[ide
 			o.Need = "repair"
 		default:
 			o.Need = "quiescing"
-			// The clock alone makes it due: what is kept of this
-			// computation stands until the first of them is.
-			if due := o.LastChange.Add(quiescence); until.IsZero() || due.Before(until) {
+			// The clock alone makes it due, and before that makes it
+			// arrive no longer: what is kept of this computation stands
+			// until the first of them does either.
+			due := o.LastChange.Add(quiescence)
+			if o.Arriving = now.Sub(o.LastChange) < arriving; o.Arriving {
+				due = o.LastChange.Add(arriving)
+			}
+			if until.IsZero() || due.Before(until) {
 				until = due
 			}
 		}
@@ -1041,6 +1065,15 @@ func (p *placement) read(q querier, want *computed, now time.Time, alive map[ide
 				c.OldBytes += o.Size * int64(len(o.Shares))
 			}
 		}
+		if o.Conflict {
+			g.Conflicts++
+		}
+		// An object whose shares are still coming in is counted as that
+		// and as nothing else: it is not short of what was never told.
+		if o.Arriving {
+			g.Arriving++
+			continue
+		}
 		g.Copies[fmt.Sprint(len(o.Shares))]++
 		if o.Placed {
 			g.Placed++
@@ -1052,9 +1085,6 @@ func (p *placement) read(q querier, want *computed, now time.Time, alive map[ide
 		}
 		if o.Surplus > 0 {
 			g.Surplus++
-		}
-		if o.Conflict {
-			g.Conflicts++
 		}
 		switch o.Need {
 		case "quiescing":

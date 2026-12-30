@@ -191,6 +191,16 @@ func TestThePageSaysWhatTheObjectsCanLose(t *testing.T) {
 		Tombstones: []wire.TombstoneEntry{tombstone(3, alice)}})
 	w.report(spare, 1, share(1, 1, alice), share(2, 2, alice))
 	w.report(nas, 1, share(1, 2, alice))
+	// Object 2 has no safety to count while its shares are still coming
+	// in: only object 1 is counted until arriving has passed.
+	if g := w.c.Status().Grid; g == nil || g.Arriving != 1 || !reflect.DeepEqual(g.Spare, map[string]int{"1": 1}) ||
+		!reflect.DeepEqual(g.Without, []Without{{Member: "alice", Devices: 2, Objects: 1, Unreadable: 1}, {Member: "bob", Devices: 1, Objects: 1, NoSpare: 1}}) {
+		t.Fatalf("what the objects can lose while one arrives: %+v", g)
+	}
+	w.advance(arriving)
+	for _, dev := range []identity.Key{falcon, spare, nas} {
+		w.heartbeat(dev)
+	}
 	st := w.c.Status()
 	g := st.Grid
 	// Object 1: falcon has two of its four shares, so one device may go.

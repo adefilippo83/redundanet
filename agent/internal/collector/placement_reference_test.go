@@ -207,6 +207,7 @@ func (p *placement) computeReference(now time.Time, alive map[identity.Key]bool,
 			o.Need = "repair"
 		default:
 			o.Need = "quiescing"
+			o.Arriving = now.Sub(o.LastChange) < arriving
 		}
 		objects = append(objects, o)
 		g.Objects++
@@ -225,6 +226,13 @@ func (p *placement) computeReference(now time.Time, alive map[identity.Key]bool,
 				c.OldBytes += o.Size * int64(len(o.Shares))
 			}
 		}
+		if o.Conflict {
+			g.Conflicts++
+		}
+		if o.Arriving {
+			g.Arriving++
+			continue
+		}
 		g.Copies[fmt.Sprint(len(o.Shares))]++
 		if o.Placed {
 			g.Placed++
@@ -236,9 +244,6 @@ func (p *placement) computeReference(now time.Time, alive map[identity.Key]bool,
 		}
 		if o.Surplus > 0 {
 			g.Surplus++
-		}
-		if o.Conflict {
-			g.Conflicts++
 		}
 		switch o.Need {
 		case "quiescing":

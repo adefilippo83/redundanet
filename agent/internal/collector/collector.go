@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/hub"
@@ -104,6 +105,9 @@ type Collector struct {
 	// held they are taken in this order: tick, pass, mu.
 	tick sync.Mutex
 	pass sync.Mutex
+	// stopping says that the hub is about to close its channels: see
+	// Stopping.
+	stopping atomic.Bool
 	// reads, when set, is called while the table is read off the lock,
 	// before the first row is: for the tests.
 	reads func()
@@ -883,7 +887,9 @@ func (c *Collector) Status() Status {
 				oldKept[o.Owner]++
 			}
 		}
-		if o.Tombstoned {
+		// As in the grid: an object whose shares are still coming in is
+		// not short of one.
+		if o.Tombstoned || o.Arriving {
 			continue
 		}
 		if !o.Placed {
@@ -1216,13 +1222,28 @@ func (c *Collector) safety(comp *computed, m *manifest.Manifest) *safetyCounts {
 	return counted
 }
 
+// Stopping says that the hub is about to close its channels, for an update
+// or for good: no sample is noted from then on. A hub looks for an update
+// and takes a sample on timers that began together, so its last sample
+// was made while it closed, and said of every update that every storage
+// device was away.
+func (c *Collector) Stopping() { c.stopping.Store(true) }
+
 // Sample notes in the hub's history what the network looks like now. Run
 // calls it every sampleEvery. It is a tick like the scheduler's: Close
 // waits for one that is being made.
 func (c *Collector) Sample() {
 	c.tick.Lock()
 	defer c.tick.Unlock()
+	if c.stopping.Load() {
+		return
+	}
 	st := c.Status()
+	// A status takes seconds of a large table: one that was made while
+	// the hub closed saw its channels go.
+	if c.stopping.Load() {
+		return
+	}
 	p := pageData(st)
 	s := sample{at: st.GeneratedAt, verdict: p.Verdict, free: p.FreeSum, total: p.TotalSum, dataBytes: p.Data,
 		revision: st.ManifestRevision, version: st.HubVersion, deadAfter: defaultDeadAfter}

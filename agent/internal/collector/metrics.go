@@ -78,15 +78,15 @@ func metrics(st Status) []byte {
 	gauge("redundanet_client_devices_online", "Devices that are clients only and are on a channel to this hub.", float64(clients))
 
 	if g := st.Grid; g != nil {
-		family("redundanet_objects", "gauge", "Objects by state. placed, under_placed and unreadable are of the objects that are not deleted; deleted waits for its purge.")
+		family("redundanet_objects", "gauge", "Objects by state. An object that is not deleted is placed, under_placed or arriving (its shares are still coming in); unreadable is of the under_placed; deleted waits for its purge.")
 		for _, x := range []struct {
 			state string
 			n     int
-		}{{"placed", g.Placed}, {"under_placed", g.UnderPlaced}, {"unreadable", g.Unreadable}, {"deleted", g.Tombstoned}} {
+		}{{"placed", g.Placed}, {"under_placed", g.UnderPlaced}, {"unreadable", g.Unreadable}, {"arriving", g.Arriving}, {"deleted", g.Tombstoned}} {
 			value("redundanet_objects", float64(x.n), "state", x.state)
 		}
 		if len(g.Spare) > 0 {
-			family("redundanet_objects_can_lose", "gauge", "Objects that are not deleted, by how many storage devices each can lose, whichever they are, and still be read.")
+			family("redundanet_objects_can_lose", "gauge", "Objects that are not deleted and not still arriving, by how many storage devices each can lose, whichever they are, and still be read.")
 			for _, k := range sortedKeys(g.Spare) {
 				value("redundanet_objects_can_lose", float64(g.Spare[k]), "devices", k)
 			}

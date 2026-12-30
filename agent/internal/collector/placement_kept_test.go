@@ -76,9 +76,10 @@ func randomTable(t *testing.T, p *placement, seed int64, now time.Time) []identi
 			}
 		}
 		if rng.Intn(8) != 0 {
-			// Changed between a minute and two days ago: within the
-			// quiescence window, at its edge, or out of it.
-			ago := []time.Duration{time.Minute, 23 * time.Hour, quiescence - time.Second, quiescence, quiescence + time.Second, 47 * time.Hour}[rng.Intn(6)]
+			// Changed between a minute and two days ago: still arriving
+			// or at the edge of it, within the quiescence window, at its
+			// edge, or out of it.
+			ago := []time.Duration{time.Minute, arriving - time.Second, arriving, 23 * time.Hour, quiescence - time.Second, quiescence, quiescence + time.Second, 47 * time.Hour}[rng.Intn(8)]
 			exec(`INSERT OR REPLACE INTO objects_owned (owner, si, first_seen, last_change, reached) VALUES (?, ?, ?, ?, ?)`,
 				owner[:], si[:], now.Add(-72*time.Hour).Unix(), now.Add(-ago).Unix(), rng.Intn(3) == 0)
 		}
