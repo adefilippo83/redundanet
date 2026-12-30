@@ -107,4 +107,8 @@ jobs:
           tags=(-t "$image:$VERSION")
           if [ "$LATEST" = yes ]; then tags+=(-t "$image:latest"); fi
           again docker buildx imagetools create "${tags[@]}" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
-          docker buildx imagetools inspect "$image:$VERSION"
+          # The registry now and then answers that it does not have a tag it
+          # has just taken ("not found": the run of 3.0.96, whose image was
+          # there and whole). The look at the tag still ends the step; it is
+          # tried again like the pushes, and changes nothing.
+          again docker buildx imagetools inspect "$image:$VERSION"
