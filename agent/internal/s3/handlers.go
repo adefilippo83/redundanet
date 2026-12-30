@@ -129,6 +129,14 @@ func (g *Gateway) route(w *answer, r *http.Request, sg *signed, name, key string
 		w.op = "no-bucket"
 		return errNoSuchBucket
 	}
+	if b.keeper == nil {
+		// A bucket of this device that has a number is answered while
+		// the device keeps it and has read the roots lately (switch.go).
+		if e := g.may(r.Context(), name); e != nil {
+			w.op = "not-kept"
+			return e
+		}
+	}
 	if key == "" {
 		switch r.Method {
 		case http.MethodHead:

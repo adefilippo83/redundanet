@@ -152,8 +152,20 @@ type ServiceConfig struct {
 	SeatEnded func() bool
 	SeatEnds  func() time.Time
 	SeatAsks  bool
-	Log       *slog.Logger
-	Now       func() time.Time
+	// Standbys, on a seat, is the other devices that may keep its
+	// buckets, as its issuer named them (RFC 0007): the device follows a
+	// bucket to one of them, and to no other. SetStandbys names others
+	// while the agent runs.
+	Standbys []identity.Key
+	// GuardSwitch, when set, says why no bucket of this device is given
+	// a number and why it stands by for none: a tail with the records of
+	// a switch is not kept through a fold by an agent from before.
+	GuardSwitch func() error
+	// Switch is the waits of a device that stands by for a bucket and of
+	// one that follows a bucket to the device that took it.
+	Switch SwitchTimes
+	Log    *slog.Logger
+	Now    func() time.Time
 	// times shortens the waits of the attaching; a test's.
 	times autoTimes
 	// Tune changes the gateway's own settings before it is made; a test's.
@@ -201,6 +213,22 @@ type Service struct {
 	askSeq uint64
 	counts map[string]map[identity.Key]*asked
 
+	// What a device that stands by, or follows a bucket, knows between
+	// two looks (standby.go).
+	swt     SwitchTimes
+	others  atomic.Pointer[[]identity.Key]
+	fmu     sync.Mutex
+	follows map[string]*following
+	// kick wakes the device's looking before its time (went), and kicked
+	// is when it last did.
+	kick   chan struct{}
+	kicked time.Time
+	// waiting is what programs wait for from the device a bucket is
+	// attached to, by bucket: each is ended when the bucket is attached
+	// to another device (during, moved).
+	waiting map[string]map[uint64]context.CancelFunc
+	waitSeq uint64
+
 	// The names given at start (auto.go). The map is not changed after
 	// NewService.
 	auto  map[string]*autoAttach
@@ -209,11 +237,12 @@ type Service struct {
 }
 
 type running struct {
-	g      *Gateway
-	addr   string
-	srv    *http.Server
-	cancel context.CancelFunc
-	done   chan struct{} // the committer ended
+	g       *Gateway
+	addr    string
+	srv     *http.Server
+	cancel  context.CancelFunc
+	done    chan struct{} // the committer ended
+	watched chan struct{} // and the looking of a switch
 }
 
 // NewService reads the device's settings. Nothing listens until Start.
@@ -249,8 +278,11 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{cfg: cfg, log: cfg.Log.With("component", "s3"), base: context.Background(), set: set}
+	s := &Service{cfg: cfg, log: cfg.Log.With("component", "s3"), base: context.Background(), set: set, swt: cfg.Switch.orDefault(), kick: make(chan struct{}, 1)}
 	s.hist.Store(&set.History)
+	if seat {
+		s.SetStandbys(cfg.Standbys)
+	}
 	shr, err := loadSharing(cfg.DataDir)
 	if err != nil {
 		// The device's own buckets are answered all the same. Of a list
@@ -304,6 +336,7 @@ func (s *Service) gateway() (*Gateway, error) {
 		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now,
 		Pages:    s.cfg.Pages != nil && s.cfg.Pages(),
 		Attached: s.keeperOf, AttachedList: s.attachedList, Removing: s.removing, Awaited: s.awaits,
+		Carried: s.carried, Adopt: s.adopt, Took: s.took, Left: s.left, Stand: s.stand, Dropped: s.dropped,
 		SeatEnded: s.cfg.SeatEnded, InFlight: &s.inFlight}
 	if s.cfg.Tune != nil {
 		s.cfg.Tune(&cfg)
@@ -354,11 +387,15 @@ func (s *Service) serve(ln net.Listener) error {
 		return err
 	}
 	ctx, cancel := context.WithCancel(s.base)
-	r := &running{g: g, addr: ln.Addr().String(), cancel: cancel, done: make(chan struct{}),
+	r := &running{g: g, addr: ln.Addr().String(), cancel: cancel, done: make(chan struct{}), watched: make(chan struct{}),
 		srv: &http.Server{Handler: g, ReadHeaderTimeout: 30 * time.Second}}
 	go func() {
 		g.Run(ctx)
 		close(r.done)
+	}()
+	go func() {
+		s.watch(ctx, g)
+		close(r.watched)
 	}()
 	go func() {
 		if err := r.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -407,6 +444,7 @@ func (s *Service) stop(fold bool) {
 	}
 	r.cancel()
 	<-r.done
+	<-r.watched
 	r.g.waitFold()
 	r.g.Close()
 	s.log.Info("the S3 interface is off", "addr", r.addr)
@@ -591,6 +629,12 @@ type Status struct {
 	// Awaited is the buckets named at the agent's start (--s3-attach)
 	// that are not attached yet (RFC 0005).
 	Awaited []AwaitedStatus `json:"awaited,omitempty"`
+	// Switch is the buckets that have a number, with what this device
+	// is to each: it keeps it, gave it up, claims it or stands by for
+	// it (RFC 0007). Standbys, on a seat, is the other devices its
+	// buckets may be kept by.
+	Switch   []SwitchStatus `json:"switch,omitempty"`
+	Standbys []string       `json:"standbys,omitempty"`
 	// SharingError is why the list of the two did not read.
 	SharingError string `json:"sharing_error,omitempty"`
 }
@@ -604,6 +648,9 @@ func (s *Service) running() (*Gateway, Status) {
 	st := Status{On: s.set.On, Addr: s.addr(), Error: s.why, Buckets: []BucketStatus{}}
 	if s.seat() {
 		st.Seat = s.cfg.Keeper.String()
+		for _, k := range s.mayKeepers()[1:] {
+			st.Standbys = append(st.Standbys, k.String())
+		}
 		if s.cfg.SeatEnds != nil {
 			if t := s.cfg.SeatEnds(); !t.IsZero() {
 				st.SeatEnds, st.SeatAsks = t.UTC().Format(time.RFC3339), s.cfg.SeatAsks
@@ -648,6 +695,14 @@ func (s *Service) Status(ctx context.Context) *Status {
 	}
 	st.Waiting, st.WaitingBytes, st.WaitingLimit, st.Uploads = len(g.journal)-g.cut, g.noteLen, g.cfg.HardTail, len(g.uploads)
 	g.mu.Unlock()
+	st.Switch = g.switchStatus()
+	s.fmu.Lock()
+	for i := range st.Switch {
+		if f := s.follows[st.Switch[i].Bucket]; f != nil && st.Switch[i].StandsBy {
+			st.Switch[i].Unheard = f.unheard
+		}
+	}
+	s.fmu.Unlock()
 	sort.Slice(st.Buckets, func(i, j int) bool { return st.Buckets[i].Name < st.Buckets[j].Name })
 	return &st
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 )
@@ -32,6 +33,15 @@ type Seats interface {
 	// answers the seats that were. An error is a book that could not be
 	// written, or that does not read: the bucket is then not deleted.
 	Forget(bucket string) ([]identity.Key, error)
+	// Issued is the issuers that are lent now with a bucket, as a root
+	// carries them for the device that takes the bucket (RFC 0007).
+	Issued(bucket string) []Carried
+	// Adopt is told of a bucket this device is taking from the device
+	// that kept it, with the issuers that device had lent it to: they
+	// are lent with it here from then on. An error is a book that could
+	// not be written, does not read, or holds one of them otherwise:
+	// the bucket is then not taken.
+	Adopt(bucket string, issued []Carried) error
 }
 
 // lent says whether a seat is answered for a bucket, and whether only
@@ -59,7 +69,7 @@ func namedBy(c *identity.SignedCertificate) identity.Key {
 // question this version does not know is not such a seat's.
 func reads(op string) bool {
 	switch op {
-	case askEntry, askList, askUpload:
+	case askEntry, askList, askUpload, askWho:
 		return true
 	}
 	return false
@@ -86,6 +96,42 @@ func (s *Service) Keeps(ctx context.Context, bucket string) error {
 			return errors.New("another device keeps that bucket, and this one is attached to it: a seat is lent by the device that keeps the bucket")
 		}
 		return errors.New("this device has no bucket of that name: redundanet s3 status lists its buckets")
+	}
+	if k := g.keepingOf(bucket); k != nil && k.given {
+		return errors.New("another device of yours is taking that bucket, or has taken it: a seat is lent by the device that keeps the bucket")
+	}
+	if g.halfTaken(bucket) {
+		return errors.New("this device is taking that bucket from the device that kept it, and not all of it is here yet: a seat is lent once it is")
+	}
+	return nil
+}
+
+// The book of seats asks Room by this name and form (roomed in
+// internal/seat): another form would be asked nothing, and say nothing.
+var _ interface {
+	Room(context.Context, string) error
+} = (*Service)(nil)
+
+// Room says whether this device's root can say, for a device that takes
+// the bucket, that one more issuer is lent with it: nil for a bucket
+// that has no number, which says nothing of its lendings in a root. The
+// book of seats asks it before a bucket is lent to an issuer.
+func (s *Service) Room(ctx context.Context, bucket string) error {
+	g, err := s.own(ctx)
+	if err != nil {
+		return err
+	}
+	if g.keepingOf(bucket) == nil {
+		return nil
+	}
+	// As long as a lending's record gets.
+	rec, err := lentRecord(bucket, Carried{Issuer: s.cfg.Device, Name: strings.Repeat("n", 63), Serial: 1 << 62, Hours: 168,
+		Made: s.cfg.Now(), Lent: s.cfg.Now(), Ends: s.cfg.Now()})
+	if err != nil {
+		return err
+	}
+	if !g.fits(rec) {
+		return errNoRoom
 	}
 	return nil
 }

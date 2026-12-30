@@ -103,7 +103,9 @@ spec:
           # It listens on the pod's address, and the policy below says what
           # reaches it. --kubernetes is what lets it: nobody is given a
           # seat for reaching the port.
-          args: ["--file", "/issuer/issuer", "--listen", ":4474", "--kubernetes"]
+          # --standby names a device that stands by for the one that
+          # keeps the bucket: a pod follows the bucket to it.
+          args: ["--file", "/issuer/issuer", "--listen", ":4474", "--kubernetes"{{ range .Values.identity.issuer.standbys }}, "--standby", {{ . | quote }}{{ end }}]
           ports:
             - {name: issuer, containerPort: 4474}
           readinessProbe:

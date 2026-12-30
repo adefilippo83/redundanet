@@ -113,6 +113,7 @@ type shareNet struct {
 	old     map[identity.Key]bool
 	refuses map[identity.Key]bool
 	silent  map[identity.Key]bool                        // takes a question and never answers it
+	asked   map[identity.Key]int                         // the questions each device was asked
 	certs   map[identity.Key]*identity.SignedCertificate // a device that asks with its certificate: a seat
 }
 
@@ -163,6 +164,10 @@ func (n *shareNet) ask(from identity.Key) func(context.Context, identity.Key, []
 		n.mu.Lock()
 		s, away, old, refuses, silent := n.svc[to], n.away[to], n.old[to], n.refuses[to], n.silent[to]
 		cert := n.certs[from]
+		if n.asked == nil {
+			n.asked = map[identity.Key]int{}
+		}
+		n.asked[to]++
 		n.mu.Unlock()
 		switch {
 		case silent:
@@ -181,6 +186,13 @@ func (n *shareNet) ask(from identity.Key) func(context.Context, identity.Key, []
 		c := shareproto.NewClient(shareproto.LocalOpener(identity.Peer{Device: from, Member: m, Certificate: cert}, shareproto.Serve(nil, remote, n.log)))
 		return c.Bucket(ctx, to, raw)
 	}
+}
+
+// askedOf is how many questions a device was asked.
+func (n *shareNet) askedOf(key identity.Key) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.asked[key]
 }
 
 func (n *shareNet) set(key identity.Key, away, old bool) {

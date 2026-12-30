@@ -80,7 +80,7 @@ func (d *s3Devices) showAll(keys []string) string {
 }
 
 func runS3(args []string) error {
-	const subs = "on, off, status, ready, key, make, history, copy, set-back, share, unshare, attach, detach"
+	const subs = "on, off, status, ready, key, make, history, copy, set-back, share, unshare, attach, detach, standby, take"
 	if len(args) == 0 {
 		return errors.New("s3: a subcommand is needed: " + subs)
 	}
@@ -93,6 +93,8 @@ func runS3(args []string) error {
 	var devices words
 	fs.Var(&devices, "device", "copy: the device of the member whose bucket it is, by its key in `redundanet restore list`; share, unshare: a device of yours, by its name or its key, and the flag again for another")
 	from := fs.String("from", "", "attach: the device of yours that keeps the bucket, by its name or its key")
+	standOff := fs.Bool("off", false, "standby: stand by for the bucket no longer")
+	standAfter := fs.Duration("after", 0, "standby: for how long the device that keeps the bucket gives no answer before this one takes it (default: the wait it stands by with already, or 2m)")
 	pos, err := parseInterspersed(fs, args[1:])
 	if err != nil {
 		return err
@@ -223,7 +225,10 @@ func runS3(args []string) error {
 		if len(st.Lent) > 0 && !st.Listening {
 			fmt.Println("    not answered while the interface is off")
 		}
-		if len(st.Shared)+len(st.Attached) == 0 {
+		if len(st.Standbys) > 0 {
+			fmt.Printf("devices that stand by for the one that made the seat, and that this device follows a bucket to: %d\n", len(st.Standbys))
+		}
+		if len(st.Shared)+len(st.Attached)+len(st.Switch) == 0 {
 			return nil
 		}
 		// The names the devices have here; without them, their keys.
@@ -261,6 +266,50 @@ func runS3(args []string) error {
 				answers = "it does not answer"
 			}
 			fmt.Printf("  %-24s kept by %s, %s\n", a.Bucket, known.show(a.Device), answers)
+		}
+		if len(st.Switch) > 0 {
+			fmt.Println("buckets that several of your devices can keep, one at a time (redundanet s3 standby):")
+		}
+		for _, sw := range st.Switch {
+			var what []string
+			switch {
+			case sw.Keeps && sw.Unsure:
+				// By its own root alone: it has not read the others' since
+				// it started, or cannot just now.
+				last := "has not read the roots of your devices since it started"
+				if !sw.Read.IsZero() {
+					last = "last read the roots of your devices at " + when(sw.Read)
+				}
+				what = append(what, fmt.Sprintf("this device kept it at number %d and %s: it answers nothing for it until it reads them, and a device that stands by may have taken it", sw.Number, last))
+			case sw.Keeps:
+				what = append(what, fmt.Sprintf("this device keeps it, number %d, and reads the roots of your devices before it answers OK", sw.Number))
+			case sw.Given:
+				what = append(what, fmt.Sprintf("this device kept it at number %d and gave it up: another device of yours is taking it", sw.Number))
+			}
+			if sw.Claims > 0 {
+				what = append(what, fmt.Sprintf("this device claims it at number %d", sw.Claims))
+			}
+			if sw.StandsBy {
+				after := "the default wait"
+				if sw.After > 0 {
+					after = (time.Duration(sw.After) * time.Second).String()
+				}
+				if sw.Unheard {
+					what = append(what, "this device stands by since the bucket was taken from it, and takes it after "+after+" without an answer once the device that took it has answered this one (redundanet s3 take takes it now)")
+				} else {
+					what = append(what, "this device stands by, and takes it after "+after+" without an answer")
+				}
+			}
+			fmt.Printf("  %-24s %s\n", sw.Bucket, strings.Join(what, "; "))
+			var others []string
+			for _, d := range sw.Standbys {
+				if d != known.self {
+					others = append(others, d)
+				}
+			}
+			if len(others) > 0 {
+				fmt.Printf("    standing by, when the roots were last read (%s): %s\n", when(sw.Read), known.showAll(others))
+			}
 		}
 		return nil
 	case "history":
@@ -395,6 +444,44 @@ func runS3(args []string) error {
 		fmt.Printf("Bucket %s, which %s keeps, is answered by this device's S3 interface too, with this device's address and key pair.\n", pos[0], known.show(a.Device))
 		if a.Warning != "" {
 			fmt.Printf("Warning: %s. Until it does, a tool is told to ask again (503).\n", a.Warning)
+		}
+		return nil
+	case "standby":
+		if len(pos) != 1 || (*standOff && *standAfter != 0) {
+			return errors.New("usage: s3 standby BUCKET [--after 2m], or s3 standby BUCKET --off")
+		}
+		st, err := c.S3Standby(ctx, pos[0], *standOff, *standAfter)
+		if err != nil {
+			return err
+		}
+		if !st.On {
+			fmt.Printf("This device stands by for bucket %s no longer. The bucket is as it was, on the device that keeps it, which goes on reading the roots of your devices before it answers OK.\n", pos[0])
+		} else {
+			known, err := knownDevices(ctx, c)
+			if err != nil {
+				known = &s3Devices{}
+			}
+			fmt.Printf("This device stands by for bucket %s, which %s keeps at number %d: when that device has given no answer for %s, and enough storage servers answer, this one takes the bucket as it is, with whom it is shared with and lent to.\n",
+				pos[0], known.show(st.Device), st.Number, time.Duration(st.After)*time.Second)
+			fmt.Println("From now on the device that keeps the bucket reads the roots of your devices before it tells a program OK, so a change takes a little longer, and it is told to ask again (503) while too few storage servers answer.")
+			fmt.Println("This device keeps the bucket only while it runs with its S3 interface on and answers your other devices. redundanet s3 take takes the bucket at once.")
+			fmt.Println("The device a bucket is taken from stands by for it in its turn, by itself, once it is back and has let the bucket go, with the same wait.")
+		}
+		if st.Warning != "" {
+			fmt.Printf("Warning: %s.\n", st.Warning)
+		}
+		return nil
+	case "take":
+		if len(pos) != 1 {
+			return errors.New("usage: s3 take BUCKET")
+		}
+		tk, err := c.S3Take(ctx, pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Bucket %s is this device's now, at number %d: it was taken as the device that kept it left it, with whom it was shared with and lent to. That device gives it up when it next reads the roots, is attached to this one and stands by for the bucket from then on: redundanet s3 standby %s --off on it says otherwise.\n", pos[0], tk.Number, pos[0])
+		if tk.Warning != "" {
+			fmt.Printf("Warning: %s.\n", tk.Warning)
 		}
 		return nil
 	case "detach":

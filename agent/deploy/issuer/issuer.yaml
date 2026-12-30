@@ -29,7 +29,12 @@
 # a pod and deletes none.
 #
 # What is yours to change: the image, which is the agent's of the release
-# these files are from.
+# these files are from; and, where another device of yours stands by for
+# the one that keeps the bucket (`redundanet s3 standby BUCKET` there),
+# "--standby", "KEY" after "--kubernetes" in the issuer's args, once for
+# each such device, with its whole key as `redundanet identity show`
+# prints it. A pod follows the bucket to a device named so, and to no
+# other.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

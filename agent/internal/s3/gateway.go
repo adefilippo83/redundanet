@@ -112,8 +112,32 @@ type Config struct {
 	// bucket that had it, whatever becomes of the root that carries the
 	// removal: a bucket made again under the name is another bucket.
 	Removing func(bucket string, remove func()) error
-	Log      *slog.Logger
-	Now      func() time.Time
+	// What a switch asks of whoever keeps the device's lists (RFC 0007,
+	// "The switch"). Carried is what a bucket of this device that has a
+	// number is shared with and lent to, as the records that stand in
+	// the root for the device that takes it. Adopt is told of a bucket
+	// this device is taking from another, with the records that
+	// device's root carried, before the bucket is this device's: an
+	// error ends the taking. Took is told once the bucket is. Left is
+	// told of a bucket of this device that another took, before it
+	// leaves: it forgets who the bucket was shared with and lent to,
+	// and attaches to that device; an error keeps the bucket here,
+	// answered nothing, until it can. Stand is asked after it, once:
+	// whether this device stands by for the bucket from then on, and
+	// with how many seconds, where waited is the seconds the device
+	// that took the bucket stood by with and 0 when it says none.
+	Carried func(bucket string) []record
+	Adopt   func(bucket string, from identity.Key, carried []record) error
+	Took    func(bucket string, from identity.Key)
+	Left    func(bucket string, to identity.Key) error
+	Stand   func(bucket string, to identity.Key, waited int) (after int, ok bool)
+	// Dropped is asked for a bucket whose taking ended after Adopt and
+	// before the bucket was this device's: what came with it is
+	// forgotten again, before what was made of the bucket here is
+	// removed.
+	Dropped func(bucket string) error
+	Log     *slog.Logger
+	Now     func() time.Time
 }
 
 // DefaultHistoryDays is for how many days a bucket keeps its earlier
@@ -212,6 +236,37 @@ type Gateway struct {
 	// another device of the member (keeper.go), by the entry's hash.
 	long map[string]*longEntry
 
+	// What this device keeps with a number, claims and stands by for
+	// (switch.go), under mu. standGen counts the changes to what stands
+	// in the tail, tailGen is the count the note last made was made at
+	// and sureGen the count of the last root that reached a majority.
+	numbers map[string]*keeping
+	claims  map[string]int
+	standby map[string]int
+	// waited is the seconds this device stood by with for a bucket it
+	// took and keeps: the device it took the bucket from stands by with
+	// them (opWaited).
+	waited   map[string]int
+	standGen uint64
+	tailGen  uint64
+	sureGen  uint64
+	// tailSum is what stood in the note last made, and sureSum what
+	// stands in the last root that reached a majority: who a bucket is
+	// shared with and lent to changes outside the gateway, and the root
+	// is written again when it no longer says what is so (tick).
+	tailSum string
+	sureSum string
+	// sureAt is when the last reading of the member's roots began that
+	// was sure, and saw is that reading. resumed says what the device's
+	// own root said at the start was confirmed again and finished.
+	sureAt  time.Time
+	saw     *seen
+	resumed bool
+	// looking is held by a reading for the rule, and taking by a device
+	// that takes a bucket: one of each at a time.
+	looking sync.Mutex
+	taking  sync.Mutex
+
 	queue chan *pending
 	sem   chan struct{}
 	stats stats
@@ -220,13 +275,21 @@ type Gateway struct {
 type pending struct {
 	rec  record
 	size int
-	done chan *apiError
+	// bucket is the bucket the change is of, when it is known.
+	bucket string
+	done   chan *apiError
 	// ctx is the request the change came with, and with is the changes
 	// that came with it. A change whose request ended before any of
 	// them was begun is not made: whoever asked has been told to ask
 	// again, or was a seat that was ended meanwhile.
 	ctx  context.Context
 	with *together
+	// taking says the change is one of a bucket this device is taking
+	// from the device that kept it (decide in switch.go): it is made
+	// for a bucket this device gave up earlier, and it is answered by
+	// what became of the root alone, since nothing is answered to
+	// anybody else for the bucket until all of it is here.
+	taking bool
 }
 
 // together is the changes of one request. Only the committer reads and
@@ -314,17 +377,35 @@ var errTailFull = errors.New("s3: the changes that wait are at their limit")
 // tail is the note of the root as it is to be written now. The head
 // calls it with the writer's lock held.
 func (g *Gateway) tail() (string, error) {
+	// What stands first, and before the lock: who a bucket is shared
+	// with and lent to is asked of the lists' keeper.
+	stand, gen := g.standing()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	note, err := tail.Encode(g.journal[g.cut:])
+	recs := g.journal[g.cut:]
+	if len(stand) > 0 {
+		recs = append(stand, recs...)
+	}
+	note, err := tail.Encode(recs)
 	if err != nil {
 		return "", err
 	}
 	if len(note) > g.cfg.HardTail {
 		return "", fmt.Errorf("%w: %d bytes of %d", errTailFull, len(note), g.cfg.HardTail)
 	}
-	g.noteLen = len(note)
+	g.noteLen, g.tailGen, g.tailSum = len(note), gen, sumOf(stand)
 	return note, nil
+}
+
+// wrote is told by the head, with the writer's lock still held, how the
+// root went whose note was the last one made.
+func (g *Gateway) wrote(ok bool) {
+	if !ok {
+		return
+	}
+	g.mu.Lock()
+	g.sureGen, g.sureSum = g.tailGen, g.tailSum
+	g.mu.Unlock()
 }
 
 // build makes a state: from the index the head holds, the newest
@@ -445,7 +526,9 @@ func (g *Gateway) ready(ctx context.Context) error {
 	// note this version does not read, or a listing out of reach, lets go
 	// of the root with nothing changed.
 	note := k.Found()
-	recs, err := tail.Decode(note)
+	all, err := tail.Decode(note)
+	// What stands in the tail is whose the buckets are, and no change.
+	stand, recs := split(all)
 	var st *state
 	if err == nil {
 		st, err = g.build(ctx, k.Index(), recs)
@@ -471,9 +554,14 @@ func (g *Gateway) ready(ctx context.Context) error {
 	if len(recs) > 0 {
 		g.changed = g.cfg.Now()
 	}
+	g.place(stand, recs)
+	// Counted here: the committer changes the state from the moment it
+	// is loaded, as when a bucket that another device took is let go.
+	buckets, uploads := len(st.buckets), len(st.uploads)
 	g.mu.Unlock()
 	k.Keep(g.tail, g.indexChanged)
-	g.log.Info("buckets read", "buckets", len(st.buckets), "uploads", len(st.uploads), "waiting", len(recs), "note_bytes", len(note))
+	k.Wrote(g.wrote)
+	g.log.Info("buckets read", "buckets", buckets, "uploads", uploads, "waiting", len(recs), "note_bytes", len(note))
 	return nil
 }
 
@@ -680,6 +768,13 @@ func (g *Gateway) apply(ctx context.Context, st *state, rec *record) *apiError {
 			g.mu.Lock()
 			delete(st.buckets, rec.Bucket)
 			st.gone[rec.Bucket] = true
+			// Its number goes with it: a bucket made again under the
+			// name is another bucket.
+			if live && g.numbers[rec.Bucket] != nil {
+				delete(g.numbers, rec.Bucket)
+				delete(g.waited, rec.Bucket)
+				g.standGen++
+			}
 			g.mu.Unlock()
 		}
 		// Only the committer changes the buckets, so the bucket is as
@@ -693,6 +788,34 @@ func (g *Gateway) apply(ctx context.Context, st *state, rec *record) *apiError {
 			return nil
 		}
 		remove()
+		return nil
+	case opGiven:
+		// The bucket is another device's now (switch.go): it leaves this
+		// one whatever it holds, with its uploads in parts, which are not
+		// taken. Who it was shared with and lent to was forgotten before
+		// the change was made (Config.Left).
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		b := st.buckets[rec.Bucket]
+		if b == nil {
+			return errNoSuchBucket
+		}
+		if st == g.state {
+			g.entries -= held(b.root)
+		}
+		delete(st.buckets, rec.Bucket)
+		st.gone[rec.Bucket] = true
+		for id, u := range st.uploads {
+			if u.Bucket == rec.Bucket {
+				delete(st.uploads, id)
+				st.upVer++
+			}
+		}
+		if g.numbers[rec.Bucket] != nil {
+			delete(g.numbers, rec.Bucket)
+			delete(g.waited, rec.Bucket)
+			g.standGen++
+		}
 		return nil
 	case opUpload, opPart, opAbort:
 		g.mu.Lock()
@@ -754,6 +877,16 @@ func (g *Gateway) commit(ctx context.Context, rec record) *apiError {
 // commitAll is commit for changes that belong together: they go in
 // their order, and in as few roots as the committer takes them in.
 func (g *Gateway) commitAll(ctx context.Context, recs []record) *apiError {
+	return g.commitAs(ctx, recs, false)
+}
+
+// commitTaking is commitAll for the changes that make, here, a bucket
+// this device is taking from the device that kept it.
+func (g *Gateway) commitTaking(ctx context.Context, recs []record) *apiError {
+	return g.commitAs(ctx, recs, true)
+}
+
+func (g *Gateway) commitAs(ctx context.Context, recs []record, taking bool) *apiError {
 	ps := make([]*pending, len(recs))
 	with := &together{}
 	for i := range recs {
@@ -761,7 +894,7 @@ func (g *Gateway) commitAll(ctx context.Context, recs []record) *apiError {
 		if err := g.shorten(ctx, &recs[i]); err != nil {
 			return asAPI(err)
 		}
-		ps[i] = &pending{rec: recs[i], size: recordSize(&recs[i]), done: make(chan *apiError, 1), ctx: ctx, with: with}
+		ps[i] = &pending{rec: recs[i], size: recordSize(&recs[i]), done: make(chan *apiError, 1), ctx: ctx, with: with, taking: taking}
 	}
 	for _, p := range ps {
 		select {
@@ -838,12 +971,16 @@ func (g *Gateway) Run(ctx context.Context) {
 // room says whether the tail takes one more change of this size and
 // stays under its hard limit.
 func (g *Gateway) room(rec *record, size int) bool {
+	stand, _ := g.standing()
 	g.mu.Lock()
 	raw := size
+	for i := range stand {
+		raw += recordSize(&stand[i])
+	}
 	for _, n := range g.sizes[g.cut:] {
 		raw += n
 	}
-	recs := append(append([]record(nil), g.journal[g.cut:]...), *rec)
+	recs := append(append(stand, g.journal[g.cut:]...), *rec)
 	g.mu.Unlock()
 	if noteBound(raw) <= g.cfg.HardTail {
 		return true
@@ -881,10 +1018,29 @@ func (g *Gateway) commitBatch(ctx context.Context, batch []*pending) {
 			_, noteLen, err = k.Commit(ctx)
 		}
 		g.stats.commit(len(group), noteLen, time.Since(start), folding)
+		// A bucket that has a number is answered OK only after a reading
+		// of the member's roots that began once its root was confirmed
+		// showed nobody who claims it or keeps it at a later number
+		// (switch.go). A reading that is not sure is no reading.
+		var passed map[string]bool
+		var unsure error
+		if err == nil && g.numbered() {
+			passed, unsure = g.checked(ctx, 0)
+			if unsure != nil && ctx.Err() == nil {
+				g.log.Warn("the roots of the member's devices could not be read surely after a change to a bucket that has a device standing by; the change is not answered OK", "err", unsure)
+			}
+		}
 		for _, p := range group {
-			if err != nil {
+			switch k := g.keepingOf(p.bucket); {
+			case err != nil:
 				p.done <- asAPI(err)
-			} else {
+			case k == nil || p.taking:
+				p.done <- nil
+			case unsure != nil:
+				p.done <- errUnsure
+			case passed[p.bucket] || (k != nil && k.given):
+				p.done <- errTaken
+			default:
 				p.done <- nil
 			}
 		}
@@ -901,6 +1057,13 @@ func (g *Gateway) commitBatch(ctx context.Context, batch []*pending) {
 		}
 		if p.with != nil {
 			p.with.begun = true
+		}
+		// A bucket that was given up takes no change more: it is another
+		// device's, or will be.
+		p.bucket = g.bucketOf(&p.rec)
+		if k := g.keepingOf(p.bucket); k != nil && k.given && p.rec.Op != opGiven && !p.taking {
+			p.done <- errTaken
+			continue
 		}
 		g.mu.Lock()
 		stale := g.stale

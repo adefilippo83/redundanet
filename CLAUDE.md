@@ -27,7 +27,9 @@ The agent also answers the S3 protocol on a loopback port, off until
 restic and rclone (`internal/s3`,
 `rfcs/0003-s3-interface.md`, `docs/s3.md`): a bucket is a backup set named
 `s3:NAME`. One device keeps a bucket; the member's other devices attach
-to it and write through that device (`rfcs/0004-shared-buckets.md`).
+to it and write through that device (`rfcs/0004-shared-buckets.md`), and
+one of them can stand by for it and take it when the keeping device is
+gone (`rfcs/0007-seats-that-end.md`).
 `docs/install.sh` and `docs/install.ps1`, served at redundanet.com/install.sh
 and /install.ps1, are the one-line installers (sh for macOS and Linux,
 PowerShell for Windows); `redundanet setup` then takes a laptop through
@@ -204,6 +206,138 @@ that chain.
   no change to send later, and holds nothing of the bucket: no tree and
   no tail. `s3-shared.json` is read strictly, and a list the agent does
   not read shares nothing and is not written over.
+- **A bucket that several devices can keep is kept by one at a time,
+  and the rule is to write and then to read** (RFC 0007, step 3). Each
+  device writes its own root and no other. Who keeps a bucket, at which
+  number, and who claims it stand in the tail of that device as records
+  that every fold carries (`standing` in `internal/s3`), and a device
+  reads them from the roots of the member's devices (`see`): a reading
+  it cannot be sure of is no reading. One that gave an older root of
+  the device than the device confirmed, which is so when a fold had a
+  root confirmed beside it, is made once more and never built on
+  (`TestAReadingBesideARootOfTheDevicesOwn`). A device that keeps a
+  bucket with a number answers OK for a change only after the root that
+  carries it is confirmed and a reading that began after that shows no
+  other device that claims the bucket or keeps it at a higher number
+  (`checked`, in the committer); otherwise the change is answered
+  `503 SlowDown`, or the bucket is given up. A device that takes a
+  bucket writes its claim, one more than the highest number it saw,
+  has that root confirmed and only then reads (`decide`): it gives way
+  to a device that keeps the bucket at its number or higher, or that
+  claims a number not below its own; once it keeps the bucket it
+  stands by for it no longer
+  (`TestADeviceDoesNotStandByForABucketItKeeps`). Nothing is settled
+  by which key is lower (`TestTwoDevicesThatClaimTogether`), and there
+  is no clock
+  in the rule: the times of `SwitchTimes` say when a device tries,
+  never why it is safe. A device that gave no answer is asked once in
+  a look, for all of its buckets, and has given none since the
+  question it did not answer was asked
+  (`TestADeviceThatIsGoneIsAskedOnceInALook`,
+  `TestSilenceIsCountedFromTheQuestionThatWasNotAnswered`). A device
+  whose time is up as a look begins, or a moment after it
+  (`SwitchTimes.moment`), is asked once more with a short bound and
+  the bucket is taken in that look
+  (`TestALookThatComesRoundAMomentEarlyTakesTheBucket`,
+  `TestTheLastQuestionIsShort`); an attached device asks such a device
+  with the same short bound, and does not wait a second time for one
+  that left a program's request unanswered, whichever came first, its
+  question or the request
+  (`TestAnAttachedDevicesLastQuestionIsShort`,
+  `TestADeviceThatGaveAProgramNoAnswerIsNotWaitedForTwice`). A read is
+  answered only within `readFresh` of
+  a sure reading (`TestAReadOfABucketThatWasTaken`), and a device that
+  could not read the roots for longer says so to a device that asks
+  whether it keeps the bucket, which counts that as no answer (`sure`,
+  `TestAKeepingDeviceThatCannotReadTheRoots`). A bucket without a
+  number, which is every bucket no device stands by for, is answered
+  as before.
+- **A device that takes a bucket answers nothing for it until all of it
+  is here.** Its claim stands until the tree and the changes that
+  waited in the root of whoever kept the bucket last are in its own
+  tail, and the first root that says it keeps the bucket carries all
+  of it (`commitTaking`). Until then `may`, `who`, `number` and
+  `Service.Keeps` refuse the bucket (`errHalfHere`), and a claim that
+  is given up takes away what was made, after the sharing and the
+  lendings that came with it are forgotten (`withdraw`;
+  `TestATakingThatStopsHalfway`, `TestATakingThatIsGivenUpHalfway`).
+  What comes with a bucket is its tree, the changes that waited, whom
+  it is shared with and the issuers it is lent to: `Book.Adopt` in
+  `internal/seat` is the one place a lending comes from another
+  device's root, it lends to no issuer that was ended on this device,
+  and a seat that was lent as a text is not carried. An upload in
+  parts is not taken.
+- **The records of a switch are pinned, and an earlier agent reads
+  them as nothing.** `kps`, `clm`, `sby`, `lnd` and `wtd` stand in a
+  tail and `gvn` is a change; the tail keeps its one form, which
+  carries an operation's word and does not read it, and a cleanup
+  counts what they name, which is nothing. The questions `who` and `num` between a
+  member's devices have version 2, and every question and answer of
+  version 1 is byte for byte what it was
+  (`TestTheRecordsOfASwitchArePinned`). A device from before gives a
+  bucket no number, so nothing stands by beside it (`standbyGuard`,
+  `TestADeviceFromBeforeGivesNoNumber`). What stands is in every root
+  and no fold takes it away, so it is held to a part of the tail's hard
+  limit (`fits`), wherever it grows: a number, a standing by, a claim,
+  and a bucket with a number that is shared with one more device or
+  lent to one more issuer. A taking has half as much again
+  (`fitsTaken`), and where that is not enough the bucket is not taken
+  (`TestWhatStandsInARootIsBounded`). A new record that stands is
+  asked there too.
+- **Standing by and taking are the command line's alone**
+  (`needS3Switch` in `internal/api`,
+  `TestStandingByAndTakingAreTheCommandLines`): no session of the page
+  asks them. A device stands by for a bucket it is attached to, of its
+  own member, with the member secret on it; a seat stands by for none
+  and takes none, and neither does a device started with
+  `--no-remote`.
+- **A device that lets a bucket go stands by for it, and nothing else
+  begins a standing by without a person.** `standAgain` in
+  `internal/s3` puts it with what stands before the change that lets
+  the bucket go is made, so one root says both, and `Service.Standby`
+  is the only other place a device begins to stand by. Its wait is the
+  one the device that took the bucket stood by with, which that
+  device's root says for as long as it keeps the bucket (`wtd`), or
+  the device's own. It is decided once for a bucket that was given up:
+  `s3 standby --off` is not overruled, and a device that is detached
+  from the bucket stands by no longer (`Detach`). Such a device takes
+  the bucket back only from a device that has answered it (`unheard`
+  in `standRound`): two devices that reach the storage servers and
+  not each other would otherwise take it from one another in turns
+  (`TestADeviceThatLetABucketGoStandsByForIt`,
+  `TestADeviceTakesABucketBackOnlyFromOneItHeard`).
+- **A seat follows a bucket to a device its issuer named, and to no
+  other.** `issuer --standby KEY` names the devices that stand by for
+  the one that appointed the issuer: whole keys, which are no secrets,
+  in the issuer's answer and nowhere in a seat's certificate. A device
+  on a seat keeps them in `seat-standbys.json`, which is read
+  strictly; `seat-keeper.json` is byte for byte what it was.
+  `mayKeep` in `internal/s3` is the one place that says which devices
+  a seat attaches to, the one that made its seat and the ones named
+  so, and it goes with the one that keeps the bucket at the highest
+  number and never back to a lower one (`follow`), which looks again
+  at its next look while the device it is attached to gives no answer
+  and another can have the bucket, less often for one that is long
+  away, and at once when that device answers that it keeps the bucket
+  no longer (`TestAnAttachedDeviceLooksAgainSoon`,
+  `TestAnAttachedDeviceLooksLessOftenForOneLongAway`,
+  `TestAnAttachedDeviceIsToldThatTheBucketWent`). A device that let go
+  of a bucket answers for it as for one that is not there, to every
+  device alike; the attached device tells its program `503` for that
+  where the bucket can be another device's, and passes the refusal on
+  once it looked and found the bucket with no other (`went`, the one
+  answer of a keeping device that an attached one does not pass on as
+  it is; `TestAProgramIsToldToAskAgainWhileItsBucketMoves`). What a
+  program still waits for from the device a bucket was attached to is
+  ended with `503` when the bucket is attached to another device or
+  taken by this one (`moved`;
+  `TestAProgramThatWaitsIsReleasedWhenItsBucketMoves`,
+  `TestAProgramThatWaitsIsReleasedWhenItsDeviceTakesTheBucket`). A seat
+  that was lent as a text follows nowhere. A bucket named at start with its
+  device (`--s3-attach BUCKET=DEVICE`), on a device that is no seat,
+  is asked of that device and of no other
+  (`TestAnIssuerNamesTheDevicesThatStandBy`,
+  `TestTheStandbysOfATakenSeat`).
 - **A bucket named with `--s3-attach` is never made by that device**
   (RFC 0005). Until it is attached every request for it is answered
   `503`, the one to make it too (`awaited` in `internal/s3`): a tool
@@ -245,9 +379,10 @@ that chain.
   none (`errSeatKeeps`), writes no root, runs no backup, cleanup or
   restore test, lends, pairs and revokes nothing, answers none of the
   member's devices and sends a hub no census. It attaches to the device
-  that made its seat and to no other (`ServiceConfig.Keeper`), which
-  `seat-keeper.json` names: that file is read strictly, and an agent
-  on a seat does not start without it.
+  that made its seat (`ServiceConfig.Keeper`), which `seat-keeper.json`
+  names, or to one that its issuer named as standing by for that
+  device, and to no other: that file is read strictly, and an agent on
+  a seat does not start without it.
 - **`identity take` writes over no identity.** It takes one seat, from
   the input or a file and never from the command line, on a device
   that has none, of the network the device is on (`takeSeat`); a file
@@ -583,7 +718,9 @@ that chain.
   request), and what a hub is told of a restore test is counts. A name is
   shown only where a file's path is: by the device's own page and
   commands. Of a shared bucket that is so for both devices
-  (`TestTheLogOfNeitherDeviceNamesABucketOrAKey`).
+  (`TestTheLogOfNeitherDeviceNamesABucketOrAKey`), and of a bucket that
+  goes from one device to another for every device that sees it
+  (`TestTheLogOfASwitchNamesNoBucketAndNoKey`).
 - **Deletion is two-phase** (7-day immunity on the server's clock, 30-day
   window, record kept after the purge so repair never fills a deleted
   object in). Do not shortcut it.

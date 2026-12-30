@@ -28,6 +28,7 @@ type Held struct {
 	found    string // the note the root carried when it was read
 	note     func() (string, error)
 	changed  func()
+	wrote    func(ok bool)
 	released bool
 }
 
@@ -85,6 +86,26 @@ func (k *Held) Keep(note func() (string, error), changed func()) {
 	k.h.mu.Lock()
 	k.note, k.changed = note, changed
 	k.h.mu.Unlock()
+}
+
+// Wrote names who is told how each root went that was written while the
+// head is held: with the writer's lock still held, so before the note of
+// the next root is asked for, and with whether the root reached a
+// majority. The keeper of the note learns by it which of its notes the
+// network holds.
+func (k *Held) Wrote(fn func(ok bool)) {
+	k.h.mu.Lock()
+	k.wrote = fn
+	k.h.mu.Unlock()
+}
+
+func (k *Held) told(ok bool) {
+	k.h.mu.Lock()
+	fn := k.wrote
+	k.h.mu.Unlock()
+	if fn != nil {
+		fn(ok)
+	}
 }
 
 // Release lets go: the head reads the root again for every change and
@@ -160,6 +181,7 @@ func (k *Held) Commit(ctx context.Context) (uint64, int, error) {
 		return 0, 0, err
 	}
 	v, err := k.h.cfg.Engine.PutRoot(ctx, engine.Root{WrittenAt: k.h.cfg.Now(), IndexCap: indexCap, Note: note})
+	k.told(err == nil)
 	if err != nil {
 		return v, len(note), err
 	}
@@ -235,6 +257,7 @@ func (k *Held) publish(ctx context.Context, change func(*snapshot.Index) error, 
 	note, err := k.theNote()
 	if err == nil {
 		v, err = h.cfg.Engine.PutRoot(ctx, engine.Root{WrittenAt: h.cfg.Now(), IndexCap: indexCap, Note: note})
+		k.told(err == nil)
 	}
 	if err == nil {
 		h.mu.Lock()

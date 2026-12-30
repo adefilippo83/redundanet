@@ -6,9 +6,9 @@ has to be there. This document changes the three: a seat ends by itself
 after a day, a pod asks for its own, and more than one device can keep
 the bucket.
 
-- Status: Draft. Step 1 (the network knows a seat that ends) and step 2 (a pod asks) are built and were tried with a build, on a test network and on a test cluster, on 29 December 2026 ("Step 1 as built", "Step 2 as built"); they are not released. Step 3 is not built. The design was tried in one process before that ("What was tried").
+- Status: Draft. Step 1 (the network knows a seat that ends), step 2 (a pod asks) and step 3 (several devices that keep) are built and were tried with a build, on a test network and on a test cluster, on 29 and 30 December 2026 ("Step 1 as built", "Step 2 as built", "Step 3 as built"); they are not released. The design was tried in one process before that ("What was tried").
 - Version: 2
-- Date: 2026-12-29
+- Date: 2026-12-30
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -64,8 +64,12 @@ commands that make and end them and an issuer for one machine. "Step 1
 as built" says what it is, where it differs from the design below and
 what its trial on a test network showed. Step 2 is built too: the
 issuer in a cluster, which a pod asks with a token of its own, and the
-files that put it there ("Step 2 as built"). Neither is in a release:
-the release that has them has step 3 too, which is not built.
+files that put it there ("Step 2 as built"). Step 3 is built as well:
+a device that stands by for a bucket and takes it when the one that
+keeps it is lost, with whom it was shared with and lent to, and the
+attached devices and the pods that follow it there ("Step 3 as built").
+None of the three is in a release: one release has them all, and its
+exits with the released binaries are step 4.
 
 Before anything was built, the records and the two rules that carry the
 risk were written as a trial that runs in one process, against the
@@ -1100,6 +1104,442 @@ the cluster. Nothing of it is released.
 - A seat of a day signed again in a pod: a seat of an hour was.
 - Released binaries, which is step 4.
 
+## Step 3 as built
+
+Built on 29 December 2026 and tried that day and the next, with a
+build, on a test network and on the test cluster of step 2. The test
+network had a hub, three storage devices under 2-of-3 and four devices
+of one member: one that keeps a bucket, two that stand by for it and one
+that is attached, where a tool writes. All ran on one machine. Nothing
+of it is released.
+
+### What it is
+
+- **The records.** Five records stand in a device's tail through every
+  fold: `kps`, that the device keeps a bucket at a number, or kept it
+  at that number and gave it up; `clm`, that it claims a bucket at a
+  number; `sby`, that it stands by for a bucket, with its wait; `wtd`,
+  the wait it stood by with when it took a bucket it keeps; and `lnd`,
+  whom a bucket it keeps is shared with and lent to. One record is a
+  change, `gvn`: a bucket leaves this device because another keeps it,
+  and nothing of it is deleted.
+- **The reading before OK.** A device that keeps a bucket with a
+  number reads the member's roots after the root that carries a change
+  is confirmed, and answers OK only when the reading is sure and shows
+  no device ahead. While nothing asks it reads every twenty to thirty
+  seconds, and it answers a read within thirty seconds of a sure
+  reading.
+- **`s3 standby` and `s3 take`.** A device that is attached to a
+  bucket stands by for it, with a wait of two minutes or the one given
+  with `--after`, or takes it at once. Both are the command line's
+  alone.
+- **A taking.** The claim is written and confirmed, the roots are
+  read, and the device gives way or makes the bucket its own from the
+  root of whoever kept it last: the tree, the changes that waited,
+  whom it is shared with and the issuers it is lent to.
+- **The device that kept it** gives the bucket up when it reads a
+  claim or a later number, forgets whom it shared and lent it to,
+  attaches to the device that took it, lets go of the bucket and
+  stands by for it in its turn.
+- **A device that comes back** has its own root confirmed again and
+  finishes what that root says, before it answers anything for a
+  bucket that has a number.
+- **The others follow.** A device of the member finds the device that
+  keeps the bucket in the roots. A seat asks the devices its issuer
+  named.
+- **`issuer --standby KEY`**, and `identity.issuer.standbys` in the
+  chart. The issuer's answer names the devices that stand by, and a
+  device on a seat keeps them in a file of its own.
+- **What is shown.** `s3 status` says of such a bucket who keeps it,
+  at which number, who stands by, and on a seat how many devices it
+  follows a bucket to.
+
+### Where it differs from the design
+
+- **A bucket is given its number when a device first stands by**, by
+  the device that keeps it, which has to answer then. A bucket nobody
+  stands by for has no number and reads no roots: it is answered as
+  before this step.
+- **Five records stand, not two**, and one more is a change. Who
+  stands by is in the roots so that a second device knows to wait a
+  minute longer than the first, in the order of their keys. Whom a
+  bucket is shared with and lent to is in the root of the device that
+  keeps it, since the lists themselves are files of that device: this
+  is "the lendings in the root" of the steps. The wait a device took a
+  bucket with is in its root for the device it took the bucket from.
+- **A device that lets a bucket go stands by for it**, with nobody
+  asking, so that a bucket that moved once has a second device again
+  when the first is back, and moves back the same way. The root that
+  says the bucket left the device says, too, that the device stands by
+  for it: an agent that stops between the two finds both or neither.
+  Its wait is the one the device that took the bucket stood by with,
+  and two minutes where that device took the bucket by hand. `s3
+  standby --off` there ends it, and is not overruled; so does `s3
+  detach`, since a device stands by for a bucket it is attached to.
+  The design had a person run `s3 standby` after every switch, and the
+  step was first built so ("What the trial found", 16).
+- **Such a device takes the bucket back only from a device that has
+  answered it.** The silence of the device that took the bucket counts
+  from its first answer, as `s3 standby` by hand asks the keeping
+  device before a device stands by. Two devices that reach the storage
+  servers and not each other would otherwise take the bucket from one
+  another in turns (17). An agent that is started again knows only
+  that it stands by, and counts from its start.
+- **The devices a seat follows to come with the issuer's answer**, and
+  are in no certificate. A device on a seat keeps them in
+  `seat-standbys.json`, and `seat-keeper.json` is byte for byte what it
+  was.
+- **The keeping device reads the roots while nothing asks**, so it
+  gives a bucket up without waiting for its next change.
+- **A reading that ended beside a root of the device's own is made
+  once more.** A fold has a root of the keeping device confirmed
+  beside the changes, so a reading that a change waits for can end
+  with an older root of that device than the one it confirmed. That
+  looks like storage servers out of reach, and it is only so when a
+  second reading says the same.
+- **A keeping device that cannot read the roots tells the standby
+  nothing.** After a minute without a sure reading it answers the
+  question whether it keeps the bucket with "ask again", and the
+  device that stands by counts that as no answer. So a keeping device
+  that is cut off from the storage servers, and not from the standby,
+  loses the bucket to it. The design had the standby take only when no
+  answer came at all.
+- **A bucket that was given up and that nobody took** is taken back by
+  the device that gave it up, a minute and a half later. A claim whose
+  device went away with it would otherwise leave the bucket with
+  nobody.
+- **Two questions between a member's devices are new**, who keeps a
+  bucket and at which number, and that a bucket be given its number.
+  They have version 2, and every question and answer of version 1 is
+  byte for byte what it was. A device from before does not know them,
+  and `s3 standby` says that it has to be updated.
+- **A device that was told its keeping device at start**
+  (`--s3-attach BUCKET=DEVICE`) asks that device and no other, as
+  before. A seat with devices that stand by is the exception: the
+  bucket is on the device that made the seat or on one of those.
+- **What stands has a bound**, a quarter of the tail's hard limit,
+  8 KiB: about a hundred buckets with an issuer each. Past it a bucket
+  is given no number, shared with no further device and lent to no
+  further issuer, and the device is told why. A device that takes a
+  bucket has half as much again for what comes with it, so that it can
+  take every bucket of a device that was at its bound.
+- **The time counts from the first question that got no answer.** A
+  device whose time is up is asked once more, with two seconds for its
+  answer, and a look that comes round a moment early takes the bucket.
+  A device that gave no answer is asked once in a look, whatever the
+  number of its buckets, so they are taken together.
+- **An attached device that is told the bucket went looks at once.**
+  It waits twenty seconds only for a device that gives no answer, and
+  not at all for one that left a request of its tool without an
+  answer: it moves at its next look, which comes every ten seconds. A
+  device that let go of a bucket answers for it as for one that is not
+  there; the attached device tells its tool `503` for that, and passes
+  the refusal on only once it looked and found the bucket with no
+  other device.
+- **A request that waits for a device the bucket left is released.**
+  When an attached device moves, or takes the bucket itself, what its
+  tools were still waiting for from the old device is answered `503`
+  at once, and asked again of the new one. A device that is gone would
+  have kept a request for as long as a question may take.
+- **The status says when a device goes by its own root alone.** A
+  device that has not read the roots since its start, or could not for
+  a minute, says that it kept the bucket at its number and that
+  another may have taken it, not that it keeps it.
+- **`--after` is between ten seconds and a day.**
+- **An issuer that was ended on a device is not lent again there**,
+  whatever the root of another device says, and a seat that was lent
+  as a text is not carried: it is the one device's that made it.
+- **The page shows nothing of this.**
+
+### What the trial showed
+
+- **The keeping device killed in the middle of writes.** A tool wrote
+  objects of 20 to 280 kB through the attached device, one after the
+  other. The device that kept the bucket was killed with no warning,
+  the other, which stood by with a wait of twenty seconds, took the
+  bucket, and the killed device was started again and told to stand by
+  in its turn. 45 rounds in eight runs, on the builds as they were
+  mended, twelve of them in one run. In the last 25 the killed device
+  kept two buckets, and both were taken in one look. After every
+  round, every key the tool had been told OK for since the run began
+  was read from the device that took the bucket, with the bytes it was
+  stored with:
+  18,200 keys over the eight runs, and none was missing or differed.
+  On the build as it is (three rounds) both buckets were taken 22 to
+  32 seconds after the kill: the device asks every ten seconds, the
+  twenty seconds count from the first question that got no answer,
+  and the claim and the reading took under half a second. The attached
+  device moved at its next look, 3 to 9 seconds later, and the tool
+  was told OK again 33 to 41 seconds after the kill, with three
+  answers of `503` between. The killed device, started again, read the
+  roots, gave the buckets up and was attached to the other within
+  eleven seconds.
+- **Switches in turns, with no command between them** (four rounds,
+  on the build as it is). The first device kept two buckets and the
+  second stood by with twenty seconds, which was the only standing by
+  a person asked for. Each round killed the device that kept the
+  buckets while the tool wrote through the third; the other took both,
+  and the killed device was started again and nothing else was done.
+  It let the buckets go and stood by for both, ten seconds after its
+  start each time, with the twenty seconds of the device that had
+  taken them. In the next round it was the one that took them, 22 to
+  32 seconds after the kill, and the tool was told OK again 26 to 42
+  seconds after the kill. Every key told OK since the run began was
+  read after every round: 929 keys, and none was missing or differed.
+- **Cut off from the device that stands by, and not from the storage
+  servers** (two rounds; a tool writes to the keeping device itself).
+  The device that stood by heard nothing and took the bucket after 24
+  and 34 seconds. The keeping device went on telling its tool OK until
+  then, for 731 and 1,102 keys, and gave the bucket up within a tenth
+  of a second of that: the reading after its next change found the
+  other device. Every one of those keys was read from the device that
+  took the bucket. From then on the first device answered a change and
+  a read `503`. With the cut mended it was attached to the other
+  within four seconds, and its tool was told OK again through it.
+- **Cut off from the storage servers and the hub, and not from the
+  other devices** (two rounds, run twice; a tool writes through the
+  third device). The keeping device told nobody OK: one key and none
+  in the fifteen seconds after the cut, a change of its own tool
+  `503`, a read `503` forty seconds in. After a minute it told the
+  device that stood by nothing either, and that one kept the bucket 83
+  to 96 seconds after the cut. Mended, the first device gave the
+  bucket up and was attached to the other six seconds later. No key
+  told OK was missing.
+- **Two devices that take at the same moment** (eight rounds, four of
+  them with the keeping device killed first; a tool writes through a
+  third device). After every round one device kept the bucket and no
+  other said that it did, and every key told OK was read from it,
+  2,570 in all. One of the two took the bucket within a quarter of a
+  second and the other was told that it gave way. In one round both
+  gave way, and a device that stood by took the bucket by itself 33
+  seconds later. Three of the rounds were no race: one of the two
+  kept the bucket already (the seventh finding below).
+- **A pod on a seat follows.** The chart's release on the test
+  cluster, with `identity.issuer.standbys` set to the second device,
+  which stood by with twenty seconds. The pod's agent said that it
+  follows a bucket to one device. The keeping device was killed, four
+  times in three runs after the last changes to the times: the other
+  kept the bucket 25 to 30 seconds later, with its lending to the
+  issuer, and restic in the pod read its repository again 27, 40, 69
+  and 77 seconds after the kill, with no person and no restart. The
+  pod asked the device nothing at the moment of a kill, so it found
+  out at its next question to it, which comes once a minute, and
+  waited twenty seconds for an answer: the times are that question's,
+  and so were the 57 to 93 seconds of the builds before. The trial
+  asked the pod's agent for its status all the while, and ended each
+  call of restic after 25 seconds, before the agent counts a request
+  as left without an answer: neither made it find out sooner. A backup
+  was stored through the device that had taken the bucket each time.
+  A new pod, started while the first device was away, asked the
+  issuer, attached by itself to the second device and made its first
+  backup 17 seconds after the restart. `s3 take` on the first device
+  while the second kept the bucket, twice: the pod followed 34 and 68
+  seconds later.
+- **Switches in turns, with a pod and with no command between them**
+  (the build as it is). The first device was killed and the second
+  took the bucket; the first, started again, was attached to the
+  second ten seconds after its start and stood by for the bucket by
+  itself, with the second's twenty seconds, and the pod stayed where
+  the bucket was. Then the second was killed: the first took the
+  bucket back by itself 30 seconds later, the pod followed it there
+  and stored a backup through it, and the second, started again, stood
+  by in its turn. A file stored through the second device was read
+  back through the first with the bytes it had, and `restic check
+  --read-data` found no error in 25 snapshots, seven of them made
+  through the second device.
+- **Cut off from each other, with a device that stands by by itself**
+  (one round, the build as it is; a tool writes through the third
+  device). The device that stood by heard nothing and took both
+  buckets after 20 seconds of silence. The first read that in the
+  roots, let the buckets go, five and 25 seconds later, and stood by
+  for each by itself. It could not reach the device that had taken
+  them and had no answer of it: its status said that it waits for a
+  first answer, its log said so once for each bucket, and for the
+  hundred seconds the cut went on, five times its wait, the buckets
+  stayed where they were, at the numbers they had. The tool wrote
+  through the device that had taken them all the while: 2,029 keys
+  told OK, and every one was read. Mended, the first device had its
+  answer nine seconds later and stood by as any other.
+- **A device that stands by is detached** (the build as it is). After
+  `s3 detach` on the second device it stood by for that bucket no
+  longer, and for its other bucket as before. Its log said so in a
+  line that names no bucket, and `s3 standby --off` there answered
+  that it stands by for no bucket of that name. Attached again and
+  told to stand by, it was what it had been.
+- **Storage servers that take no share** (not planned). The trial's
+  machine ran out of room, the three storage servers refused every
+  share, and the machine was busy with other work. The keeping device
+  told its tools `503` for every change that needed a fold, and left
+  the device that stood by without an answer for 42 seconds: that one
+  took the bucket, since roots were still written, and the first let
+  it go and stood by for it by itself. No key was read back after it.
+- **The logs.** The logs of the four devices over the trial's hours,
+  and the log of the pod's agent, name no bucket and no key of an
+  object.
+
+### What the trial found, and what was changed
+
+1. **A device that took a bucket still said that it stood by for it**,
+   in its status and in its root. It stands by for a bucket it keeps
+   no longer.
+2. **An attached device that looked before the bucket was taken
+   waited five minutes.** It found the bucket where it was, looked
+   again five minutes later, and its tool was refused all that time.
+   It looks again every ten seconds for a minute and a half, and every
+   twenty for ten minutes, where another device can have the bucket.
+3. **After a question that got no answer, an attached device asked
+   again a minute later**, unless a program's request had failed. It
+   asks at every look from then on.
+4. **A keeping device cut off from the storage servers went on
+   telling the device that stood by that it kept the bucket.** Nothing
+   was taken and nothing was answered. It says nothing after a minute
+   without a reading ("Where it differs").
+5. **A tool was answered `403` in the middle of a switch**, for up to
+   ten seconds: the device that had let go of the bucket answers for
+   it as for one that is not there, and the attached device passed
+   that on until its next look. To a tool that is a refusal for good.
+   The attached device answers `503` and looks at once.
+6. **A request that waited for a killed device kept its tool waiting
+   for about a minute** after the bucket was with another device. It
+   is released when the attached device moves.
+7. **`s3 status` said "this device keeps it" of a bucket another
+   device had taken**, in the moments after a restart and for as long
+   as the device was cut off. It says that the device kept the bucket
+   and goes by its own root alone.
+8. **About one change in a thousand was answered `503` for no
+   reason.** The keeping device's reading ended just as a fold had a
+   root of the same device confirmed, so the reading looked older
+   than what the device had confirmed, and the log warned of storage
+   servers out of reach. Such a reading is made once more. A storage
+   server stores a root before it answers for it, so nothing was
+   unsafe in it.
+9. **The log said that a bucket "was deleted"** when it had gone to
+   another device. It says what happened.
+10. **Nothing bounded what stands in a root.** This came from reading
+    the code again, and no trial reached it. It has a bound ("Where it
+    differs").
+11. **A device that stood by asked a lost device once for every bucket
+    it kept**, one question after the other, each with its ten
+    seconds. A device that gave no answer is asked once in a look, and
+    its buckets are taken together.
+12. **The silence was counted from the end of the first question that
+    got no answer**, ten seconds after it was asked. It is counted
+    from the moment that question was asked.
+13. **A look that came round a few thousandths of a second early found
+    the time not up**, and the bucket waited for the next look, ten
+    seconds later. A device whose time was up was asked once more all
+    the same, with the full ten seconds for its answer. A look takes
+    the bucket when the time is up within a moment, and that last
+    question has two seconds. With a wait of twenty seconds most
+    rounds had taken the buckets after thirty of silence; they take
+    them after twenty to twenty-two.
+14. **An attached device waited twice.** The tool of the trial writes
+    through the third device, which is attached and does not stand by.
+    Its request to the killed device was left without an answer only
+    when the connection was given up, about twenty seconds after the
+    kill. Where the device's own question had come before that, it
+    counted twenty seconds of its own from there, or looked again
+    twenty seconds later. It moves at its next look whichever came
+    first, its question or the request, asks a device that left a
+    request without an answer with two seconds for the answer, and
+    looks every ten seconds where it had looked every twenty.
+15. **A request that waited was not released when the device took the
+    bucket itself.** A device that stands by is attached too, and its
+    own tools waited for the device it took the bucket from. This came
+    from reading the code, and no trial showed it. Such a request is
+    released then as well.
+
+16. **A device that gave a bucket up did not stand by for it.** After
+    a switch the bucket had one device, until a person ran `s3 standby`
+    on the device that came back, and a second loss found nobody to
+    take it. The pages said so, and it was left as it was at first. A
+    device that lets a bucket go stands by for it by itself ("Where it
+    differs").
+17. **Two devices that could not reach each other took the bucket from
+    one another in turns.** This came from the test written for the
+    sixteenth, and no trial showed it: with the two cut off from each
+    other and not from the storage servers, the device that came to
+    stand by took the bucket back as soon as its wait was over, then
+    the other did, and the bucket went from number 2 to number 8 in a
+    second of the test's short waits. A device that stands by since
+    its bucket was taken takes it back only from a device that has
+    answered it.
+
+18. **A line of the log counted the buckets beside the committer.**
+    The race detector found it in the test for the seventeenth, run
+    150 at once. The line that says how many buckets were read at a
+    start counted them after the lock was let go, and since this step
+    a device that was away lets a bucket go in that moment. They are
+    counted under the lock.
+
+With findings 6 and 11 to 15 the tool was told OK again 33 to 41
+seconds after a kill, where it had been 67 to 71 in the first run.
+
+### What was left as it is
+
+- **A tool waits half a minute to forty seconds when the keeping
+  device is lost**, with a wait of twenty seconds: up to ten seconds
+  until the first question that gets no answer, the wait, and the
+  attached device's next look. With the two minutes that are the
+  default that is about two minutes and a quarter, which was not
+  tried. Its requests are answered `503` meanwhile, and a request that
+  was on its way to the lost device is left without an answer for the
+  twenty to thirty seconds a connection is held.
+- **A device that asks nothing finds out late.** An attached device
+  and a pod ask the device that keeps the bucket once a minute while
+  no tool asks, so an idle one follows about a minute and a half
+  after the device was lost.
+- **A change that was answered `503` during a switch may have been
+  made.** The tool asks again, and a key stored twice is one key.
+- **A device that comes back does not take its bucket back.** `s3
+  take` there does.
+- **A device that stands by since its bucket was taken waits for a
+  first answer.** Where the device that took the bucket is lost before
+  it has answered the first one once, the first does not take the
+  bucket back by itself: `s3 status` there says that it waits, and `s3
+  take` takes the bucket. That is the price of the seventeenth
+  finding. An agent that is started again does not know that it
+  waited, and counts the silence from its start.
+- **The wait is the last one a person gave.** A device that lets a
+  bucket go takes the wait of the device that took it, and hands its
+  own on when it takes the bucket in its turn. Where a bucket was
+  taken by hand by a device that never stood by, the device it was
+  taken from stands by with two minutes.
+- **A device a bucket was taken from by hand** lets it go at its next
+  reading of the roots, 25 seconds later in the trial, and stands by
+  from then on, also where the person meant to take the device out of
+  use: `s3 standby --off` there says so.
+- **A lending that was ended while the keeping device could not write
+  its root** is in the root a device that takes the bucket reads.
+  `seats end` says so when it happens, and `seats revoke` ends such an
+  issuer for good.
+- **A bucket's earlier states stay with the device that kept it**, as
+  those of a deleted bucket do.
+- **A keeping device whose S3 interface is off counts as silent.**
+- **A pod knows the devices that stand by from the answer that gave it
+  its seat.** A device that is named to the issuer later is known to a
+  pod with its next seat.
+
+### What was not tried
+
+- Windows and macOS. Every device of the trial ran on Linux, and all
+  on one machine: no device was far from another or behind a slow
+  link.
+- The default wait of two minutes. Every device stood by with twenty
+  seconds.
+- The cut from the storage servers and the two devices that take
+  together, on the build as it is. They ran before the last changes
+  to the times (findings 11 to 15); the kill rounds, the cut between
+  the two devices and the cluster ran after them.
+- A device that took a bucket and was lost before it had answered the
+  device it took it from, and a pod while two devices cannot reach
+  each other. A test has the first.
+- More than three devices that can keep one bucket, and a root at the
+  bound of what stands, which only a test fills.
+- A bucket of more than 3 GB or 21,000 keys.
+- A hub of another implementation.
+- Released binaries: that is step 4.
+
 ## The steps, in order
 
 One release. Each step is a pull request, and ends with something that
@@ -1133,7 +1573,8 @@ runs.
    took the bucket; the keeper is cut off from the standby and not from
    the storage servers, and gives the bucket up; it is cut off from the
    storage servers and answers nothing; two standbys start together; a
-   seat follows the switch without a person.
+   seat follows the switch without a person. Built and tried: "Step 3
+   as built".
 4. **The release, and the exits** of the three with the released
    binaries, on the test network and the test cluster. Their record is a
    change of this document and of `docs/`.

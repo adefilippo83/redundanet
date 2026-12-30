@@ -497,6 +497,9 @@ func seatsEnd(ctx context.Context, c *api.Client, name string) error {
 	if err != nil {
 		return err
 	}
+	if e.Warning != "" {
+		defer fmt.Fprintf(seatsErr, "note: %s.\n", e.Warning)
+	}
 	if hours > 0 {
 		fmt.Fprintf(seatsErr, "the issuer lent to %s was ended. The seats it signed, and the ones it signs from now on, are answered nothing by this device, and it is never lent again.\n", name)
 		fmt.Fprintf(seatsErr, "Until it is revoked it can still sign seats, and a storage server still takes what they store, each for at most %s: redundanet seats revoke, with the phrase, ends them all at once.\n", seatHours(hours))
@@ -759,6 +762,17 @@ func issuerGuard(exe string, ask func(ctx context.Context, exe string) (string, 
 	return earlierGuard(exe, ask, issuerRead,
 		"A device put back to an agent before %s does not read the book of seats while it holds an issuer, and answers no seat at all then, so no issuer is appointed beside one it does not know",
 		"A device put back to it would not read the book of seats while it holds an issuer, and would answer no seat at all, so no issuer is appointed")
+}
+
+// standbyGuard refuses to give a bucket a number, to stand by for one
+// and to take one beside an earlier agent: its root would carry who
+// keeps the bucket in records such an agent does not know, which it
+// drops at its next fold, and it would answer for a bucket without
+// reading the roots first, as if no device stood by (RFC 0007).
+func standbyGuard(exe string, ask func(ctx context.Context, exe string) (string, error)) error {
+	return earlierGuard(exe, ask, issuerRead,
+		"A device put back to an agent before %s does not know a bucket that several devices can keep, and would answer for it without looking whether another device took it, so no device stands by beside one it does not know",
+		"A device put back to it would not know a bucket that several devices can keep, and would answer for it without looking whether another device took it, so no device stands by")
 }
 
 // earlierGuard is the two guards: no is said beside an earlier agent

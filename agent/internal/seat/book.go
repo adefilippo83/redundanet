@@ -67,6 +67,13 @@ type Buckets interface {
 	Unseat(seats []identity.Key)
 }
 
+// roomed is a Buckets that says whether a bucket can be lent to one
+// more issuer: one whose root has to say so, for a device that takes
+// the bucket (RFC 0007), and has no room to.
+type roomed interface {
+	Room(ctx context.Context, bucket string) error
+}
+
 // Config makes a book.
 type Config struct {
 	Dir  string
@@ -808,6 +815,13 @@ func (b *Book) Appoint(ctx context.Context, name string, buckets []string, readO
 	for _, bk := range buckets {
 		if err := s3.Keeps(ctx, bk); err != nil {
 			return fmt.Errorf("%s: %w", bk, err)
+		}
+		// A bucket that another device can take says in the root of
+		// this one which issuers it is lent to, and that has its room.
+		if r, ok := s3.(roomed); ok {
+			if err := r.Room(ctx, bk); err != nil {
+				return fmt.Errorf("%s: %w", bk, err)
+			}
 		}
 	}
 	b.mu.Lock()

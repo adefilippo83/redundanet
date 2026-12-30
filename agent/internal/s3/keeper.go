@@ -55,6 +55,11 @@ const (
 	askEntry  = "ent" // the entry of a key
 	askList   = "lst" // a page of a listing
 	askUpload = "upl" // an upload in parts, or the bucket's uploads
+	// The two questions of a switch (RFC 0007), which have the version
+	// askSwitch: does this device keep the bucket and at which number,
+	// and give the bucket a number, since a device stands by for it.
+	askWho    = "who"
+	askNumber = "num"
 )
 
 // How much of an upload's parts a question asks for.
@@ -69,6 +74,20 @@ const (
 // since a change is an entry that goes into a listing, and a field one
 // side does not know must not be dropped on the way.
 const askVersion = 1
+
+// askSwitch is the version of the two questions of a switch and of
+// their answer, which carries what version 1 has no field for. A device
+// from before refuses it as a version it does not know, and is then a
+// device whose buckets have no number.
+const askSwitch = 2
+
+// versionOf is the version a question is asked in.
+func versionOf(op string) int {
+	if op == askWho || op == askNumber {
+		return askSwitch
+	}
+	return askVersion
+}
 
 // answerMax is how long the items of a listing, the parts of an upload
 // or the uploads of a bucket get in one answer before it ends with More
@@ -167,6 +186,11 @@ type heard struct {
 	More    bool            `cbor:"more,omitempty"`
 	Upload  *heardUpload    `cbor:"u,omitempty"`
 	Uploads []heardUpload   `cbor:"us,omitempty"`
+	// Version 2's, the answer to the questions of a switch: whether the
+	// device keeps the bucket, and the number it keeps it at, 0 for a
+	// bucket that has none.
+	Keeps  bool `cbor:"kp,omitempty"`
+	Number int  `cbor:"num,omitempty"`
 }
 
 var (
@@ -176,6 +200,7 @@ var (
 	errNewer     = &apiError{http.StatusNotImplemented, "NotImplemented", "the device that keeps the bucket and this one run versions that do not read each other's questions; update the older"}
 	errKeepers   = errAccessDenied("the device that keeps the bucket does this, and no device attached to it")
 	errReadsOnly = errAccessDenied("this device's seat was lent to read the bucket, and changes nothing in it")
+	errNoStandby = errAccessDenied("a seat stands by for no bucket: a device that stands by holds the member's key")
 )
 
 func refusal(e *apiError) *heard {
@@ -191,7 +216,7 @@ func readQuestion(raw []byte) (*question, *apiError) {
 	if err := identity.UnmarshalLenient(raw, &v); err != nil {
 		return nil, errInvalid("a question that does not read")
 	}
-	if v.V != askVersion {
+	if v.V != askVersion && v.V != askSwitch {
 		return nil, errNewer
 	}
 	var q question
@@ -199,6 +224,8 @@ func readQuestion(raw []byte) (*question, *apiError) {
 		return nil, errInvalid("a question that does not read")
 	}
 	switch {
+	case q.V != versionOf(q.Op):
+		return nil, errNewer
 	case !bucketName.MatchString(q.Bucket):
 		return nil, errInvalid("a question without a bucket's name")
 	case len(q.Key) > 1024 || len(q.Prefix) > 1024 || len(q.After) > 1100:
@@ -234,6 +261,25 @@ func (g *Gateway) kept(ctx context.Context, q *question) *heard {
 	b := g.bucket(q.Bucket)
 	if b == nil {
 		return refusal(errNoSuchBucket)
+	}
+	switch q.Op {
+	case askWho:
+		if ae := g.sure(ctx, q.Bucket); ae != nil {
+			return refusal(ae)
+		}
+		keeps, n := g.who(q.Bucket)
+		return &heard{V: askSwitch, Keeps: keeps, Number: n}
+	case askNumber:
+		n, ae := g.number(ctx, q.Bucket)
+		if ae != nil {
+			return refusal(ae)
+		}
+		return &heard{V: askSwitch, Keeps: true, Number: n}
+	}
+	// A bucket that has a number is answered while this device keeps
+	// it and has read the roots lately (switch.go).
+	if ae := g.may(ctx, q.Bucket); ae != nil {
+		return refusal(ae)
 	}
 	h := &heard{V: askVersion}
 	switch q.Op {
@@ -628,30 +674,38 @@ func (k *Asker) note(err error) {
 }
 
 func (k *Asker) ask(ctx context.Context, q *question) (*heard, *apiError) {
-	q.V = askVersion
+	q.V = versionOf(q.Op)
 	raw, err := identity.Marshal(q)
 	if err != nil {
 		return nil, asAPI(err)
+	}
+	// Whether a device keeps the bucket is asked of devices that may
+	// not: what they answer says nothing of how the keeping device
+	// answers this one's programs.
+	note := k.note
+	if q.Op == askWho {
+		note = func(error) {}
 	}
 	out, err := k.Ask(ctx, raw)
 	if err != nil {
 		if ctx.Err() == nil {
 			// The program's own request ending is not the keeping
 			// device's failure.
-			k.note(err)
+			note(err)
 		}
 		return nil, errAway
 	}
 	var v struct {
 		V int `cbor:"v"`
 	}
-	if err := identity.UnmarshalLenient(out, &v); err != nil || v.V != askVersion {
-		k.note(errNewer)
+	// A refusal is version 1's whatever the question was.
+	if err := identity.UnmarshalLenient(out, &v); err != nil || (v.V != askVersion && v.V != q.V) {
+		note(errNewer)
 		return nil, errNewer
 	}
 	var h heard
 	if err := identity.Unmarshal(out, &h); err != nil {
-		k.note(errNewer)
+		note(errNewer)
 		return nil, errNewer
 	}
 	if h.Status != 0 {
@@ -659,14 +713,37 @@ func (k *Asker) ask(ctx context.Context, q *question) (*heard, *apiError) {
 		if h.Status >= 500 || h.Code == errNoSuchBucket.Code || h.Code == errNotShared.Code {
 			// It answered, and not for the bucket: off, not shared with
 			// this device any more, deleted.
-			k.note(e)
+			note(e)
 		} else {
-			k.note(nil)
+			note(nil)
 		}
 		return nil, e
 	}
-	k.note(nil)
+	note(nil)
 	return &h, nil
+}
+
+// Who asks whether the device keeps the bucket, and at which number. A
+// device from before answers that it does not read the question.
+func (k *Asker) Who(ctx context.Context, bucket string) (keeps bool, n int, ae *apiError) {
+	h, e := k.ask(ctx, &question{Op: askWho, Bucket: bucket})
+	if e != nil {
+		return false, 0, e
+	}
+	return h.Keeps, h.Number, nil
+}
+
+// Number asks the device that keeps the bucket to give it a number,
+// and answers the number it has.
+func (k *Asker) Number(ctx context.Context, bucket string) (int, *apiError) {
+	h, e := k.ask(ctx, &question{Op: askNumber, Bucket: bucket})
+	if e != nil {
+		return 0, e
+	}
+	if !h.Keeps || h.Number < 1 {
+		return 0, errNewer
+	}
+	return h.Number, nil
 }
 
 func (k *Asker) Change(ctx context.Context, bucket string, recs []record) *apiError {

@@ -665,6 +665,12 @@ func podSeatFrom(d, network string, from *seatFrom, lg *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("pod: the seat the issuer signed was not taken: %w", err)
 		}
+		// The devices that stand by for the one that keeps the buckets,
+		// as the issuer names them: the device follows a bucket to one
+		// of them.
+		if err := seat.SaveStandbys(d, standbysOf(got.Keepers, s.Keeper, dev.ID())); err != nil {
+			lg.Warn("the devices that stand by for the one that keeps this seat's buckets could not be written down: the device follows a bucket to none of them until its seat is signed again", "err", err)
+		}
 		_ = os.Remove(filepath.Join(d, "device-key.pending"))
 		lg.Info("this device runs on a seat that ends: it holds no key of the member, reads and writes the buckets its issuer was lent with, and asks for another seat at half of this one's life",
 			"network", network, "member", identity.DisplayCode(st.Member), "device", dev.ID().Short(), "issuer", from.issuer.Short(), "kept_by", s.Keeper.Short(),

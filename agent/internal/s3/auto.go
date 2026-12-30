@@ -283,6 +283,24 @@ func (s *Service) attachRound(ctx context.Context, a *autoAttach) bool {
 		return false
 	}
 	cur := s.attachments()[a.bucket]
+	if s.seat() && len(s.mayKeepers()) > 1 {
+		// A seat whose issuer named devices that stand by: the bucket is
+		// on the device that made the seat or on one of those.
+		if cur != nil && s.mayKeep(cur.device) {
+			s.say(a, "")
+			return true
+		}
+		if to, _ := s.keptBy(ctx, a.bucket, 0); !to.IsZero() && to != a.from {
+			if _, err := s.Attach(ctx, a.bucket, to); err == nil {
+				s.log.Info("attached by itself to a bucket that a device standing by for the one named at start keeps", "peer", to.Short())
+				s.say(a, "")
+				return true
+			}
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+	}
 	if !a.from.IsZero() {
 		// The device was named: as `attach --from`, and no other is asked.
 		if cur == nil || cur.device != a.from {
@@ -414,8 +432,17 @@ func (s *Service) attachTo(bucket string, device identity.Key) error {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	sh := s.shr.clone()
+	was := sh.Attached[bucket]
 	sh.Attached[bucket] = &attachedTo{Device: device.String(), Since: s.cfg.Now().UTC().Truncate(time.Second)}
-	return s.setSharing(sh)
+	if err := s.setSharing(sh); err != nil {
+		return err
+	}
+	if was != nil && was.Device != device.String() {
+		// What a program still waits for from the device the bucket was
+		// attached to is asked again, of this one.
+		s.moved(bucket)
+	}
+	return nil
 }
 
 // AwaitedStatus is a bucket named at start that is not attached, as

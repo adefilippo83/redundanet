@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/s3"
@@ -30,6 +32,13 @@ type S3 interface {
 	Detach(bucket string) error
 	// Whether a program beside the agent may start (RFC 0005).
 	Ready(ctx context.Context) *s3.Ready
+	// Several devices that can keep one bucket (RFC 0007): this device
+	// stands by for a bucket another keeps, or takes it. Told has the
+	// device's root say whom its buckets are lent to, after that
+	// changed, for the device that takes one.
+	Standby(ctx context.Context, bucket string, on bool, after time.Duration) (*s3.Standing, error)
+	Take(ctx context.Context, bucket string) (*s3.Taken, error)
+	Told(ctx context.Context) error
 }
 
 // S3Shared is the answer to sharing a bucket and to taking it back: who
@@ -64,6 +73,11 @@ func (s *Server) needS3(w http.ResponseWriter, r *http.Request) bool {
 	if !s.requireAPI(w, r) {
 		return false
 	}
+	return s.haveS3(w)
+}
+
+// haveS3 says the device has an interface, and answers why not.
+func (s *Server) haveS3(w http.ResponseWriter) bool {
 	if s.s3() == nil {
 		if s.keyless() {
 			http.Error(w, noKeyHere, http.StatusNotImplemented)
@@ -352,6 +366,97 @@ func (s *Server) apiS3Detach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"result": "detached"})
+}
+
+// needS3Switch is needS3 for the two requests that move a bucket from
+// one device to another. They are the command line's alone, as the
+// requests about seats are: no page asks them.
+func (s *Server) needS3Switch(w http.ResponseWriter, r *http.Request) bool {
+	if !s.auth.bearer(r) {
+		http.Error(w, "standing by for a bucket and taking one are the command line's: redundanet s3 standby, redundanet s3 take", http.StatusForbidden)
+		return false
+	}
+	// The request was held to the token once, and is not again: what
+	// signs it is good for one asking.
+	return s.haveS3(w)
+}
+
+func (s *Server) apiS3Standby(w http.ResponseWriter, r *http.Request) {
+	if !s.needS3Switch(w, r) {
+		return
+	}
+	var in struct {
+		Bucket string `json:"bucket"`
+		Off    bool   `json:"off"`
+		After  int    `json:"after_s"`
+	}
+	if !s3Input(w, r, &in) {
+		return
+	}
+	if in.After < 0 {
+		http.Error(w, "the wait is a number of seconds", http.StatusBadRequest)
+		return
+	}
+	out, err := s.s3().Standby(r.Context(), in.Bucket, !in.Off, time.Duration(in.After)*time.Second)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, out)
+}
+
+func (s *Server) apiS3Take(w http.ResponseWriter, r *http.Request) {
+	if !s.needS3Switch(w, r) {
+		return
+	}
+	var in struct {
+		Bucket string `json:"bucket"`
+	}
+	if !s3Input(w, r, &in) {
+		return
+	}
+	out, err := s.s3().Take(r.Context(), in.Bucket)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, out)
+}
+
+// told has the device's root say whom its buckets are lent to, after
+// the book changed, and answers what could not be done yet: nothing on
+// a device none of whose buckets a device stands by for.
+func (s *Server) told(ctx context.Context) string {
+	x := s.s3()
+	if x == nil {
+		return ""
+	}
+	if err := x.Told(ctx); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// S3Standby makes this device stand by for a bucket another device of
+// the member keeps, or no longer. An agent from before has no such
+// request.
+func (c *Client) S3Standby(ctx context.Context, bucket string, off bool, after time.Duration) (*s3.Standing, error) {
+	var out s3.Standing
+	err := c.doJSON(ctx, http.MethodPost, "/api/s3/standby", map[string]any{"bucket": bucket, "off": off, "after_s": int(after / time.Second)}, &out)
+	if err != nil && unknown(err) {
+		return nil, errors.New("the running agent is older than this command, and stands by for no bucket. Restarting the service brings the agent this command is")
+	}
+	return &out, err
+}
+
+// S3Take takes a bucket another device of the member keeps.
+func (c *Client) S3Take(ctx context.Context, bucket string) (*s3.Taken, error) {
+	var out s3.Taken
+	err := c.doJSON(ctx, http.MethodPost, "/api/s3/take", map[string]any{"bucket": bucket}, &out)
+	if err != nil && unknown(err) {
+		return nil, errors.New("the running agent is older than this command, and takes no bucket. Restarting the service brings the agent this command is")
+	}
+	return &out, err
 }
 
 // S3Share shares a bucket this device keeps with the member's other

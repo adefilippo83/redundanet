@@ -2,10 +2,13 @@ package s3
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
+	"github.com/adefilippo83/redundanet/agent/internal/seat"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
 	"github.com/adefilippo83/redundanet/agent/internal/tail"
 )
@@ -51,7 +54,131 @@ const (
 	// flagWrapped, on a put and a prt: the entry is too long for the tail
 	// and is in a listing of its own, which the record names as a folder.
 	flagWrapped
+	// flagGiven, on a kps: the device kept the bucket at the number and
+	// gave it up.
+	flagGiven
+	// On a lnd: the one it names reads the bucket and changes nothing in
+	// it; it is every device of the member; it is an issuer of seats.
+	flagReadOnly
+	flagEvery
+	flagIssuer
 )
+
+// What stands in the tail (RFC 0007, "The switch"): who keeps a bucket
+// that has a number, who claims it, who stands by for it and with which
+// wait the device that keeps it did, and with whom it is shared and
+// lent. No fold takes these out: they are not changes
+// of a bucket's keys, they say whose the bucket is, and every root the
+// device writes carries them as they are at that moment. A device whose
+// buckets have no number carries none, and its tail is byte for byte
+// what it was.
+//
+// They are records of the tail's one form. An agent from before reads
+// such a tail of another device as it reads any: they name nothing on
+// the network, so a cleanup counts nothing for them, and a bucket taken
+// over by a person (`s3 copy --device`) passes them over.
+const (
+	// opKeeps: this device keeps the bucket at the number in Part, or
+	// with flagGiven last kept it at that number and gave it up.
+	opKeeps = "kps"
+	// opClaims: this device claims the bucket at the number in Part,
+	// and has not made the claim good.
+	opClaims = "clm"
+	// opStands: this device stands by for the bucket, and takes it
+	// after Part seconds without an answer of the device that keeps it.
+	opStands = "sby"
+	// opLent: the bucket is shared with the device, or lent to the
+	// issuer, that Key names, or with flagEvery shared with every device
+	// of the member. For an issuer the entry carries the lending
+	// (lentForm).
+	opLent = "lnd"
+	// opWaited: this device keeps the bucket, and stood by for it with
+	// Part seconds when it took it. The device it took the bucket from
+	// stands by for it with the same, once it has let the bucket go.
+	opWaited = "wtd"
+	// opGiven is a change, the one a switch makes on the device that
+	// kept the bucket: the bucket is another device's now, and leaves
+	// this one as a deleted bucket does, whatever it holds.
+	opGiven = "gvn"
+)
+
+// stands says a record is one that stands in the tail.
+func stands(op string) bool {
+	switch op {
+	case opKeeps, opClaims, opStands, opLent, opWaited:
+		return true
+	}
+	return false
+}
+
+// split takes the records that stand out of a tail as it was read.
+func split(recs []record) (standing, changes []record) {
+	for i := range recs {
+		if stands(recs[i].Op) {
+			standing = append(standing, recs[i])
+		} else {
+			changes = append(changes, recs[i])
+		}
+	}
+	return standing, changes
+}
+
+// lentForm is what a lnd carries of a lending to an issuer, in the
+// entry's own bytes: what the book of seats of a device that takes the
+// bucket needs to answer the issuer's seats as the device before it
+// did. It has a version and is decoded strictly: a new field is a new
+// version, and a device that does not read a lending does not take the
+// bucket.
+type lentForm struct {
+	V      int    `cbor:"v"`
+	Name   string `cbor:"n"`
+	Serial uint64 `cbor:"s"`
+	Hours  int    `cbor:"h"`
+	Made   int64  `cbor:"m"`           // the appointment's, unix seconds
+	Lent   int64  `cbor:"l"`           // when it was lent, unix seconds
+	Ends   int64  `cbor:"e,omitempty"` // when the appointment ends, unix seconds; 0 never
+}
+
+const lentVersion = 1
+
+// Carried is a lending to an issuer as a root carries it for the device
+// that takes the bucket (Seats.Issued, Seats.Adopt).
+type Carried = seat.Carried
+
+// lentRecord is the record of a lending to an issuer.
+func lentRecord(bucket string, c Carried) (record, error) {
+	f := lentForm{V: lentVersion, Name: c.Name, Serial: c.Serial, Hours: c.Hours, Made: c.Made.Unix(), Lent: c.Lent.Unix()}
+	if !c.Ends.IsZero() {
+		f.Ends = c.Ends.Unix()
+	}
+	b, err := identity.Marshal(&f)
+	if err != nil {
+		return record{}, err
+	}
+	flags := flagIssuer
+	if c.ReadOnly {
+		flags |= flagReadOnly
+	}
+	return record{Op: opLent, Bucket: bucket, Key: c.Issuer.String(), Flags: flags, Entry: &snapshot.Entry{Kind: snapshot.KindFile, Inline: b}}, nil
+}
+
+// carriedOf reads the record of a lending to an issuer.
+func carriedOf(rec *record) (Carried, error) {
+	var c Carried
+	k, err := identity.ParseKey(rec.Key)
+	if err != nil || k.IsZero() || rec.Flags&flagIssuer == 0 || rec.Entry == nil {
+		return c, errors.New("a lending that names no issuer")
+	}
+	var f lentForm
+	if err := identity.Unmarshal(rec.Entry.Inline, &f); err != nil || f.V != lentVersion {
+		return c, errors.New("a lending in a form this version does not read")
+	}
+	c = Carried{Issuer: k, Name: f.Name, Serial: f.Serial, Hours: f.Hours, Made: time.Unix(f.Made, 0).UTC(), Lent: time.Unix(f.Lent, 0).UTC(), ReadOnly: rec.Flags&flagReadOnly != 0}
+	if f.Ends != 0 {
+		c.Ends = time.Unix(f.Ends, 0).UTC()
+	}
+	return c, nil
+}
 
 const (
 	// softTail is how long the note gets before a fold begins in the

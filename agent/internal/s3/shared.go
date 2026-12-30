@@ -229,6 +229,12 @@ func (s *Service) removing(bucket string, remove func()) error {
 // cannot be said to lend the bucket no longer: nothing is forgotten in
 // memory that is not forgotten in the file.
 func (s *Service) forget(bucket string) error {
+	return s.forgetAs(bucket, "a bucket that was shared was deleted, and is shared no longer")
+}
+
+// forgetAs is forget with what the log says of it: a bucket that
+// another device of the member keeps now was not deleted.
+func (s *Service) forgetAs(bucket, said string) error {
 	// The seats first, and outside the lock: the book is asked under it.
 	seats := 0
 	if s.cfg.Seats != nil {
@@ -256,7 +262,7 @@ func (s *Service) forget(bucket string) error {
 		}
 	}
 	delete(s.counts, bucket)
-	s.log.Info("a bucket that was shared was deleted, and is shared no longer", "seats", seats)
+	s.log.Info(said, "seats", seats)
 	return nil
 }
 
@@ -274,7 +280,7 @@ var ErrRefuses = errors.New("that device does not answer this one")
 // attached to.
 func (s *Service) keeperOf(bucket string) Keeper {
 	if a := s.attachments()[bucket]; a != nil {
-		return a.asker
+		return followed{Keeper: a.asker, s: s, bucket: bucket}
 	}
 	return nil
 }
@@ -346,6 +352,24 @@ func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *
 	if readOnly && !reads(q.Op) {
 		s.smu.Unlock()
 		return refusal(errReadsOnly)
+	}
+	if q.Op == askNumber {
+		// A device that stands by takes the bucket with the member's
+		// key: no seat does. And the bucket is given a number only
+		// where this device could be put back to an agent that knows
+		// what a number is.
+		var no *apiError
+		if peer.Seat() {
+			no = errNoStandby
+		} else if s.cfg.GuardSwitch != nil {
+			if err := s.cfg.GuardSwitch(); err != nil {
+				no = &apiError{409, "InvalidRequest", "the device that keeps the bucket gives it no number: " + err.Error()}
+			}
+		}
+		if no != nil {
+			s.smu.Unlock()
+			return refusal(no)
+		}
 	}
 	g := s.live.Load()
 	if g == nil {
@@ -428,6 +452,14 @@ const badName = "a bucket's name is 3 to 63 lower-case letters, digits, dots and
 // named, beside those named before. It answers who the bucket is shared
 // with from now on: nil for every device.
 func (s *Service) Share(ctx context.Context, bucket string, devices []identity.Key) ([]identity.Key, error) {
+	with, err := s.share(ctx, bucket, devices)
+	if err == nil {
+		s.tell(bucket)
+	}
+	return with, err
+}
+
+func (s *Service) share(ctx context.Context, bucket string, devices []identity.Key) ([]identity.Key, error) {
 	if s.seat() {
 		return nil, ErrSeatKeeps
 	}
@@ -450,6 +482,31 @@ func (s *Service) Share(ctx context.Context, bucket string, devices []identity.K
 	for _, d := range devices {
 		if d == s.cfg.Device {
 			return nil, errors.New("that is this device, which keeps the bucket")
+		}
+	}
+	// A bucket that has a number says in every root whom it is shared
+	// with, for the device that takes it: that has its room (fits).
+	if g.keepingOf(bucket) != nil {
+		s.smu.Lock()
+		w := s.shr.Shared[bucket]
+		var more []record
+		switch {
+		case len(devices) > 0:
+			// By name: a bucket that was shared with every device is
+			// shared with these from now on.
+			for _, d := range devices {
+				if w == nil || w.All || !w.with(d) {
+					more = append(more, record{Op: opLent, Bucket: bucket, Key: d.String()})
+				}
+			}
+		case w == nil || (!w.All && len(w.Devices) == 0):
+			// With every device: one record, in the place of those of
+			// the devices it was shared with by name.
+			more = []record{{Op: opLent, Bucket: bucket, Flags: flagEvery}}
+		}
+		s.smu.Unlock()
+		if len(more) > 0 && !g.fits(more...) {
+			return nil, errNoRoom
 		}
 	}
 	s.smu.Lock()
@@ -493,6 +550,14 @@ func keysOf(devices []string) []identity.Key {
 // answered for a device it is taken from ends, and the next is refused.
 // It answers who the bucket is still shared with.
 func (s *Service) Unshare(bucket string, devices []identity.Key) ([]identity.Key, error) {
+	with, err := s.unshare(bucket, devices)
+	if err == nil {
+		s.tell(bucket)
+	}
+	return with, err
+}
+
+func (s *Service) unshare(bucket string, devices []identity.Key) ([]identity.Key, error) {
 	if s.seat() {
 		return nil, ErrSeatKeeps
 	}
@@ -607,8 +672,9 @@ func (s *Service) Attach(ctx context.Context, bucket string, from identity.Key) 
 		if from.IsZero() {
 			from = s.cfg.Keeper
 		}
-		if from != s.cfg.Keeper {
-			return nil, errors.New("this device runs on a seat, and attaches to the device that made the seat and to no other")
+		// Or one its issuer says stands by for that device (RFC 0007).
+		if !s.mayKeep(from) {
+			return nil, errors.New("this device runs on a seat, and attaches to the device that made the seat, or to one its issuer says stands by for that device, and to no other")
 		}
 	}
 	g, err := s.own(ctx)
@@ -666,11 +732,36 @@ func (s *Service) Attach(ctx context.Context, bucket string, from identity.Key) 
 }
 
 // Detach makes this device's interface no longer answer a bucket another
-// device keeps. Nothing on the network changes.
+// device keeps. Nothing of the bucket changes; a device that stood by
+// for it says in its root that it does so no longer.
 func (s *Service) Detach(bucket string) error {
 	if s.auto[bucket] != nil {
 		return errors.New(whyNoDetach)
 	}
+	if err := s.detach(bucket); err != nil {
+		return err
+	}
+	// A device stands by for a bucket it is attached to, and one a
+	// bucket was taken from does so without a person having asked:
+	// detached, it stands by no longer. With the interface off its root
+	// says so until `s3 standby --off`.
+	if g := s.live.Load(); g != nil && g.isLoaded() {
+		if _, ok := g.standsFor()[bucket]; ok {
+			ctx, cancel := context.WithTimeout(s.base, 30*time.Second)
+			defer cancel()
+			if err := g.standFor(ctx, bucket, false, 0); err != nil {
+				s.log.Warn("this device was detached from a bucket it stood by for, and the root that says it stands by no longer did not reach a majority yet; it is written again", "err", err)
+			} else {
+				s.log.Info("this device was detached from a bucket it stood by for, and stands by for it no longer")
+			}
+		}
+	}
+	return nil
+}
+
+// detach takes a bucket off the list of the ones this device is
+// attached to.
+func (s *Service) detach(bucket string) error {
 	s.smu.Lock()
 	defer s.smu.Unlock()
 	if s.shr.Attached[bucket] == nil {
@@ -747,7 +838,7 @@ func rootNames(ctx context.Context, eng engine.Engine, indexCap, note, bucket st
 		switch recs[i].Op {
 		case opMake, opPoint:
 			has = true
-		case opRemove:
+		case opRemove, opGiven:
 			has = false
 		}
 	}
