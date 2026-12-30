@@ -603,6 +603,9 @@ func TestTheLogNamesNoBucketGivenAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	soon(t, "the move", func() bool { return a.keptBy(bucket) == k2.key }, func() string { return a.keptBy(bucket).Short() })
+	// The line that says the attachment moved is written after the
+	// attachment is: it is waited for, and the log is read after it.
+	soon(t, "the line of the move", func() bool { return strings.Contains(out.String(), "the attachment moved") }, func() string { return "the log does not have it" })
 	a.s.Status(ctx)
 	a.end()
 	k.end()
