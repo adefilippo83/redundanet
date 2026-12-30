@@ -29,6 +29,11 @@ const (
 	TypeList     = "list"     // the objects this server holds for the asking member
 	TypeRevoke   = "revoke"   // a member's signed device revocation, applied and kept by the server
 	TypeUsage    = "usage"    // the share bytes this server holds for the asking member
+	// TypeSeatsEnded is a member's signed word that every seat it made
+	// before a moment is ended (RFC 0007), applied and kept by the server
+	// as a revocation is. A server from before answers that it does not
+	// know the request.
+	TypeSeatsEnded = "seats-ended"
 	// A member looking at another device of theirs, which every device
 	// answers, storage node or not: see Remote.
 	TypeView = "view" // this device's status and its last log lines
@@ -66,16 +71,17 @@ type Request struct {
 	Type         string                     `cbor:"type"`
 	StorageIndex object.StorageIndex        `cbor:"si"`
 	Number       uint8                      `cbor:"n"`
-	Descriptor   *object.SignedDescriptor   `cbor:"descriptor,omitempty"` // put
-	From         int                        `cbor:"from"`                 // get: first segment
-	To           int                        `cbor:"to"`                   // get: one past the last segment; 0 means all
-	HashesOnly   bool                       `cbor:"hashes_only"`          // get: the hash list, no blocks
-	Member       identity.Key               `cbor:"member"`               // get-roots
-	Root         *RootEnvelope              `cbor:"root,omitempty"`       // put-root
-	Task         *wire.RepairTask           `cbor:"task,omitempty"`       // put by a repair worker: the hub's signed order
-	Token        *DeleteToken               `cbor:"token,omitempty"`      // delete
-	Revocation   *identity.SignedRevocation `cbor:"revocation,omitempty"` // revoke
-	After        object.StorageIndex        `cbor:"after"`                // list: the page starts after this index
+	Descriptor   *object.SignedDescriptor   `cbor:"descriptor,omitempty"`  // put
+	From         int                        `cbor:"from"`                  // get: first segment
+	To           int                        `cbor:"to"`                    // get: one past the last segment; 0 means all
+	HashesOnly   bool                       `cbor:"hashes_only"`           // get: the hash list, no blocks
+	Member       identity.Key               `cbor:"member"`                // get-roots
+	Root         *RootEnvelope              `cbor:"root,omitempty"`        // put-root
+	Task         *wire.RepairTask           `cbor:"task,omitempty"`        // put by a repair worker: the hub's signed order
+	Token        *DeleteToken               `cbor:"token,omitempty"`       // delete
+	Revocation   *identity.SignedRevocation `cbor:"revocation,omitempty"`  // revoke
+	SeatsEnded   *identity.SignedSeatsEnded `cbor:"seats_ended,omitempty"` // seats-ended
+	After        object.StorageIndex        `cbor:"after"`                 // list: the page starts after this index
 	// Owner says whose object a has or a get is about: an object is the
 	// pair (owner, storage index). A member's device sends its member key,
 	// a repair worker the owner its task names. Zero is a version that

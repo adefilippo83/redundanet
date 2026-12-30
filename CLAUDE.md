@@ -286,12 +286,127 @@ that chain.
   by a request of its own on the local API, which an earlier agent does
   not know and so lends nothing: never by a word added to the request
   that lends. A name is lent one way or the other.
-- **A seat is made with the phrase and with nothing else, and it is
-  ended for good with the phrase and with nothing else.** `seats make`,
-  `seats revoke` and `pod --seats` are the only makers and revokers;
-  each holds the phrase to the device's own member before it does
-  anything, and none keeps it. Lending and ending take no phrase and
-  make no key.
+- **A seat is made with the phrase, or signed by an issuer that the
+  phrase appointed, and it is ended for good with the phrase and with
+  nothing else** (RFC 0005, RFC 0007). `seats make` and `pod --seats`
+  make seats, `seats appoint` appoints an issuer, and `seats revoke`
+  revokes, with `--made-before` too: each holds the phrase to the
+  device's own member before it does anything, and none keeps it. An
+  issuer is appointed with the phrase and with nothing else, and it
+  signs seats that end and nothing else. Lending and ending take no
+  phrase and make no key.
+- **An issuer's signature is checked in one place and is good for one
+  thing.** `verifySeat` in `internal/identity`, behind
+  `SignedCertificate.Verify`, is that place: a certificate an issuer
+  signed has the one role `seat` and serial 0, ends after it begins and
+  within the hours of the appointment the member signed, is not older
+  than that appointment and does not outlive it, and is for a key that
+  is neither the issuer's nor the member's
+  (`TestAnIssuersSignatureIsGoodForASeatAndNothingElse`). The
+  appointment travels in the certificate and is the member's word.
+  Nothing else an issuer signs is anything: no root, no delete token,
+  no revocation, no appointment and no certificate of another role. The
+  records are pinned (`TestASeatThatEndsIsPinned`), a certificate with
+  no issuer is byte for byte what it was
+  (`TestACertificateOfTodayHasNoNewField`), and an agent from before
+  reads no seat that ends
+  (`TestAnAgentFromBeforeDoesNotReadASeatThatEnds`): a new field in a
+  certificate is a device from before that refuses it, and is added
+  only where that is what should happen.
+- **A seat that ends is refused from its end on, by the clock of the
+  one that checks.** `AllowAt` in `internal/manifest` is the one place a
+  device is admitted. It refuses a seat past its end, a seat whose
+  issuer was revoked (by the issuer's key with the serial of its
+  appointment, or with serial 0) and a seat made before the moment of
+  the member's record; the moment it goes by is never earlier than the
+  signing of the manifest in force. A connection that is open is asked
+  again (`recheckEvery` in `cmd/redundanet`), and a storage server and a
+  device of the member ask it for every request of a seat (`admitted`
+  in `internal/shareproto`). What a seat stored stays, and is read as
+  before (`TestAStorageServerHoldsASeatToItsEnd`).
+- **One record ends every seat made before a moment, and it is the
+  member's word.** `seats revoke --made-before` signs it with the
+  phrase, under a domain of its own. It ends the seats whose
+  certificate is older and the issuers whose appointment is (`MadeAt`
+  in `internal/identity`), and covers no certificate that is not a
+  seat's: it touches no laptop, storage node or hub. A device keeps one
+  for a member, the latest, in `seats-ended.cbor`, and it is not one of
+  the revocations a device keeps a bounded number of
+  (`TestTheRecordThatEndsSeatsIsKeptOneForAMember`). A hub keeps it and
+  sends it to each device that connects; a storage server takes it from
+  a device of the network, and from no seat and no node without the key
+  (`TestAStorageServerTakesTheRecordThatEndsSeats`). A moment that is
+  still to come is refused where the record is signed
+  (`madeBeforeMoment`). `Book.EndedBefore` takes out of `seats.json`
+  what the record ends, and only for a record of the device's own
+  member.
+- **A bucket is lent to an issuer by `seats appoint`, and in no other
+  way.** The book holds an issuer by its public key and the serial of
+  its appointment, and holds nothing that signs: the issuer's text
+  leaves `seats appoint` in one place, its output or the file `--out`
+  names, and is never sent to the agent (`TestSeatsAppoint`).
+  `Book.Lent` goes by the certificate of the connection a question came
+  on: by the device's key for a seat the member signed, and by the
+  issuer and the appointment's serial for a seat that ends
+  (`TestABucketIsLentToAnIssuer`). While the book holds an issuer it has
+  version 3, which an earlier agent does not read, and it is version 1
+  or 2 byte for byte once the last issuer left
+  (`TestABookWithAnIssuerIsReadStrictly`). `seats appoint` is refused
+  beside an earlier agent that would not read such a book
+  (`issuerGuard`), and is asked by a request of its own on the local
+  API. `seats revoke` leaves room for the revocations of devices
+  (`revocationsKept`): seats that do not fit are not revoked in part.
+- **The issuer's listener is its own, and is held to one question.**
+  `Listen` in `internal/issuer` is the one place it is made. With
+  `--local`, where whoever reaches the port is given a seat, it refuses
+  an address that is not a loopback IP. `May` is the one place that
+  says who is given a seat, and a server without it answers nobody:
+  another way to say who may ask is a decision of its own, never a flag
+  added in passing. The question and its answer have a version and are
+  decoded strictly (`TestTheQuestionAndItsAnswerArePinned`), are
+  bounded in size and in time, and an address asks a bounded number of
+  times a minute (`TestWhatReachesThePortIsBounded`). The question has
+  no field for a key: the seat is for the key the asking end proved.
+  The `issuer` command is no agent: it has no data directory, no
+  identity on the network and no member secret, and reaches no storage
+  server and no hub. An issuer's text comes in by a file, to `issuer`
+  and to `seats show`, never by a command line, and is in no log
+  (`TestTheLogHoldsNothingOfAnIssuer`, `TestTheIssuerCommand`).
+- **A device on a seat that ends asks the issuer it was told of, and
+  its identity is written once.** `pod --seat-from` makes the device's
+  key, asks with that one key until it is answered and takes the seat
+  through `takeSeat`: an identity is still written in no fifth place.
+  The device holds an address to the issuer's key before it sends
+  anything (`TestAnIssuerOfAnotherKeyIsToldNothing`), and holds the
+  answer to a seat that ends, for its own key, by that issuer. A
+  certificate that was signed again is kept in memory (`seatLife` in
+  `cmd/redundanet`) and is never written to the identity file; the
+  agent presents it on the connections it makes from then on, and what
+  the device signs carries it (`Config.CertNow` in `internal/engine`).
+  At the seat's end, with no other, the S3 interface answers
+  `503 SlowDown` to every request (`TestTheInterfaceAtItsSeatsEnd`). A
+  seat that ends has no `rn3:seat:` text (`endsNoText` in
+  `internal/seat`): it is asked for, not handed over.
+- **A device on a seat leaves a peer that refused its certificate
+  alone, and no other device does.** A seat that ends is refused by a
+  storage device from before, by every device from its end on, and by
+  a device that knows its issuer revoked: the device on the seat dials
+  such a peer again after half a minute, then after twice as long each
+  time, up to ten minutes (`wasRefused` in `internal/transport`). What
+  counts is what `refusedCertificate` names and nothing else: the
+  alerts TLS has for a certificate, and the close by which a peer says
+  that it looked again and no longer admits the device, each only when
+  the other end sent it. From the refusal until a connection to that
+  peer is filed again, a request to it is answered at once that there
+  is no path, and is not made to wait for a connection that nobody is
+  making (`TestARequestToAPeerThatRefusedDoesNotWait`,
+  `TestAPeerThatNoLongerAdmitsASeat`). It
+  is so only where `Config.Seat` says that the device runs on a seat
+  (`TestAPeerThatRefusesTheCertificateIsLeftAlone`): a laptop that was
+  admitted a minute ago is refused only until its peers read the
+  manifest, and dials as before
+  (`TestADeviceThatIsNoSeatDialsAsBefore`). The channel to a hub has
+  its own wait and is not changed.
 - **A seat's text is on no command line and in no log.** It leaves the
   agent in one answer, the one to `seats lend`, which the command
   prints to its output, or writes to the file `--out` names for its

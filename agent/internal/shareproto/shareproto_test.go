@@ -59,6 +59,8 @@ type policy struct {
 	capFor       map[identity.Key]int64
 	allowed      map[identity.Key]bool
 	revoked      []*identity.SignedRevocation
+	ended        []*identity.SignedSeatsEnded
+	admit        func(identity.Peer) error // what Admit answers, when set
 }
 
 // Revoke keeps what a peer delivered, as the agent's policy does.

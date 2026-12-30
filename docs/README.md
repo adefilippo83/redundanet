@@ -10,7 +10,7 @@ RedundaNet 3 is the current product. One page per topic; every page stands on it
 - [kubernetes.md](kubernetes.md): backing up a namespace of a Kubernetes cluster with a pod that holds the agent and restic: the chart, the pod's identity, what is backed up, and the way back from the twelve words when the namespace or the cluster is lost; Velero with the agent beside it, for a whole cluster with the files of its volumes; and seats, with which a cluster holds no word of the phrase.
 - [configuration.md](configuration.md): the v3 manifest keys, `agent.env`, `backup.yaml`, data directories, channels, the local API.
 - [operators.md](operators.md): editing and signing the manifest, more than one operator and their quorum, revocations, encoding transitions, grace and minimum version, the retention lock, the hub runbooks.
-- [security.md](security.md): the threat model in short: keys and phrase, which devices hold the key and their disks, what the hub sees, device revocation, the local page, phrase loss, a lost device, a cluster on seats.
+- [security.md](security.md): the threat model in short: keys and phrase, which devices hold the key and their disks, what the hub sees, device revocation, the local page, phrase loss, a lost device, a cluster on seats, an issuer of seats.
 - [architecture.md](architecture.md): what runs today: agent, hub, storage servers, manifest, release index, and the package map.
 - [cli.md](cli.md): every command of the `redundanet` binary with its flags.
 - [faq.md](faq.md): short answers to the questions members ask.

@@ -366,7 +366,7 @@ func (e *Native) Repair(ctx context.Context, rc object.ReadCap) (*Health, error)
 	if again, _ := enc.ReadCap(); again != rc {
 		return hl, errors.New("engine: the re-encoded object differs from the capability")
 	}
-	sd, err := object.Sign(enc.Descriptor, e.cfg.Device, e.cfg.Cert)
+	sd, err := object.Sign(enc.Descriptor, e.cfg.Device, e.cert())
 	if err != nil {
 		return hl, err
 	}

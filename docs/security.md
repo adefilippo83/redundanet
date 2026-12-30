@@ -110,6 +110,12 @@ The owner ends the seats on the keeping device and sets the bucket back there. W
 
 A cluster that holds the twelve words, or the device that keeps the bucket, holds the member's keys. Nothing here protects the member from that cluster.
 
+## An issuer of seats
+
+A seat can also be one that ends by itself, signed by an issuer the phrase appointed ([s3.md](s3.md#seats-that-end)). The issuer's text is one line that signs: whoever holds it makes seats that read, write and delete in the buckets it was lent with, each for the hours the appointment allows and no longer, and nothing else of yours. It signs no laptop, no storage node and no hub, it appoints nobody, and it holds no key that opens a backup. The program that answers with it, `redundanet issuer --local`, gives a seat to whoever reaches its loopback address: every program of that machine.
+
+A text that got out is ended on the keeping device, which answers its seats nothing from that moment, and revoked with the phrase, which is one revocation however many seats it signed. Until the revocation reaches a storage server, a seat of that issuer stores there for the hours left to it. One record, signed with the phrase, ends every seat and issuer made before a moment, for a keeping device that was lost with its list. A seat's end is held by the clock of each device that checks it.
+
 ## Self-update
 
 The agent checks the signed release index hourly, installs only what the index names after verifying hash and size, runs the candidate in probation for up to two minutes, keeps the old binary as `redundanet.old` and rolls back on its own. The release key rotates only through records in the index signed by the key being retired, so an old binary still verifies a newer index. The source can list several release keys and how many of them must sign: a build then installs only from an index that many of its own keys signed, and nothing in an index changes which keys a build counts. Today it lists one, and one decides what devices install. Binaries themselves are unsigned (Windows signing and macOS notarization are set up in the workflow, not yet active); the index is the verification on every platform.

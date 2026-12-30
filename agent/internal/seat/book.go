@@ -38,9 +38,14 @@ const MaxSeats = 1024
 // from before reads it. One in which a lending only reads is version 2,
 // which such an agent does not read, and so lends nothing: it would have
 // answered that seat's changes.
+//
+// A book that holds an issuer (RFC 0007) is version 3, which an agent
+// from before does not read either, and so answers no seat: it would
+// not know a seat that the issuer signed.
 const (
 	bookVersion = 1
 	bookReads   = 2
+	bookIssuers = 3
 )
 
 // BookFile is where the book is kept.
@@ -73,8 +78,12 @@ type Config struct {
 	// read only: a lending that only reads makes the book version 2,
 	// which an agent from before does not read.
 	GuardReadOnly func() error
-	Log           *slog.Logger
-	Now           func() time.Time
+	// GuardIssuer, when set, says why this device appoints no issuer: a
+	// book that holds one is version 3, which an agent from before does
+	// not read.
+	GuardIssuer func() error
+	Log         *slog.Logger
+	Now         func() time.Time
 }
 
 // States of a seat, as Status gives them.
@@ -97,6 +106,14 @@ type Status struct {
 	Made     time.Time
 	Lent     time.Time
 	Ended    time.Time
+	// Issuer says the entry is no seat: it is a key the member appointed
+	// to sign seats that end (RFC 0007), Device is that key, and the
+	// buckets are lent with every seat it signs. Serial is its
+	// appointment's, which a revocation names, and Hours the longest a
+	// seat it signs lasts.
+	Issuer bool
+	Serial uint64
+	Hours  int
 }
 
 // Lending is what Lend answers: the seats of a name, each with its text.
@@ -129,8 +146,19 @@ type entry struct {
 	ReadOnly bool      `json:"read_only,omitempty"`
 	Lent     time.Time `json:"lent,omitzero"`
 	Ended    time.Time `json:"ended,omitzero"`
+	// Issuer is version 3's: the entry is an issuer, Device is its key,
+	// and it holds no seat's text. The device made the issuer's key and
+	// forgot it: what is here is what a lending and a revocation name.
+	Issuer *appointed `json:"issuer,omitempty"`
 
 	key identity.Key
+}
+
+// appointed is what the book keeps of an issuer's appointment.
+type appointed struct {
+	Serial uint64    `json:"serial"`
+	Hours  int       `json:"hours"`
+	Ends   time.Time `json:"ends,omitzero"`
 }
 
 func (e *entry) state() string {
@@ -146,6 +174,10 @@ func (e *entry) state() string {
 func (e *entry) clone() *entry {
 	c := *e
 	c.Buckets = append([]string(nil), e.Buckets...)
+	if e.Issuer != nil {
+		a := *e.Issuer
+		c.Issuer = &a
+	}
 	return &c
 }
 
@@ -228,25 +260,33 @@ func load(dir string, self Self) ([]*entry, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, unread("there is more after it")
 	}
-	if f.Version != bookVersion && f.Version != bookReads {
-		return nil, unread(fmt.Sprintf("version %d, and this agent reads versions %d and %d", f.Version, bookVersion, bookReads))
+	if f.Version != bookVersion && f.Version != bookReads && f.Version != bookIssuers {
+		return nil, unread(fmt.Sprintf("version %d, and this agent reads versions %d, %d and %d", f.Version, bookVersion, bookReads, bookIssuers))
 	}
 	if len(f.Seats) > MaxSeats {
 		return nil, unread("too many seats")
 	}
 	seen := map[identity.Key]bool{}
-	reads := false
+	reads, issuers := false, false
 	for i, e := range f.Seats {
 		n := fmt.Sprintf("seat %d", i+1)
 		if e == nil {
 			return nil, unread(n)
 		}
 		if e.ReadOnly {
-			// Version 2's, and of a seat that is lent.
-			if f.Version != bookReads || e.state() != Lent {
+			// Version 2's and after, and of a seat that is lent.
+			if f.Version == bookVersion || e.state() != Lent {
 				return nil, unread(n)
 			}
 			reads = true
+		}
+		if a := e.Issuer; a != nil {
+			// Version 3's: an issuer is lent from the moment it is
+			// appointed, and the book never held its text.
+			if f.Version != bookIssuers || e.state() == Free || e.Seat != "" || a.Serial == 0 || a.Hours < 1 || a.Hours > identity.MaxSeatHours {
+				return nil, unread(n)
+			}
+			issuers = true
 		}
 		k, err := identity.ParseKey(e.Device)
 		if err != nil || k.IsZero() || k.String() != e.Device || seen[k] || e.Made.IsZero() {
@@ -280,7 +320,7 @@ func load(dir string, self Self) ([]*entry, error) {
 				return nil, unread(n)
 			}
 		}
-		if e.state() == Ended {
+		if e.state() == Ended || e.Issuer != nil {
 			continue
 		}
 		s, err := Parse(e.Seat)
@@ -295,6 +335,10 @@ func load(dir string, self Self) ([]*entry, error) {
 		// The agent writes version 2 for a lending that only reads, and
 		// for nothing else.
 		return nil, unread("version 2 without a lending that only reads")
+	}
+	if f.Version == bookIssuers && !issuers {
+		// And version 3 for an issuer, and for nothing else.
+		return nil, unread("version 3 without an issuer")
 	}
 	return f.Seats, nil
 }
@@ -323,8 +367,11 @@ func (b *Book) save(seats []*entry) error {
 	}
 	version := bookVersion
 	for _, e := range seats {
-		if e.ReadOnly {
+		if e.ReadOnly && version < bookReads {
 			version = bookReads
+		}
+		if e.Issuer != nil {
+			version = bookIssuers
 		}
 	}
 	raw, err := json.MarshalIndent(bookFile{Version: version, Seats: seats}, "", "  ")
@@ -388,16 +435,24 @@ func (b *Book) List() []Status {
 	defer b.mu.RUnlock()
 	out := make([]Status, 0, len(b.seats))
 	for _, e := range b.seats {
-		out = append(out, Status{Device: e.key, State: e.state(), Name: e.Name, Buckets: append([]string(nil), e.Buckets...), ReadOnly: e.ReadOnly, Made: e.Made, Lent: e.Lent, Ended: e.Ended})
+		st := Status{Device: e.key, State: e.state(), Name: e.Name, Buckets: append([]string(nil), e.Buckets...), ReadOnly: e.ReadOnly, Made: e.Made, Lent: e.Lent, Ended: e.Ended}
+		if e.Issuer != nil {
+			st.Issuer, st.Serial, st.Hours = true, e.Issuer.Serial, e.Issuer.Hours
+		}
+		out = append(out, st)
 	}
 	return out
 }
 
-// Count is how many seats are in each state.
+// Count is how many seats are in each state. An issuer is no seat, and
+// is not counted.
 func (b *Book) Count() (free, lent, ended int) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	for _, e := range b.seats {
+		if e.Issuer != nil {
+			continue
+		}
 		switch e.state() {
 		case Free:
 			free++
@@ -540,22 +595,10 @@ func (b *Book) lend(ctx context.Context, name string, buckets []string, count in
 	if count < 0 || count > MaxSeats {
 		return nil, errors.New("--count is a number of seats")
 	}
-	set := map[string]bool{}
-	for _, bk := range buckets {
-		if !bucketName.MatchString(bk) {
-			return nil, errors.New("a bucket's name is 3 to 63 lower-case letters, digits, dots and hyphens")
-		}
-		set[bk] = true
+	buckets, err := cleanBuckets(buckets)
+	if err != nil {
+		return nil, err
 	}
-	buckets = buckets[:0:0]
-	for bk := range set {
-		buckets = append(buckets, bk)
-	}
-	sort.Strings(buckets)
-	if len(buckets) == 0 {
-		return nil, errors.New("a seat is lent with a bucket: --bucket names it, and again for another")
-	}
-
 	// The name as it is lent now, if it is: the same seats, and nothing
 	// changes.
 	again := func() (*Lending, error) {
@@ -563,6 +606,9 @@ func (b *Book) lend(ctx context.Context, name string, buckets []string, count in
 		for _, e := range b.seats {
 			if e.Name != name || e.state() != Lent {
 				continue
+			}
+			if e.Issuer != nil {
+				return nil, fmt.Errorf("%s is lent already, to an issuer that signs its seats. A lending is not changed: lend under another name, and end this one when its seats are no longer used", name)
 			}
 			if e.ReadOnly != readOnly {
 				if e.ReadOnly {
@@ -590,7 +636,6 @@ func (b *Book) lend(ctx context.Context, name string, buckets []string, count in
 	b.mu.RLock()
 	unread, s3 := b.unread, b.buckets
 	var out *Lending
-	var err error
 	if unread == "" {
 		out, err = again()
 	}
@@ -660,6 +705,185 @@ func (b *Book) lend(ctx context.Context, name string, buckets []string, count in
 		return nil, err
 	}
 	return out, nil
+}
+
+// cleanBuckets is the buckets of a lending as the book keeps them:
+// each once, sorted.
+func cleanBuckets(buckets []string) ([]string, error) {
+	set := map[string]bool{}
+	for _, bk := range buckets {
+		if !bucketName.MatchString(bk) {
+			return nil, errors.New("a bucket's name is 3 to 63 lower-case letters, digits, dots and hyphens")
+		}
+		set[bk] = true
+	}
+	out := make([]string, 0, len(set))
+	for bk := range set {
+		out = append(out, bk)
+	}
+	sort.Strings(out)
+	if len(out) == 0 {
+		return nil, errors.New("a seat is lent with a bucket: --bucket names it, and again for another")
+	}
+	return out, nil
+}
+
+// Appoint lends buckets this device keeps under a name to an issuer
+// (RFC 0007): every seat the issuer signs under this appointment is
+// lent with them, for as long as the seat lasts and the lending is not
+// ended. The appointment was signed with the phrase, by whoever calls:
+// the book holds no key that signs one, and never the issuer's own. It
+// keeps the issuer's public key and the appointment's serial, which a
+// lending and a revocation name.
+//
+// A name is lent one way or the other: one that is lent to seats is not
+// lent to an issuer, nor the other way, and the same name again is
+// refused, since the issuer's text was written once and is not here to
+// be given again. The device is asked whether it keeps each bucket
+// before and after the lending is written, as Lend asks.
+func (b *Book) Appoint(ctx context.Context, name string, buckets []string, readOnly bool, ap *identity.SignedAppointment) error {
+	if !lendName.MatchString(name) {
+		return errors.New(badName)
+	}
+	buckets, err := cleanBuckets(buckets)
+	if err != nil {
+		return err
+	}
+	if ap == nil {
+		return errors.New("no appointment was given")
+	}
+	if err := ap.Verify(); err != nil {
+		return errors.New("the appointment does not verify")
+	}
+	a := ap.Appointment
+	switch self := b.cfg.Self; {
+	case a.Network != self.Network:
+		return errors.New("an appointment of another network")
+	case a.Member != self.Member:
+		return errors.New("an appointment of another member")
+	case a.Issuer == self.Device:
+		return errors.New("an appointment of this device's own key")
+	}
+	inUse := func() error {
+		for _, e := range b.seats {
+			if e.key == a.Issuer {
+				return errors.New("an issuer that is in the book already")
+			}
+			if e.Name == name && e.state() == Lent {
+				return fmt.Errorf("%s is lent already. A lending is not changed, and an issuer's text is written once: appoint under another name, and end this one when its seats are no longer used", name)
+			}
+		}
+		if len(b.seats) >= MaxSeats {
+			return fmt.Errorf("a device keeps at most %d seats and issuers: the ended ones leave when they are revoked (redundanet seats revoke)", MaxSeats)
+		}
+		return nil
+	}
+	b.mu.RLock()
+	unread, s3 := b.unread, b.buckets
+	if unread == "" {
+		err = inUse()
+	}
+	b.mu.RUnlock()
+	if unread != "" {
+		return errors.New(unread)
+	}
+	if err != nil {
+		return err
+	}
+	for _, guard := range []func() error{b.cfg.Guard, b.cfg.GuardIssuer} {
+		if guard != nil {
+			if err := guard(); err != nil {
+				return err
+			}
+		}
+	}
+	if readOnly && b.cfg.GuardReadOnly != nil {
+		if err := b.cfg.GuardReadOnly(); err != nil {
+			return err
+		}
+	}
+	if s3 == nil {
+		return errors.New("this device has no S3 interface, and so keeps no bucket to lend with")
+	}
+	for _, bk := range buckets {
+		if err := s3.Keeps(ctx, bk); err != nil {
+			return fmt.Errorf("%s: %w", bk, err)
+		}
+	}
+	b.mu.Lock()
+	if b.unread != "" {
+		b.mu.Unlock()
+		return errors.New(b.unread)
+	}
+	if err := inUse(); err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	now := b.cfg.Now().UTC().Truncate(time.Second)
+	next := append(b.copyAll(), &entry{Device: a.Issuer.String(), Made: a.IssuedAt.UTC(), Name: name, Buckets: buckets, ReadOnly: readOnly, Lent: now,
+		Issuer: &appointed{Serial: a.Serial, Hours: int(a.SeatHours), Ends: a.EndsAt}, key: a.Issuer})
+	if err := b.save(next); err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	b.mu.Unlock()
+	for _, bk := range buckets {
+		kerr := s3.Keeps(ctx, bk)
+		if kerr == nil {
+			continue
+		}
+		// The issuer's text was handed to nobody yet: the entry goes as
+		// if it had not been written.
+		if _, berr := b.Revoked([]identity.Key{a.Issuer}); berr != nil {
+			return fmt.Errorf("%s: %w. The issuer was handed to nobody, and could not be taken out of the book again (%v): redundanet seats end %s ends it", bk, kerr, berr, name)
+		}
+		return fmt.Errorf("%s: %w. Nothing was lent", bk, kerr)
+	}
+	b.log.Info("an issuer was appointed", "issuer", a.Issuer.Short(), "buckets", len(buckets), "read_only", readOnly, "seat_hours", a.SeatHours)
+	return nil
+}
+
+// EndedBefore takes out of the book what the member's word that every
+// seat made before a moment is ended (RFC 0007) ends: the seats whose
+// certificate is older, and the issuers whose appointment is. The
+// network was told with the member's signature, as it is told of a
+// revocation, and what such a record ends is no seat. The questions of
+// those that were lent end. It answers how many left.
+func (b *Book) EndedBefore(rec *identity.SignedSeatsEnded) (int, error) {
+	// The record is this device's member's, on its network, or nothing
+	// leaves the book: another member's word ends none of these seats.
+	if rec == nil || rec.Verify() != nil {
+		return 0, errors.New("the record that ends seats does not verify")
+	}
+	if rec.SeatsEnded.Network != b.cfg.Self.Network || rec.SeatsEnded.Member != b.cfg.Self.Member {
+		return 0, errors.New("the record that ends seats is of another member or another network")
+	}
+	before := rec.SeatsEnded.Before
+	b.mu.RLock()
+	if b.unread != "" {
+		b.mu.RUnlock()
+		return 0, errors.New(b.unread)
+	}
+	var gone []identity.Key
+	for _, e := range b.seats {
+		made := e.Made
+		// A seat's certificate is a moment older than its entry: the
+		// record goes by the certificate, so the book does too while it
+		// has it.
+		if e.Seat != "" {
+			if s, err := Parse(e.Seat); err == nil {
+				made = s.Certificate.Certificate.IssuedAt
+			}
+		}
+		if made.Before(before) {
+			gone = append(gone, e.key)
+		}
+	}
+	b.mu.RUnlock()
+	if len(gone) == 0 {
+		return 0, nil
+	}
+	return b.Revoked(gone)
 }
 
 // End ends the seats lent under a name: from now on they are answered
@@ -775,17 +999,36 @@ func (b *Book) Revoked(seats []identity.Key) (int, error) {
 // question and free to change by another. A seat that was ended, one of
 // another device's book and one the file of which did not read are lent
 // with nothing.
-func (b *Book) Lent(seat identity.Key, bucket string) (lent, readOnly bool) {
+//
+// It goes by the certificate of the connection the question came on,
+// which the mesh verified. A seat the member signed is its own key. A
+// seat that ends (RFC 0007) is its issuer's: it is lent with what the
+// issuer was appointed with here, under the appointment its certificate
+// carries, and with nothing when the book holds that key as a seat or
+// under another appointment. Whether the seat has ended, or its issuer
+// is revoked, is not asked here: that is the rule a connection is made
+// by, asked again before every question (shareproto.Remote).
+func (b *Book) Lent(c *identity.SignedCertificate, bucket string) (lent, readOnly bool) {
+	if c == nil || !c.Seat() {
+		return false, false
+	}
+	key, serial := c.Certificate.Device, uint64(0)
+	if c.Ends() {
+		key, serial = c.Certificate.Issuer, c.Appointment.Appointment.Serial
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.unread != "" {
 		return false, false
 	}
 	for _, e := range b.seats {
-		if e.key != seat {
+		if e.key != key {
 			continue
 		}
 		if e.state() != Lent {
+			return false, false
+		}
+		if c.Ends() != (e.Issuer != nil) || (e.Issuer != nil && e.Issuer.Serial != serial) {
 			return false, false
 		}
 		for _, bk := range e.Buckets {
@@ -796,6 +1039,23 @@ func (b *Book) Lent(seat identity.Key, bucket string) (lent, readOnly bool) {
 		return false, false
 	}
 	return false, false
+}
+
+// Issuers is the names that are lent now to an issuer, which signs the
+// seats: how many they are is not known here.
+func (b *Book) Issuers() map[string]bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	out := map[string]bool{}
+	if b.unread != "" {
+		return out
+	}
+	for _, e := range b.seats {
+		if e.state() == Lent && e.Issuer != nil {
+			out[e.Name] = true
+		}
+	}
+	return out
 }
 
 // ReadOnly is the names seats are lent under now to read only.

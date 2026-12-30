@@ -3,12 +3,15 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
+	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +134,25 @@ func TestTheSeatsAreTheCommandLines(t *testing.T) {
 	if code, _ := ask("GET", "/api/status", ""); code != http.StatusOK {
 		t.Fatalf("the session asked for the status: %d", code)
 	}
+	// What a session would send to appoint an issuer and to end every
+	// seat: both signed by the member, as the command line's are.
+	ap, err := identity.Appoint(seed, identity.Appointment{Network: "testnet", Issuer: identity.Key{7}, Serial: 50, IssuedAt: time.Now().Add(-time.Minute), SeatHours: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apEnc, err := ap.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := identity.EndSeats(seed, identity.SeatsEnded{Network: "testnet", Before: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recEnc, err := rec.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := map[string]bool{}
 	for _, q := range []struct{ method, path, body string }{
 		{"GET", "/api/seats", ""},
 		{"POST", "/api/seats/add", `{"texts":["` + texts[2] + `"]}`},
@@ -139,7 +161,10 @@ func TestTheSeatsAreTheCommandLines(t *testing.T) {
 		{"POST", "/api/seats/lend-read-only", `{"name":"february","buckets":["velero"],"count":1}`},
 		{"POST", "/api/seats/end", `{"name":"january"}`},
 		{"POST", "/api/seats/revoked", `{"seats":["` + list.Seats[0].Device + `"]}`},
+		{"POST", "/api/seats/appoint", `{"name":"february","buckets":["velero"],"appointment":"` + base64.StdEncoding.EncodeToString(apEnc) + `"}`},
+		{"POST", "/api/seats/ended-before", `{"record":"` + base64.StdEncoding.EncodeToString(recEnc) + `"}`},
 	} {
+		asked[q.method+" "+q.path] = true
 		code, body := ask(q.method, q.path, q.body)
 		if code != http.StatusForbidden {
 			t.Errorf("a session asked %s %s: %d", q.method, q.path, code)
@@ -148,8 +173,23 @@ func TestTheSeatsAreTheCommandLines(t *testing.T) {
 			t.Errorf("the answer to a session's %s %s says something of the seats", q.method, q.path)
 		}
 	}
+	// Every request about seats that the server answers was asked: a
+	// new one is not a session's until this test asks it as one.
+	src, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+ /api/seats[^"]*)"`).FindAllSubmatch(src, -1)
+	if len(routes) != len(asked) {
+		t.Errorf("the server answers %d requests about seats, and a session was refused %d", len(routes), len(asked))
+	}
+	for _, m := range routes {
+		if !asked[string(m[1])] {
+			t.Errorf("%s is a request about seats that no session was refused in this test", m[1])
+		}
+	}
 	// Nobody at all is refused the same way, and learns as little.
-	for _, path := range []string{"/api/seats", "/api/seats/lend", "/api/seats/lend-read-only"} {
+	for _, path := range []string{"/api/seats", "/api/seats/lend", "/api/seats/lend-read-only", "/api/seats/appoint", "/api/seats/ended-before"} {
 		method := "POST"
 		if path == "/api/seats" {
 			method = "GET"
@@ -264,7 +304,7 @@ func TestSeatsAreLentToReadOnlyByARequestOfItsOwn(t *testing.T) {
 		t.Fatalf("lent to read only through the API: %v", err)
 	}
 	first, _ := identity.ParseKey(only.Seats[0])
-	if lent, ro := book.Lent(first, "velero"); !lent || !ro {
+	if lent, ro := book.Lent(seatCert(first), "velero"); !lent || !ro {
 		t.Fatalf("the book after a lending to read only: lent %v, read only %v", lent, ro)
 	}
 	both, err := c.SeatsLend(ctx, "backup", []string{"velero"}, 1)
@@ -319,4 +359,125 @@ func TestSeatsAreLentToReadOnlyByARequestOfItsOwn(t *testing.T) {
 	if strings.Contains(logged.String(), "rn3:seat:") || strings.Contains(logged.String(), "restore") || strings.Contains(logged.String(), "velero") {
 		t.Fatal("the log holds a seat's text, a lending's name or a bucket's")
 	}
+}
+
+// seatCert is the certificate of a seat the member signed, as the mesh
+// hands it to the book once it verified it: the book goes by the key
+// and the role, and verifies nothing again.
+func seatCert(k identity.Key) *identity.SignedCertificate {
+	return &identity.SignedCertificate{Certificate: identity.Certificate{Device: k, Roles: []string{identity.RoleSeat}}}
+}
+
+// An issuer is appointed and every seat made before a moment is ended
+// by requests of their own, which the command line asks: an agent from
+// before does not know them, and so lends nothing to an issuer and ends
+// nothing. The agent is sent the appointment and the record, which the
+// member signed and which are no secret, and never a key.
+func TestAnIssuerThroughTheAPI(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	var seed identity.Seed
+	seed[0] = 77
+	dev, err := identity.NewDeviceKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := seat.Open(seat.Config{Dir: t.TempDir(), Self: seat.Self{Network: "testnet", Member: seed.MemberKey(), Device: dev.ID()}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	book.SetBuckets(lends{})
+	snap, logs := h.srv.rt().Snapshot, h.srv.rt().Logs
+	var handed []*identity.SignedSeatsEnded
+	kept := 7
+	h.srv.Attach(Runtime{Snapshot: snap, Seats: book, Logs: logs, Actions: Actions{
+		EndSeats: func(_ context.Context, r *identity.SignedSeatsEnded) (RevokeReport, error) {
+			handed = append(handed, r)
+			return RevokeReport{Servers: 3, ServersTotal: 4, Hubs: 1, HubsTotal: 1}, nil
+		},
+		Revocations: func() (int, int) { return kept, 256 },
+	}})
+	c := NewClient(h.srv.Addr(), h.token)
+
+	is, err := seat.Appoint(seed, "testnet", dev.ID(), 60, time.Now().Add(-time.Minute), 12, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SeatsAppoint(ctx, "pods", []string{"velero"}, true, &is.Appointment); err != nil {
+		t.Fatal(err)
+	}
+	list, err := c.Seats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Seats) != 1 || list.Revocations != 7 || list.RevocationsMost != 256 {
+		t.Fatalf("the list: %+v", list)
+	}
+	if st := list.Seats[0]; !st.Issuer || st.Device != is.Key().String() || st.Name != "pods" || st.State != seat.Lent || st.Serial != 60 || st.Hours != 12 || !st.ReadOnly || len(st.Buckets) != 1 {
+		t.Fatalf("the issuer in the list: %+v", st)
+	}
+	// What is refused: a bucket this device does not keep, the same
+	// name, an appointment of another member, and what is none.
+	other, err := seat.Appoint(seed, "testnet", dev.ID(), 61, time.Now().Add(-time.Minute), 12, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stranger identity.Seed
+	stranger[0] = 78
+	foreign, err := seat.Appoint(stranger, "testnet", dev.ID(), 62, time.Now().Add(-time.Minute), 12, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, err := range map[string]error{
+		"a bucket it does not keep":  c.SeatsAppoint(ctx, "more", []string{"nothere"}, false, &other.Appointment),
+		"a name that is lent":        c.SeatsAppoint(ctx, "pods", []string{"velero"}, false, &other.Appointment),
+		"another member's issuer":    c.SeatsAppoint(ctx, "more", []string{"velero"}, false, &foreign.Appointment),
+		"an appointment with no end": h.post(t, "/api/seats/appoint", `{"name":"more","buckets":["velero"],"appointment":"AAAA"}`),
+		"a body with a word more":    h.post(t, "/api/seats/appoint", `{"name":"more","buckets":["velero"],"appointment":"AAAA","seed":"x"}`),
+	} {
+		if err == nil {
+			t.Errorf("%s: no error", what)
+		}
+	}
+	if got := book.Issuers(); len(got) != 1 {
+		t.Fatalf("a refused appointment is in the book: %v", got)
+	}
+
+	// The record: the network is told first, and what it ends leaves
+	// the book.
+	rec, err := identity.EndSeats(seed, identity.SeatsEnded{Network: "testnet", Before: time.Now().Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.SeatsEndedBefore(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Left != 1 || out.Servers != 3 || out.ServersTotal != 4 || out.Hubs != 1 || len(handed) != 1 || !handed[0].SeatsEnded.Before.Equal(rec.SeatsEnded.Before) {
+		t.Fatalf("the record through the API: %+v, %d handed over", out, len(handed))
+	}
+	if len(book.List()) != 0 {
+		t.Fatal("what the record ends is still in the book")
+	}
+	changed := *rec
+	changed.SeatsEnded.Before = changed.SeatsEnded.Before.Add(time.Hour)
+	if _, err := c.SeatsEndedBefore(ctx, &changed); err == nil || len(handed) != 1 {
+		t.Fatalf("a record that was changed was handed over: %v", err)
+	}
+	// An agent with nothing that hands a record over says so, and one
+	// from before knows neither request: the command says which it is.
+	h.srv.Attach(Runtime{Snapshot: snap, Seats: book, Logs: logs})
+	if _, err := c.SeatsEndedBefore(ctx, rec); err == nil {
+		t.Fatal("a record was taken by an agent that hands none over")
+	}
+}
+
+// post asks a request of the command line's with a body as it is, and
+// gives the error of a status that is no success.
+func (h *harness) post(t *testing.T, path, body string) error {
+	t.Helper()
+	r := h.req("POST", path, map[string]string{"Authorization": "Bearer " + h.token, "Content-Type": "application/json"}, body)
+	defer r.Body.Close()
+	if r.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(r.Body)
+		return errors.New(strings.TrimSpace(string(b)))
+	}
+	return nil
 }

@@ -623,6 +623,16 @@ func (c *hubClient) handleFrame(w *wire.Writer, typ byte, payload []byte) {
 			return
 		}
 		c.ep.cfg.OnRevocation(r)
+	case wire.FrameSeatsEnded:
+		if c.ep.cfg.OnSeatsEnded == nil {
+			return
+		}
+		r, err := identity.DecodeSeatsEnded(payload)
+		if err != nil {
+			c.ep.log.Warn("hub sent a bad record of ended seats", "err", err)
+			return
+		}
+		c.ep.cfg.OnSeatsEnded(r)
 	case wire.FrameRelease:
 		if c.ep.cfg.OnRelease == nil {
 			return

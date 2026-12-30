@@ -160,7 +160,7 @@ func TestTheFramesOfAKeylessDeviceArePinned(t *testing.T) {
 		// What a storage node reports.
 		"FrameCensus": true, "FrameShares": true, "FrameTaskReport": true, "FrameStatement": true,
 		// From a device with the client role, and not from it.
-		"FrameRevocation": false,
+		"FrameRevocation": false, "FrameSeatsEnded": false,
 		// From a hub to a device: a hub reads none of them from anybody.
 		"FrameWelcome": false, "FrameCandidates": false, "FrameError": false, "FrameTask": false, "FrameRelease": false, "FrameStatementAck": false,
 	}

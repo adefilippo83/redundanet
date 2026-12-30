@@ -62,11 +62,19 @@ type seatsRig struct {
 	// most, when it is not 0, is how many revocations are taken before
 	// each further one is refused.
 	most int
+	// ended is the records that end seats made before a moment, as the
+	// network was handed them, and kept and keptMost what the device
+	// says it keeps of the member's revocations.
+	ended          []*identity.SignedSeatsEnded
+	kept, keptMost int
+	// status is what a hub's status says of the devices; "" is a hub
+	// that does not answer.
+	status string
 }
 
 // isLent is Lent's first answer: whether the seat is lent with the bucket.
 func isLent(b *seat.Book, k identity.Key, bucket string) bool {
-	lent, _ := b.Lent(k, bucket)
+	lent, _ := b.Lent(seatCert(k), bucket)
 	return lent
 }
 
@@ -111,6 +119,18 @@ func newSeatsRig(t *testing.T) *seatsRig {
 			}
 			r.revoked = append(r.revoked, rv)
 			return r.report, nil
+		}, EndSeats: func(_ context.Context, rec *identity.SignedSeatsEnded) (api.RevokeReport, error) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.refuse != nil {
+				return api.RevokeReport{}, r.refuse
+			}
+			r.ended = append(r.ended, rec)
+			return r.report, nil
+		}, Revocations: func() (int, int) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return r.kept, r.keptMost
 		}},
 	})
 	return r
@@ -120,15 +140,36 @@ func newSeatsRig(t *testing.T) *seatsRig {
 // outputs.
 func (r *seatsRig) run(seed *identity.Seed, args ...string) (out, said string, err error) {
 	r.t.Helper()
-	oldIn, oldOut, oldErr, oldTerm := stdin, seatsOut, seatsErr, seatsOnTerminal
-	var o, e bytes.Buffer
 	typed := ""
 	if seed != nil {
 		typed = strings.Join(seed.Phrase(), " ") + "\n"
 	}
+	return r.runTyped(typed, args...)
+}
+
+// runTyped is run with what is typed given whole. No hub of a network
+// is asked: the hub is the rig's, and says what the rig's status says.
+func (r *seatsRig) runTyped(typed string, args ...string) (out, said string, err error) {
+	r.t.Helper()
+	oldIn, oldOut, oldErr, oldTerm := stdin, seatsOut, seatsErr, seatsOnTerminal
+	oldHubs, oldFetch := seatsHubs, seatsStatusFetch
+	var o, e bytes.Buffer
 	stdin, seatsOut, seatsErr = bufio.NewReader(strings.NewReader(typed)), &o, &e
 	seatsOnTerminal = func() bool { return false }
-	defer func() { stdin, seatsOut, seatsErr, seatsOnTerminal = oldIn, oldOut, oldErr, oldTerm }()
+	seatsHubs = func(string, string) []string { return []string{"https://hub.invalid/"} }
+	seatsStatusFetch = func(_ context.Context, url string) ([]byte, error) {
+		if url != "https://hub.invalid/status.json" {
+			r.t.Errorf("the hub's status was asked at %s", url)
+		}
+		if r.status == "" {
+			return nil, errors.New("the hub does not answer")
+		}
+		return []byte(r.status), nil
+	}
+	defer func() {
+		stdin, seatsOut, seatsErr, seatsOnTerminal = oldIn, oldOut, oldErr, oldTerm
+		seatsHubs, seatsStatusFetch = oldHubs, oldFetch
+	}()
 	err = runSeats(append(args, "--data-dir", r.dir))
 	return o.String(), e.String(), err
 }
@@ -975,10 +1016,10 @@ func TestSeatsLendReadOnly(t *testing.T) {
 	if err != nil || strings.Contains(line, "\n") {
 		t.Fatalf("lend --read-only wrote no one seat: %v", err)
 	}
-	if lent, ro := r.book.Lent(s.Device(), "velero"); !lent || !ro {
+	if lent, ro := r.book.Lent(seatCert(s.Device()), "velero"); !lent || !ro {
 		t.Fatalf("the seat of lend --read-only: lent %v, read only %v", lent, ro)
 	}
-	if lent, _ := r.book.Lent(s.Device(), "restic"); lent {
+	if lent, _ := r.book.Lent(seatCert(s.Device()), "restic"); lent {
 		t.Fatal("the seat is lent with a bucket that was not named")
 	}
 	if !strings.Contains(said, "with velero, to read only") || !strings.Contains(said, "changes nothing in them") || strings.Contains(said, "writes and deletes") || !strings.Contains(said, s.Device().Short()) {
@@ -996,7 +1037,7 @@ func TestSeatsLendReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lent, ro := r.book.Lent(other.Device(), "velero"); !lent || ro {
+	if lent, ro := r.book.Lent(seatCert(other.Device()), "velero"); !lent || ro {
 		t.Fatalf("the seat of lend: lent %v, read only %v", lent, ro)
 	}
 
@@ -1031,7 +1072,7 @@ func TestSeatsLendReadOnly(t *testing.T) {
 		t.Fatalf("a name lent to change, lent again to read only: %v", err)
 	}
 	r.counts(1, 2, 0)
-	if lent, ro := r.book.Lent(other.Device(), "velero"); !lent || ro {
+	if lent, ro := r.book.Lent(seatCert(other.Device()), "velero"); !lent || ro {
 		t.Fatal("what was refused changed what a seat may do")
 	}
 
@@ -1049,10 +1090,17 @@ func TestSeatsLendReadOnly(t *testing.T) {
 	if _, _, err := r.run(nil, "end", "restore"); err != nil {
 		t.Fatal(err)
 	}
-	if lent, ro := r.book.Lent(s.Device(), "velero"); lent || ro {
+	if lent, ro := r.book.Lent(seatCert(s.Device()), "velero"); lent || ro {
 		t.Fatal("an ended seat is lent")
 	}
 	if strings.Contains(r.log.String(), "rn3:seat:") || strings.Contains(r.log.String(), "restore") || strings.Contains(r.log.String(), "velero") {
 		t.Fatal("the log holds a seat's text, a lending's name or a bucket's")
 	}
+}
+
+// seatCert is the certificate of a seat the member signed, as the mesh
+// hands it to the book once it verified it: the book goes by the key
+// and the role, and verifies nothing again.
+func seatCert(k identity.Key) *identity.SignedCertificate {
+	return &identity.SignedCertificate{Certificate: identity.Certificate{Device: k, Roles: []string{identity.RoleSeat}}}
 }

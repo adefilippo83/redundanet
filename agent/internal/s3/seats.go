@@ -15,10 +15,15 @@ import (
 // nothing with one.
 type Seats interface {
 	// Lent reports whether a seat is lent now, and with the bucket, and
-	// in the same answer whether it was lent to read only.
-	Lent(seat identity.Key, bucket string) (lent, readOnly bool)
+	// in the same answer whether it was lent to read only. It is asked
+	// with the certificate of the connection the question came on: a
+	// seat that ends (RFC 0007) is lent with what its issuer is.
+	Lent(seat *identity.SignedCertificate, bucket string) (lent, readOnly bool)
 	// ReadOnly is the names seats are lent under now to read only.
 	ReadOnly() map[string]bool
+	// Issuers is the names that are lent now to an issuer, which signs
+	// the seats.
+	Issuers() map[string]bool
 	// Lendings is the seats that are lent now: by bucket, then by the
 	// name they were lent under.
 	Lendings() map[string]map[string][]identity.Key
@@ -31,11 +36,22 @@ type Seats interface {
 
 // lent says whether a seat is answered for a bucket, and whether only
 // what it reads: the one place the interface asks.
-func (s *Service) lent(seat identity.Key, bucket string) (lent, readOnly bool) {
+func (s *Service) lent(seat *identity.SignedCertificate, bucket string) (lent, readOnly bool) {
 	if s.cfg.Seats == nil {
 		return false, false
 	}
 	return s.cfg.Seats.Lent(seat, bucket)
+}
+
+// namedBy is the key the book names a seat by: the seat's own, or for a
+// seat that ends (RFC 0007) its issuer's, which is what a lending is
+// ended by and what is counted, however many devices the issuer signed
+// for.
+func namedBy(c *identity.SignedCertificate) identity.Key {
+	if c.Ends() {
+		return c.Certificate.Issuer
+	}
+	return c.Certificate.Device
 }
 
 // reads says whether a question changes nothing: what a seat that was
@@ -75,7 +91,8 @@ func (s *Service) Keeps(ctx context.Context, bucket string) error {
 }
 
 // Unseat ends the questions of these seats that are being answered: the
-// seats were ended, and are answered nothing from that moment.
+// seats were ended, and are answered nothing from that moment. A key is
+// a seat's, or an issuer's for every seat it signed (namedBy).
 func (s *Service) Unseat(seats []identity.Key) {
 	gone := map[identity.Key]bool{}
 	for _, k := range seats {
@@ -85,7 +102,7 @@ func (s *Service) Unseat(seats []identity.Key) {
 	defer s.smu.Unlock()
 	ended := 0
 	for _, a := range s.asking {
-		if gone[a.device] {
+		if a.seat && gone[a.who] {
 			a.ended = true
 			a.cancel()
 			ended++
@@ -108,7 +125,10 @@ type LentStatus struct {
 	Name   string `json:"name"`
 	Seats  int    `json:"seats"`
 	// ReadOnly says the seats read the bucket and change nothing in it.
-	ReadOnly  bool  `json:"read_only,omitempty"`
+	ReadOnly bool `json:"read_only,omitempty"`
+	// Issuer says the name is lent to an issuer, which signs the seats:
+	// how many they are is not known here, and Seats is 0.
+	Issuer    bool  `json:"issuer,omitempty"`
 	Questions int64 `json:"questions"`
 	Changes   int64 `json:"changes"`
 }
@@ -121,10 +141,14 @@ func (s *Service) lentStatus() []LentStatus {
 	var out []LentStatus
 	lend := s.cfg.Seats.Lendings()
 	only := s.cfg.Seats.ReadOnly()
+	issuers := s.cfg.Seats.Issuers()
 	s.smu.Lock()
 	for bucket, names := range lend {
 		for name, seats := range names {
 			ls := LentStatus{Bucket: bucket, Name: name, Seats: len(seats), ReadOnly: only[name]}
+			if issuers[name] {
+				ls.Issuer, ls.Seats = true, 0
+			}
 			for _, k := range seats {
 				if c := s.counts[bucket][k]; c != nil {
 					ls.Questions += c.Questions

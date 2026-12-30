@@ -67,6 +67,14 @@ type Config struct {
 	TCPOnly bool
 	// LoopbackCandidates advertises 127.0.0.1 too, for tests on one machine.
 	LoopbackCandidates bool
+	// Seat says this device runs on a seat. A peer that closes a
+	// connection over a seat's certificate is left alone for a while,
+	// and for longer each time (session.go): a seat is refused as a
+	// matter of course, at its end and by a storage device from before
+	// seats that end, and by then every try is a handshake for nothing.
+	// Every other device dials as it always did: one that was admitted
+	// a moment ago is refused only until its peers have the manifest.
+	Seat bool
 	// OnStream handles a stream a peer opened.
 	OnStream func(peer identity.Peer, path string, s wire.Stream)
 	// Census, when set, supplies the device-level fields of the heartbeat
@@ -83,6 +91,10 @@ type Config struct {
 	// OnRevocation receives a member's signed device revocation a hub
 	// sent, verified; the membership applies and keeps it.
 	OnRevocation func(r *identity.SignedRevocation)
+	// OnSeatsEnded receives a member's signed word that every seat it
+	// made before a moment is ended, which a hub sent, verified; the
+	// membership applies and keeps it.
+	OnSeatsEnded func(r *identity.SignedSeatsEnded)
 	// OnTask receives a repair task a hub sent; report answers that hub on
 	// the same channel. It must not block: the worker queues the task.
 	OnTask func(t *wire.RepairTask, report func(*wire.TaskReport) error)
@@ -117,9 +129,12 @@ type Config struct {
 type Endpoint struct {
 	cfg Config
 	log *slog.Logger
-	udp net.PacketConn // a *net.UDPConn outside tests
-	tr  *quic.Transport
-	ln  *quic.Listener
+	// How long a device on a seat leaves a peer that refused it alone,
+	// as the endpoint found them when it was made.
+	refusedFirst, refusedMost, refusedForgot time.Duration
+	udp                                      net.PacketConn // a *net.UDPConn outside tests
+	tr                                       *quic.Transport
+	ln                                       *quic.Listener
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -176,7 +191,8 @@ func Start(ctx context.Context, cfg Config) (*Endpoint, error) {
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	ep := &Endpoint{cfg: cfg, log: cfg.Log.With("component", "transport"), udp: udp, ctx: ctx, cancel: cancel, sessions: map[identity.Key]*session{}}
+	ep := &Endpoint{cfg: cfg, log: cfg.Log.With("component", "transport"), udp: udp, ctx: ctx, cancel: cancel, sessions: map[identity.Key]*session{},
+		refusedFirst: refusedFirst, refusedMost: refusedMost, refusedForgot: refusedForgot}
 	ep.tr = &quic.Transport{Conn: udp}
 	ln, err := ep.tr.Listen(cfg.Identity.ServerConfig(cfg.Allow), peerQUICConfig)
 	if err != nil {
@@ -297,8 +313,10 @@ var ErrNoPath = errors.New("transport: the peer has not been reachable for some 
 // has no connection now and has had none for noPathAfter. A caller that
 // asks every server the same question, and can do without one, leaves
 // such a peer out in place of giving it noPathWait at each question. A
-// peer this endpoint keeps no session with is not known to be out of
-// reach, and neither is this device.
+// peer that refused the certificate of a device on a seat is such a peer
+// until a connection to it is filed again. A peer this endpoint keeps no
+// session with is not known to be out of reach, and neither is this
+// device.
 func (e *Endpoint) NoPath(peer identity.Key) bool {
 	if peer == e.cfg.Device {
 		return false
@@ -353,6 +371,8 @@ func (e *Endpoint) OpenStream(ctx context.Context, peer identity.Key) (wire.Stre
 				return nil, "", err
 			}
 			// That connection just died; the loop picks the other one.
+		} else if s.refusedNow() {
+			return nil, "", fmt.Errorf("%s refused this device's certificate: %w", peer.Short(), ErrNoPath)
 		} else if time.Since(start) > noPathWait && s.noPath() {
 			return nil, "", fmt.Errorf("no connection to %s: %w", peer.Short(), ErrNoPath)
 		}
@@ -363,6 +383,19 @@ func (e *Endpoint) OpenStream(ctx context.Context, peer identity.Key) (wire.Stre
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// SendSeatsEnded hands a member's signed word that every seat it made
+// before a moment is ended to every hub whose channel is up, which keeps
+// it and spreads it; the count is how many took it.
+func (e *Endpoint) SendSeatsEnded(r *identity.SignedSeatsEnded) int {
+	n := 0
+	for _, h := range e.hubList() {
+		if h.sendMessage(wire.FrameSeatsEnded, r) == nil {
+			n++
+		}
+	}
+	return n
 }
 
 // SendRevocation hands a signed device revocation to every hub whose
@@ -408,7 +441,7 @@ func (e *Endpoint) Recheck() {
 			s.event("no longer admitted: %v", err)
 			for _, c := range conns {
 				if c != nil {
-					_ = c.CloseWithError(4, "no longer admitted")
+					_ = c.CloseWithError(notAdmitted, "no longer admitted")
 				}
 			}
 		}

@@ -52,6 +52,10 @@ type Config struct {
 	// call.
 	OnRevocation func(peer identity.Peer, r *identity.SignedRevocation) bool
 	Revocations  func() []*identity.SignedRevocation
+	// OnSeatsEnded and SeatsEnded are the same two for a member's word
+	// that every seat it made before a moment is ended (RFC 0007).
+	OnSeatsEnded func(peer identity.Peer, r *identity.SignedSeatsEnded) bool
+	SeatsEnded   func() []*identity.SignedSeatsEnded
 	// Statements says which kinds of signed statements this hub takes
 	// from a device, each with the highest number it holds of that kind
 	// from it; the welcome carries it. OnStatement receives a statement a
@@ -374,6 +378,14 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 			}
 		}
 	}
+	if s.cfg.SeatsEnded != nil {
+		for _, r := range s.cfg.SeatsEnded() {
+			if err := c.writeMessage(wire.FrameSeatsEnded, r); err != nil {
+				c.close()
+				break
+			}
+		}
+	}
 	defer func() {
 		s.mu.Lock()
 		if s.clients[id] == c {
@@ -391,6 +403,13 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 	for {
 		typ, payload, err := wire.ReadFrame(r)
 		if err != nil {
+			return
+		}
+		// A seat that ends is connected and relayed for until its hour
+		// and not after: the channel that outlived it ends here, at its
+		// next frame, and at the next recheck when it sends none.
+		if seat && c.peer.Certificate.Ended(time.Now()) {
+			s.log.Info("a seat has ended", "device", c.peer.Device.Short())
 			return
 		}
 		if seat && !seatFrame(typ) {
@@ -460,6 +479,25 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 			for _, o := range others {
 				_ = o.enqueueMessage(wire.FrameRevocation, rv)
 			}
+		case wire.FrameSeatsEnded:
+			ended, err := identity.DecodeSeatsEnded(payload)
+			if err != nil {
+				return
+			}
+			if s.cfg.OnSeatsEnded == nil || !s.cfg.OnSeatsEnded(c.peer, ended) {
+				continue
+			}
+			s.mu.Lock()
+			others := make([]*client, 0, len(s.clients))
+			for _, o := range s.clients {
+				if o != c {
+					others = append(others, o)
+				}
+			}
+			s.mu.Unlock()
+			for _, o := range others {
+				_ = o.enqueueMessage(wire.FrameSeatsEnded, ended)
+			}
 		case wire.FrameTaskReport:
 			var r wire.TaskReport
 			if err := identity.UnmarshalLenient(payload, &r); err != nil {
@@ -487,8 +525,8 @@ func (s *Server) serve(ctx context.Context, c *client, r io.Reader) {
 // seatFrame says whether a hub takes a frame from a seat (RFC 0005). A
 // seat is connected and relayed for, as any device is, and that is all: a
 // hub takes from it no census, no share census, no task report, no
-// statement and no revocation, so that nothing a seat says is on a hub's
-// page or in its report. Any other frame from a seat is dropped unread and
+// statement, no revocation and no word that seats are ended, so that
+// nothing a seat says is on a hub's page or in its report. Any other frame from a seat is dropped unread and
 // its channel stays up. A frame added to the protocol is not a seat's
 // until it is added here, and to the list TestTheFramesOfASeatArePinned
 // keeps.
@@ -504,9 +542,9 @@ func seatFrame(typ byte) bool {
 // holds no key (RFC 0006). It takes what a storage node sends: its
 // census, its share census, its reports of repair tasks and its
 // statements, whose kinds the statement itself is held to. It is
-// connected and relayed for. It takes no revocation from it: a device
-// that holds no key of its member hands over nothing in the member's
-// name. Any other frame from it is dropped unread and its channel stays
+// connected and relayed for. It takes no revocation from it and no word
+// that seats are ended: a device that holds no key of its member hands
+// over nothing in the member's name. Any other frame from it is dropped unread and its channel stays
 // up. A frame added to the protocol is not such a device's until it is
 // added here, and to the list TestTheFramesOfAKeylessDeviceArePinned
 // keeps.

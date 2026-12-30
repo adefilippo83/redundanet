@@ -532,6 +532,18 @@ func (c *Client) Revoke(ctx context.Context, peer identity.Key, r *identity.Sign
 	return nil
 }
 
+// EndSeats hands a server a member's signed word that every seat it made
+// before a moment is ended. The server verifies the record itself; a
+// server from before does not know the request and says so.
+func (c *Client) EndSeats(ctx context.Context, peer identity.Key, r *identity.SignedSeatsEnded) error {
+	st, _, err := c.exchange(ctx, peer, &Request{Type: TypeSeatsEnded, SeatsEnded: r})
+	if err != nil {
+		return err
+	}
+	done(st)
+	return nil
+}
+
 // GetRoots lists the member's device roots a server holds, page by page.
 // A server of a version before the pages answers with every root at once
 // and says nothing of more, so its answer is the one page. The roots are

@@ -365,6 +365,14 @@ func runHub(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A seat that ends (RFC 0007) ends by the clock: no manifest and no
+	// revocation says so, so the channels are held to the rule again
+	// every half minute.
+	go recheckEvery(ctx, seatRecheck, func() {
+		if h := live.Load(); h != nil {
+			h.Recheck()
+		}
+	})
 	if err := noSeat(rc.state); err != nil {
 		return err
 	}
@@ -436,6 +444,15 @@ func runHub(args []string) error {
 				return added
 			}
 			hcfg.Revocations = rc.member.Revocations
+			// The same for a member's word that its seats are ended.
+			hcfg.OnSeatsEnded = func(from identity.Peer, r *identity.SignedSeatsEnded) bool {
+				added, err := rc.member.AddSeatsEnded(r)
+				if err != nil {
+					rc.log.Warn("record that ends seats not kept", "err", err, "from", from.Device.Short(), "member", r.SeatsEnded.Member.Short())
+				}
+				return added
+			}
+			hcfg.SeatsEnded = rc.member.SeatsEnded
 		}
 		h, err := hub.Start(bctx, hcfg)
 		if err != nil {
@@ -704,11 +721,18 @@ func runAgent(args []string) error {
 	s3Credentials := fs.String("s3-credentials", "", "also write the S3 key pair to this `file`, as an AWS credentials file for the owner alone: for a program of this machine that is not given the data directory")
 	var s3Attach words
 	fs.Var(&s3Attach, "s3-attach", "attach at start to this `bucket`, which another device of yours keeps and shares, and keep to it: for a device nobody types at, such as a container that lives for an hour. Until it is attached a tool that asks for it is told to ask again, and `redundanet s3 ready` says no. BUCKET=DEVICE names the device that keeps it by its key; the flag again for another bucket")
+	seatAddr := fs.String("seat-from", "", "on a seat that ends: the `address` of the issuer that signed it, which the agent asks for another at half of the seat's life; with --issuer")
+	seatIssuer := fs.String("issuer", "", "the public `key` of that issuer: the agent talks to the issuer with that key and to no other")
+	seatToken := fs.String("seat-token", "", "a `file` with the token that tells the issuer who asks, where the issuer wants one; read at each asking")
 	probation := fs.Bool("probation", false, "run as an update candidate: report on stdout when healthy, for the supervising agent")
 	probationPeers := fs.String("probation-peers", "", "device keys the previous agent had sessions with; the candidate passes when it reaches them: all, or after 30 s at least half of all and at least half of the storage devices among them")
 	trialDay := fs.Duration("trial-day", 0, trialDayUsage)
 	verbose := fs.Bool("v", false, "debug logging")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	asked, err := parseSeatFrom(*seatAddr, *seatIssuer, *seatToken)
+	if err != nil {
 		return err
 	}
 	// The buckets to attach to at start: a name that cannot be one is a
@@ -769,6 +793,14 @@ func runAgent(args []string) error {
 	if err := checkTrialDay(*trialDay, rc.state.Network, rc.log); err != nil {
 		return err
 	}
+	// A seat that ends (RFC 0007) ends by the clock, with no word from
+	// anybody: the connections that are up are held to the rule again
+	// every half minute.
+	go recheckEvery(ctx, seatRecheck, func() {
+		if e := current(); e != nil {
+			e.Recheck()
+		}
+	})
 	// An agent on a seat (RFC 0005) is the S3 interface beside a program
 	// and nothing else. It keeps no bucket and no backup, writes no
 	// root, runs no cleanup and no restore test, answers none of the
@@ -861,6 +893,9 @@ func runAgent(args []string) error {
 	var remote *shareproto.Remote
 	if !*noRemote && !isSeat {
 		remote = answers.handler(rc.state.Member)
+		// A seat that ended is answered nothing more on a connection it
+		// made while it was good.
+		remote.Admit = rc.allow
 	}
 	var storageServer *shareproto.Server
 	if st != nil {
@@ -1016,6 +1051,14 @@ func runAgent(args []string) error {
 			rc.log.Warn("revocation not kept", "err", err)
 		}
 	}
+	onSeatsEnded := func(r *identity.SignedSeatsEnded) {
+		if rc.member == nil {
+			return
+		}
+		if _, err := rc.member.AddSeatsEnded(r); err != nil {
+			rc.log.Warn("record that ends seats not kept", "err", err)
+		}
+	}
 	// The direct path of "Losing a device": applied here, then handed to
 	// every storage server and every hub; the signed manifest carries it
 	// to whoever was not reachable.
@@ -1066,6 +1109,61 @@ func runAgent(args []string) error {
 		rc.log.Info("device revoked", "device", r.Revocation.Device.Short(), "servers", rep.Servers, "of", rep.ServersTotal, "hubs", rep.Hubs, "of_member", rep.OfMember)
 		return rep, nil
 	}
+	// The member's word that every seat it made before a moment is ended
+	// (RFC 0007) goes the way a revocation goes: applied here, then
+	// handed to every storage server and every hub.
+	endSeatsAction := func(ctx context.Context, r *identity.SignedSeatsEnded) (api.RevokeReport, error) {
+		var rep api.RevokeReport
+		if rc.member == nil {
+			return rep, errors.New("no membership on this device")
+		}
+		if r.SeatsEnded.Member != rc.state.Member {
+			return rep, errors.New("the record is another member's")
+		}
+		if _, err := rc.member.AddSeatsEnded(r); err != nil {
+			return rep, err
+		}
+		man := rc.current()
+		if man == nil {
+			return rep, errors.New("no manifest yet")
+		}
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		for _, s := range man.Storage {
+			rep.ServersTotal++
+			wg.Add(1)
+			go func(dev identity.Key) {
+				defer wg.Done()
+				cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				if err := client.EndSeats(cctx, dev, r); err != nil {
+					rc.log.Info("record that ends seats not delivered", "server", dev.Short(), "err", err)
+					return
+				}
+				mu.Lock()
+				rep.Servers++
+				mu.Unlock()
+			}(s.Device)
+		}
+		wg.Wait()
+		rep.HubsTotal = len(man.Hubs)
+		if e := current(); e != nil {
+			rep.Hubs = e.SendSeatsEnded(r)
+		}
+		rc.log.Info("seats made before a moment were ended", "servers", rep.Servers, "of", rep.ServersTotal, "hubs", rep.Hubs)
+		return rep, nil
+	}
+	revocationsOf := func() (int, int) {
+		n := 0
+		if rc.member != nil {
+			for _, have := range rc.member.Revocations() {
+				if have.Revocation.Member == rc.state.Member {
+					n++
+				}
+			}
+		}
+		return n, membership.MaxRevocations
+	}
 	var runner *jobs.Runner
 	// The S3 interface, off until `redundanet s3 on`. It stays nil, and
 	// its commands say so, where its settings did not read.
@@ -1076,11 +1174,30 @@ func runAgent(args []string) error {
 	// A storage node volunteers as a repair worker: it takes the hub's
 	// signed tasks and answers its surplus hints.
 	var worker *repair.Worker
+	// A seat that ends (RFC 0007) is signed again by its issuer while
+	// the agent runs: life holds the certificate the device has now.
+	var life *seatLife
+	switch {
+	case isSeat && rc.state.Certificate.Ends():
+		if life, err = newSeatLife(asked, devKey, rc.state, rc.keeper, rc.log); err != nil {
+			return err
+		}
+		// Before anything connects: the certificate of the identity
+		// file is the one of the device's first start.
+		life.atStart(ctx)
+		if c := life.Certificate(); c != &rc.state.Certificate {
+			if rc.tlsID, err = identity.NewTLSIdentity(devKey, c); err != nil {
+				return err
+			}
+		}
+	case asked != nil:
+		return errors.New("--seat-from and --issuer are for a device that runs on a seat an issuer signed, and this device's identity is not one: redundanet pod --seat-from asks for the seat at a start with no identity")
+	}
 	if !*probation && isSeat {
 		// The engine with a key of the seat's own, and the interface
 		// with no head: seatAgent is all of a seat's agent that stores.
 		var err error
-		if buckets, err = seatAgent(rc, client, ldb, devKey, spoolDir, current, *s3Credentials, attachAtStart); err != nil {
+		if buckets, err = seatAgent(rc, client, ldb, devKey, spoolDir, current, *s3Credentials, attachAtStart, life); err != nil {
 			return err
 		}
 	}
@@ -1114,6 +1231,16 @@ func runAgent(args []string) error {
 					return err
 				}
 				return readOnlyGuard(exe, versionOf)
+			},
+			GuardIssuer: func() error {
+				exe, err := os.Executable()
+				if err == nil {
+					exe, err = filepath.EvalSymlinks(exe)
+				}
+				if err != nil {
+					return err
+				}
+				return issuerGuard(exe, versionOf)
 			}})
 		if err := seats.Err(); err != nil {
 			rc.log.Error("the book of seats did not read: no seat is lent and none is answered, and the agent goes on", "err", err)
@@ -1317,8 +1444,8 @@ func runAgent(args []string) error {
 		}
 		e, err := transport.Start(ctx, transport.Config{
 			Identity: rc.tlsID, Device: rc.device, Allow: rc.allow, Hubs: hubs, Listen: *listen,
-			UDPPort: udpPort, PortMap: *portMap, RouterAddress: portmap.External, CarrierPCP: portmap.Upstream, TCPOnly: *tcpOnly, LoopbackCandidates: *loopback,
-			OnStream: pacedOnStream, Census: toHubs, ShareCensus: shareCensus(st), OnTask: onTask, OnRelease: onRelease, OnRevocation: onRevocation,
+			UDPPort: udpPort, PortMap: *portMap, RouterAddress: portmap.External, CarrierPCP: portmap.Upstream, TCPOnly: *tcpOnly, LoopbackCandidates: *loopback, Seat: isSeat,
+			OnStream: pacedOnStream, Census: toHubs, ShareCensus: shareCensus(st), OnTask: onTask, OnRelease: onRelease, OnRevocation: onRevocation, OnSeatsEnded: onSeatsEnded,
 			Statements: statementsFor, OnStatementAck: onStatementAck, Log: rc.log,
 		})
 		if err != nil {
@@ -1341,6 +1468,40 @@ func runAgent(args []string) error {
 
 	if *probation {
 		return runProbation(ctx, ep, wanted, storageDevices(rc.current()))
+	}
+	if life != nil {
+		// A certificate signed again is presented on the connections
+		// made from then on, so the endpoint is closed and started
+		// again, as it is around the candidate of an update: at a moment
+		// when no request of a program is being answered, or after ten
+		// minutes of waiting for one. While an update's candidate has
+		// the device's place there is no endpoint, and the one started
+		// afterwards has the new certificate.
+		life.took = func(sc *identity.SignedCertificate) {
+			id, err := identity.NewTLSIdentity(devKey, sc)
+			if err != nil {
+				rc.log.Error("the seat that was signed again could not be presented; the agent goes on with the one before", "err", err)
+				return
+			}
+			for waited := time.Duration(0); buckets != nil && !buckets.Quiet() && waited < 10*time.Minute && ctx.Err() == nil; waited += time.Second {
+				time.Sleep(time.Second)
+			}
+			epMu.Lock()
+			defer epMu.Unlock()
+			rc.tlsID = id
+			if ep == nil {
+				return
+			}
+			_ = ep.Close()
+			ep = nil
+			e, err := start()
+			if err != nil {
+				rc.log.Error("could not start the endpoint again with the seat that was signed again", "err", err)
+				return
+			}
+			ep = e
+		}
+		go life.run(ctx)
 	}
 
 	go keepLog(ctx, rc.dataDir, rc.log)
@@ -1430,7 +1591,8 @@ func runAgent(args []string) error {
 		},
 		Actions: api.Actions{
 			RemoteView: viewRemote, RemoteAct: actRemote,
-			Revoke:     revokeAction,
+			Revoke:   revokeAction,
+			EndSeats: endSeatsAction, Revocations: revocationsOf,
 			PairDevice: pair,
 			SetChannel: func(channel string) error {
 				u := getU()
@@ -1832,6 +1994,20 @@ func (p *manifestPolicy) Revoke(r *identity.SignedRevocation) error {
 	return err
 }
 
+// EndSeats keeps a member's word that every seat it made before a moment
+// is ended (RFC 0007), as Revoke keeps a revocation.
+func (p *manifestPolicy) EndSeats(r *identity.SignedSeatsEnded) error {
+	if p.rc.member == nil {
+		return errors.New("no membership on this device")
+	}
+	_, err := p.rc.member.AddSeatsEnded(r)
+	return err
+}
+
+// Admit is the rule a connection is made by, asked again for a seat at
+// every request: a seat ends by the clock, with no word from anybody.
+func (p *manifestPolicy) Admit(peer identity.Peer) error { return p.rc.allow(peer) }
+
 func (p *manifestPolicy) Device() identity.Key { return p.rc.device }
 
 func (p *manifestPolicy) Converting() (int, int, bool) {
@@ -2042,8 +2218,19 @@ var errSeatAsks = errors.New("this device runs on a seat: it holds no key of the
 // head, which keeps no bucket and attaches to the device that made the
 // seat. There is no head, no job and no book of seats on a seat, and
 // TestASeatsAgentHasNoHeadAndNoJobs keeps this function to that.
-func seatAgent(rc *runtimeConfig, client *shareproto.Client, ldb *localdb.DB, dev *identity.DeviceKey, spoolDir string, current func() *transport.Endpoint, credentials string, attach []s3.AutoAttach) (*s3.Service, error) {
-	eng, err := engine.New(engine.Config{Network: rc.state.Network, Member: rc.state.Member, Device: dev, Cert: &rc.state.Certificate,
+func seatAgent(rc *runtimeConfig, client *shareproto.Client, ldb *localdb.DB, dev *identity.DeviceKey, spoolDir string, current func() *transport.Endpoint, credentials string, attach []s3.AutoAttach, life *seatLife) (*s3.Service, error) {
+	// A seat that ends signs with the certificate it has now, and its
+	// interface answers 503 once that one has ended.
+	var certNow func() *identity.SignedCertificate
+	var ended func() bool
+	var ends func() time.Time
+	asks := false
+	if life != nil {
+		certNow, ended = life.Certificate, life.Ended
+		ends = func() time.Time { return life.Certificate().Certificate.EndsAt }
+		asks = life.from != nil
+	}
+	eng, err := engine.New(engine.Config{Network: rc.state.Network, Member: rc.state.Member, Device: dev, Cert: &rc.state.Certificate, CertNow: certNow,
 		Manifest: rc.current, Client: client, DB: ldb, SpoolDir: spoolDir, Log: rc.log,
 		NoPath: func(peer identity.Key) bool {
 			e := current()
@@ -2057,11 +2244,33 @@ func seatAgent(rc *runtimeConfig, client *shareproto.Client, ldb *localdb.DB, de
 		return nil, err
 	}
 	buckets, err := s3.NewService(s3.ServiceConfig{DataDir: rc.dataDir, Engine: eng, Keeper: rc.keeper, Member: rc.state.Member, Device: rc.device, Log: rc.log,
-		Ask: askKeeper(client), Credentials: credentials, AttachAtStart: attach})
+		Ask: askKeeper(client), Credentials: credentials, AttachAtStart: attach, SeatEnded: ended, SeatEnds: ends, SeatAsks: asks})
 	if err != nil {
 		// On a seat the interface is the whole agent: one that does not
 		// start is said at once, where a container's log shows it.
 		return nil, fmt.Errorf("the S3 interface of this seat: %w", err)
 	}
 	return buckets, nil
+}
+
+// seatRecheck is how often the connections that are up are held to the
+// rule they were made by: a seat that ends (RFC 0007) stays connected at
+// most this long after its end. A storage server and a device of its
+// member ask the rule at every request besides (admitted in
+// internal/shareproto), so this is for the connection, not for what is
+// answered on it.
+const seatRecheck = 30 * time.Second
+
+// recheckEvery runs f every d until ctx ends.
+func recheckEvery(ctx context.Context, d time.Duration, f func()) {
+	t := time.NewTicker(d)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			f()
+		}
+	}
 }

@@ -6,8 +6,8 @@ has to be there. This document changes the three: a seat ends by itself
 after a day, a pod asks for its own, and more than one device can keep
 the bucket.
 
-- Status: Draft. Nothing is built. The design was tried in one process on 29 December 2026 ("What was tried").
-- Version: 1
+- Status: Draft. Step 1 (the network knows a seat that ends) is built and was tried with a build on a test network on 29 December 2026 ("Step 1 as built"); it is not released. Steps 2 and 3 are not built. The design was tried in one process before that ("What was tried").
+- Version: 2
 - Date: 2026-12-29
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
@@ -58,10 +58,17 @@ nothing else. Every storage server and hub has to hold that key to it.
 
 ## Where it stands
 
-Nothing is built. The records and the two rules that carry the risk were
-written as a trial that runs in one process, against the agent's own
-packages where they exist. The trial's code is not part of this change.
-It has three parts:
+Step 1 is built: the appointment, the seat that ends and the record
+that ends seats, on a storage server, a hub and a device, with the
+commands that make and end them and an issuer for one machine. "Step 1
+as built" says what it is, where it differs from the design below and
+what its trial on a test network showed. It is in no release: the
+release that has it has steps 2 and 3 too, which are not built.
+
+Before anything was built, the records and the two rules that carry the
+risk were written as a trial that runs in one process, against the
+agent's own packages where they exist. The trial's code is not part of
+this change. It has three parts:
 
 - the certificate, the appointment and the record that ends seats, with
   what every device would hold them to;
@@ -263,7 +270,7 @@ The member's signing key signs it, which is to say the phrase. It is
 made on the device that keeps the buckets:
 
 ```
-redundanet seats appoint NAME --bucket BUCKET [--read-only] [--hours 24] [--out FILE]
+redundanet seats appoint NAME --bucket BUCKET [--read-only] [--hours 24] [--days DAYS] [--out FILE] [--yes]
 ```
 
 It asks for the phrase as `seats make` does, makes a key for the issuer,
@@ -403,9 +410,12 @@ At a start with no identity it makes a device key. Then:
 
 The pod writes its identity and goes on as a seat does today. At half of
 its seat's life it asks again, with the same key, and presents the new
-certificate on its next connections. While the issuer does not answer it
-goes on asking; at the seat's end the S3 interface answers `503` until
-it has another.
+certificate on the connections it makes from then on: it closes the ones
+it has at a moment when no request of its program is being answered, or
+after ten minutes of waiting for one. The identity file keeps the seat
+of the first start, and an agent that starts again asks before it
+connects. While the issuer does not answer it goes on asking; at the
+seat's end the S3 interface answers `503` until it has another.
 
 The issuer's account in the cluster may check a token and read the pods
 of its namespace. It reads no Secret but its own file, runs nothing in a
@@ -597,8 +607,9 @@ agent from before fails:
   stores is answered `503` and the agent's log says why. That is what a
   seat already meets on a server from before 3.0.83.
 - **A device of the member from before does not read an object such a
-  seat wrote**, and says that it does not read the header. A storage node
-  from before does not repair one.
+  seat wrote**: a restore there ends with an exception for each such
+  file, which says that no server could give the descriptor, and
+  restores the rest. A storage node from before does not repair one.
 - **An agent from before does not know the record that ends seats made
   before a moment**, and goes on admitting the seats of today's kind that
   it ends. This is the one place where an agent from before is less
@@ -738,6 +749,152 @@ lend` and the files that hand such seats over are unchanged.
 - **No bound on revocations.** Any member could then fill every device
   and hub.
 
+## Step 1 as built
+
+Built on 29 December 2026 and tried the same day, with a build, on a
+test network made for it on one machine: a hub, four storage devices
+under 2-of-3, a device of a member that keeps a bucket, an issuer with
+`--local`, and agents started as `redundanet pod --seat-from` in the
+place of pods. One storage device and a second device of the member ran
+the last release, 3.0.95. Nothing of it is released.
+
+### What it is
+
+- **The records.** `Appointment` and the rule for a seat that ends are
+  in `internal/identity`: `verifySeat` is the one place an issuer's
+  signature is taken, and a certificate of today has no new field and
+  is byte for byte what it was. `SeatsEnded` is the record that ends
+  seats made before a moment. Known-answer tests pin the three.
+- **At the door.** `Policy.AllowAt` in `internal/manifest` refuses a
+  seat from its end on, one whose issuer is revoked and one the
+  member's record ends. The clock is the device's, and never earlier
+  than the signing of the manifest in force. A storage server, a hub
+  and a device hold the connections they have to it again every half
+  minute and when a record arrives, and a storage server and a keeping
+  device ask at every request of a seat.
+- **The record that ends seats** is kept one for a member, the latest,
+  in `seats-ended.cbor`. A hub takes it on a frame of its own, keeps it
+  and sends it to each device that connects; a storage server takes it
+  from a device of the network. Neither takes it from a seat or from a
+  storage node that holds no key.
+- **The book.** An issuer is an entry of the list of seats in
+  `seats.json`, by its public key and the serial of its appointment.
+  The file has version 3 while it holds one, and is what it was, byte
+  for byte, when the last one left.
+- **The commands.** `seats appoint`, `seats end` for an issuer, `seats
+  revoke` for an issuer and with `--made-before`, `seats show` for an
+  issuer's file, `issuer --local`, and `--seat-from`, `--issuer` and
+  `--seat-token` on `pod` and `agent`.
+
+### Where it differs from the design
+
+- **No short day.** The steps had the seat's end tried "on a network
+  run with a short day". A seat's hours are real hours and the least is
+  one, so the trial made seats of one hour and waited.
+- **`seats appoint` has `--days` and `--yes`.** `--days` is the
+  appointment's own end. `--yes` goes on without asking where a hub
+  lists storage devices that are older. Where no hub answers, the
+  command says so and goes on: a network whose hub does not answer
+  would otherwise appoint no issuer.
+- **A seat that ends has no text.** `rn3:seat:` is for a seat that is
+  handed over. A seat that ends is asked for, and `seats lend` makes
+  none.
+- **A certificate that was signed again is kept in memory.** The
+  identity file is written once, at the first start, as RFC 0005 has
+  it. An agent that starts again asks its issuer before it connects,
+  once and for ten seconds, and then starts with what it has: a start
+  is not held up for an issuer that does not answer.
+- **`issuer --standby` and the lendings in the root** are step 3's.
+  `seats appoint` and `seats end` answer when the book is written.
+- **`--made-before` takes `now` or a moment that is past**, and refuses
+  one that is still to come.
+
+### What the trial showed
+
+- **An issuer is appointed.** The text was written once, to a file for
+  its owner alone, in one line. The book had version 3 and no text in
+  it. `seats` listed the issuer by its public key, and `seats show`
+  read the file.
+- **A program stores and reads through a seat that ends.** An agent
+  with no identity asked the issuer, had its seat in a second and
+  attached to the bucket. A 3 MB object was stored in 0.2 s and read
+  back identical in under 0.1 s. The keeping device's status counted
+  the changes under the issuer's lending.
+- **Signed again at half of its life.** A seat of one hour was signed
+  again thirty minutes after it was made, to the second. The agent
+  closed its connections and made them again within 20 ms, and the
+  requests after that were answered. An agent that was started again
+  after the seat in its identity file had ended asked before it
+  connected and answered its program. With the issuer stopped it
+  started, answered `503` and said why in its log and its status, and
+  half a minute after the issuer was back it had a seat and answered.
+- **The seat is refused after its end.** A device that was not told
+  its issuer answered `200` two seconds before the end of its seat and
+  `503` in the second of it. The hub closed its channel two seconds
+  later and the storage devices and the keeping device thirteen
+  seconds later, and each refused it after that.
+- **An issuer is ended, then revoked.** After `seats end` its seat was
+  answered `403` at once, and the seat of another issuer went on. After
+  `seats revoke` the storage devices and the hub refused the seat,
+  naming the issuer, with one revocation, and the issuer left the list.
+- **One record ends every seat made before a moment.** `seats revoke
+  --made-before now` reached the hub and the three storage devices that
+  know it. Three seats in use were answered `503`, the book went back
+  to version 1, and an issuer appointed afterwards worked.
+- **An agent of the last release refuses the seat.** The storage device
+  on 3.0.95 refused the certificate, and what the seat stored went to
+  the three others.
+- **A device of the member on the last release does not read what the
+  seat stored.** Its restore of the bucket's state ended "complete with
+  exceptions": one for each object a seat that ends wrote, and the rest
+  restored. The keeping device restored all of it, identical.
+
+### What the trial found, and what was changed
+
+- **A device on a seat dialled a storage device that refused it about
+  thirty times a minute, without end.** A hub names the dialer by who
+  asked first, and a pod asks first. A device on a seat now leaves a
+  peer that refused its certificate alone for half a minute, then for
+  twice as long each time, up to ten minutes. No other device does: a
+  laptop that was admitted a minute ago is refused only until its peers
+  read the manifest.
+- **With that, a read waited thirty seconds.** Each try brings a
+  connection up for the moment the peer takes to refuse it, so the peer
+  never counted as out of reach, and a read that asks every storage
+  device waited its whole time on that one. From a refusal until a
+  connection is filed again, a request to that peer is now answered at
+  once. Reads beside the device on 3.0.95 took under 0.1 s after it.
+- **A seat that was ended answered its program after 42 seconds.** A
+  peer that looks again and no longer admits a seat closes the
+  connection with a word for it. A device on a seat takes that word as
+  a refusal too, and answered `503` within 20 ms of a revocation after
+  it.
+- **The status of a device that was not told its issuer** said that
+  the agent asks for another seat. It says now that it asks nobody.
+
+### What was left as it is
+
+- **Where the storage device of the last release dials**, the device
+  on the seat does not see the refusal: the other end gives up its own
+  handshake. Requests then wait for that storage device as for one that
+  is switched off: their whole time in the first 45 seconds after the
+  agent starts, and no wait after that.
+- **A storage device of the last release dials a seat that ends about
+  forty times a minute**, each time the seat asks the hub for it, and
+  gives up each time. It stops when the device updates.
+- **A device whose seat has ended tries its hub every 16 seconds.**
+  That wait is every device's, and a seat that ends is a device that
+  stops.
+
+### What was not tried
+
+- Windows.
+- The question `seats appoint` puts to a hub about older storage
+  devices: a hub's status address is an `https` one and the test
+  network had none. It is tried in a test, and the test network's hub
+  listed the device on 3.0.95 with the fields the question reads.
+- A `--days` that passes.
+
 ## The steps, in order
 
 One release. Each step is a pull request, and ends with something that
@@ -750,10 +907,10 @@ runs.
    issuer and `--made-before`, `issuer --local` and `pod --seat-from`.
    *Tried with a build on a test network:* a program on one machine
    stores and reads through a seat that ends; the seat is refused after
-   its end on a network run with a short day; an issuer is revoked and
-   its seats are refused; an agent of the last release refuses the seat
-   and a laptop of the last release says that it does not read what the
-   seat stored.
+   its end, an hour after it was signed, since a seat's hours are real
+   ones; an issuer is revoked and its seats are refused; an agent of the
+   last release refuses the seat and a laptop of the last release does
+   not read what the seat stored. Built and tried: "Step 1 as built".
 2. **A pod asks.** `issuer --kubernetes`, the policies and the files of
    `agent/deploy`, the chart. *Tried with a build on a test cluster:* a
    namespace is backed up and brought back with one Secret in the

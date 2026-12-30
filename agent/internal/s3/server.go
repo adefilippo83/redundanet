@@ -145,8 +145,15 @@ type ServiceConfig struct {
 	// AttachAtStart is the buckets other devices of the member keep that
 	// the agent attaches to by itself (--s3-attach, RFC 0005).
 	AttachAtStart []AutoAttach
-	Log           *slog.Logger
-	Now           func() time.Time
+	// SeatEnded, when set, says the seat this device runs on has ended
+	// and it has no other yet (RFC 0007): every request is answered 503.
+	// SeatEnds is when the seat it has now ends, for the status, and
+	// SeatAsks that the agent was told the issuer it asks for another.
+	SeatEnded func() bool
+	SeatEnds  func() time.Time
+	SeatAsks  bool
+	Log       *slog.Logger
+	Now       func() time.Time
 	// times shortens the waits of the attaching; a test's.
 	times autoTimes
 	// Tune changes the gateway's own settings before it is made; a test's.
@@ -167,6 +174,8 @@ type Service struct {
 	// hist is set.History for a fold, which must not wait for the lock: a
 	// stop holds it while it waits for the fold.
 	hist atomic.Pointer[map[string]int]
+	// inFlight counts the requests of programs that are being answered.
+	inFlight atomic.Int64
 	// live is the gateway while the interface listens, for what must not
 	// wait for the lock: the answers to the member's other devices.
 	live atomic.Pointer[Gateway]
@@ -294,7 +303,8 @@ func (s *Service) gateway() (*Gateway, error) {
 	cfg := Config{Engine: s.cfg.Engine, Head: s.cfg.Head, Seat: s.seat(), Member: s.cfg.Member, Device: s.cfg.Device, Access: s.set.Access, Secret: s.set.Secret,
 		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now,
 		Pages:    s.cfg.Pages != nil && s.cfg.Pages(),
-		Attached: s.keeperOf, AttachedList: s.attachedList, Removing: s.removing, Awaited: s.awaits}
+		Attached: s.keeperOf, AttachedList: s.attachedList, Removing: s.removing, Awaited: s.awaits,
+		SeatEnded: s.cfg.SeatEnded, InFlight: &s.inFlight}
 	if s.cfg.Tune != nil {
 		s.cfg.Tune(&cfg)
 	}
@@ -547,7 +557,12 @@ type BucketStatus struct {
 type Status struct {
 	// Seat is the device that made the seat this device runs on, and ""
 	// on a device that is no seat: a seat keeps no bucket.
-	Seat      string `json:"seat,omitempty"`
+	Seat string `json:"seat,omitempty"`
+	// SeatEnds is when the seat the device runs on ends, for a seat an
+	// issuer signed (RFC 0007); empty for a seat that does not end.
+	// SeatAsks says that the agent asks its issuer for another.
+	SeatEnds  string `json:"seat_ends,omitempty"`
+	SeatAsks  bool   `json:"seat_asks,omitempty"`
 	On        bool   `json:"on"`
 	Listening bool   `json:"listening"`
 	Addr      string `json:"addr"`
@@ -589,6 +604,11 @@ func (s *Service) running() (*Gateway, Status) {
 	st := Status{On: s.set.On, Addr: s.addr(), Error: s.why, Buckets: []BucketStatus{}}
 	if s.seat() {
 		st.Seat = s.cfg.Keeper.String()
+		if s.cfg.SeatEnds != nil {
+			if t := s.cfg.SeatEnds(); !t.IsZero() {
+				st.SeatEnds, st.SeatAsks = t.UTC().Format(time.RFC3339), s.cfg.SeatAsks
+			}
+		}
 	}
 	if s.run == nil {
 		return nil, st
@@ -818,3 +838,6 @@ func (s *Service) ReadBack(ctx context.Context, lasting time.Duration) (*ReadBac
 	}
 	return g.ReadBack(ctx, lasting, 3)
 }
+
+// Quiet reports whether no request of a program is being answered now.
+func (s *Service) Quiet() bool { return s.inFlight.Load() == 0 }

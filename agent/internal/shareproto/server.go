@@ -39,6 +39,19 @@ type Revoker interface {
 	Revoke(r *identity.SignedRevocation) error
 }
 
+// SeatEnder is a policy that applies and keeps a member's word that
+// every seat it made before a moment is ended; the agent's does.
+type SeatEnder interface {
+	EndSeats(r *identity.SignedSeatsEnded) error
+}
+
+// Admitter is a policy that says whether a device that is connected is
+// still admitted: the agent's asks the rule a connection is made by. A
+// seat is asked it at every request (admitted).
+type Admitter interface {
+	Admit(peer identity.Peer) error
+}
+
 // Server serves the storage protocol over streams of the mesh.
 type Server struct {
 	st  *store.Store
@@ -77,6 +90,13 @@ func (s *Server) Handle(peer identity.Peer, _ string, st wire.Stream) {
 // serve answers a request already read from its stream.
 func (s *Server) serve(peer identity.Peer, st wire.Stream, req *Request) {
 	var err error
+	if aerr := admitted(s.pol, peer); aerr != nil {
+		if err = refuse(st, StatusRefused, seatEnded); err != nil {
+			st.CancelRead(1)
+		}
+		s.log.Debug("refused to a seat that is no longer admitted", "type", req.Type, "peer", peer.Device.Short(), "err", aerr)
+		return
+	}
 	if peer.Seat() && !seatMay(req.Type) {
 		if err = refuse(st, StatusRefused, seatRefused); err != nil {
 			st.CancelRead(1)
@@ -110,6 +130,8 @@ func (s *Server) serve(peer identity.Peer, st wire.Stream, req *Request) {
 		err = s.list(peer, st, req)
 	case TypeRevoke:
 		err = s.revoke(st, req)
+	case TypeSeatsEnded:
+		err = s.seatsEnded(st, req)
 	case TypeUsage:
 		err = s.usage(peer, st)
 	default:
@@ -167,6 +189,35 @@ func (s *Server) revoke(st wire.Stream, req *Request) error {
 		return refuse(st, StatusFailed, err.Error())
 	}
 	s.log.Info("device revoked", "member", r.Revocation.Member.Short(), "device", r.Revocation.Device.Short(), "serial", r.Revocation.Serial)
+	return writeMsg(st, Response{Status: StatusOK})
+}
+
+// seatsEnded applies a member's signed word that every seat it made
+// before a moment is ended. As with a revocation the record carries its
+// own proof, so any admitted peer that may ask at all may deliver it, and
+// the member must be listed.
+func (s *Server) seatsEnded(st wire.Stream, req *Request) error {
+	r := req.SeatsEnded
+	if r == nil {
+		return refuse(st, StatusBad, "seats-ended without a record")
+	}
+	if err := r.Verify(); err != nil {
+		return refuse(st, StatusBad, err.Error())
+	}
+	if r.SeatsEnded.Network != s.pol.Network() {
+		return refuse(st, StatusBad, "a record for another network")
+	}
+	if active, leaving := s.pol.MemberStatus(r.SeatsEnded.Member); !active && !leaving {
+		return refuse(st, StatusRefused, "the member is not listed")
+	}
+	e, ok := s.pol.(SeatEnder)
+	if !ok {
+		return refuse(st, StatusUnavailable, "this server keeps no such record")
+	}
+	if err := e.EndSeats(r); err != nil {
+		return refuse(st, StatusFailed, err.Error())
+	}
+	s.log.Info("seats ended", "member", r.SeatsEnded.Member.Short(), "made_before", r.SeatsEnded.Before.UTC().Format(time.RFC3339))
 	return writeMsg(st, Response{Status: StatusOK})
 }
 

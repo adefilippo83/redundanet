@@ -37,6 +37,11 @@ import (
 //     as it does on a laptop, for `redundanet identity pair` or `identity
 //     init --from-phrase` run in the container from a terminal: a pairing
 //     code is shown there and not in the log, which more people read.
+//   - A seat that ends (RFC 0007): --seat-from ADDRESS with --issuer KEY
+//     has a device that has no identity make a key and ask that issuer
+//     for its seat, and wait while the issuer does not answer. The three
+//     flags are the agent's too, which asks again at half of the seat's
+//     life, so they are read here and given to it as they are.
 //   - The seats of a device that keeps buckets for devices that come and
 //     go (RFC 0005): --seats N, with --phrase-file, makes seats until the
 //     device has N that are free, at every start where the phrase file is
@@ -87,7 +92,14 @@ func runPod(args []string) error {
 	if network == "" {
 		return errors.New("this build has no network built in: --join DESCRIPTOR names the one to join")
 	}
-	if _, err := os.Stat(identityPath(d)); p.seatFile != "" && (err == nil || errors.Is(err, os.ErrNotExist)) {
+	if _, err := os.Stat(identityPath(d)); p.from != nil && (err == nil || errors.Is(err, os.ErrNotExist)) {
+		// A seat that ends: asked of its issuer at a start where the
+		// device has no identity, and held to that issuer at every
+		// other.
+		if err := podSeatFrom(d, network, p.from, lg); err != nil {
+			return err
+		}
+	} else if p.seatFile != "" && (err == nil || errors.Is(err, os.ErrNotExist)) {
 		// A seat: taken at a start where the device has no identity, and
 		// held to at every other.
 		if err := podSeat(d, network, p.seatFile, lg); err != nil {
@@ -140,6 +152,10 @@ type podArgs struct {
 	join, phraseFile string
 	// seatFile is the file of the seat this device takes (RFC 0005).
 	seatFile string
+	// from is the issuer this device asks for a seat that ends (RFC
+	// 0007): --seat-from, --issuer and --seat-token, which stay among
+	// the agent's arguments too.
+	from *seatFrom
 	// seats is how many free seats the device is to have (--seats).
 	seats    int
 	noUpdate bool
@@ -153,6 +169,9 @@ func splitPodArgs(args []string) (podArgs, error) {
 	var p podArgs
 	seats := ""
 	values := map[string]*string{"data-dir": &p.dir, "network": &p.network, "join": &p.join, "phrase-file": &p.phraseFile, "seat-file": &p.seatFile, "seats": &seats}
+	// The agent's own, read here too and left to it.
+	var seatAddr, seatIssuer, seatToken string
+	shared := map[string]*string{"seat-from": &seatAddr, "issuer": &seatIssuer, "seat-token": &seatToken}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		name, value, has := "", "", false
@@ -163,7 +182,7 @@ func splitPodArgs(args []string) (podArgs, error) {
 			}
 		}
 		switch {
-		case values[name] != nil:
+		case values[name] != nil || shared[name] != nil:
 			if !has {
 				if i+1 >= len(args) {
 					return p, fmt.Errorf("pod: --%s needs a value", name)
@@ -173,6 +192,11 @@ func splitPodArgs(args []string) (podArgs, error) {
 			}
 			if value == "" {
 				return p, fmt.Errorf("pod: --%s needs a value", name)
+			}
+			if shared[name] != nil {
+				*shared[name] = value
+				p.agent = append(p.agent, "--"+name+"="+value)
+				continue
 			}
 			*values[name] = value
 		case name == "no-update":
@@ -191,6 +215,13 @@ func splitPodArgs(args []string) (podArgs, error) {
 		default:
 			p.agent = append(p.agent, a)
 		}
+	}
+	from, err := parseSeatFrom(seatAddr, seatIssuer, seatToken)
+	if err != nil {
+		return p, fmt.Errorf("pod: %w", err)
+	}
+	if p.from = from; from != nil && (p.seatFile != "" || p.phraseFile != "") {
+		return p, errors.New("pod: --seat-from with --seat-file or --phrase-file is two identities: a device that asks an issuer for its seat holds no key of the member, and is given no seat ahead")
 	}
 	if p.seatFile != "" && p.phraseFile != "" {
 		return p, errors.New("pod: --seat-file and --phrase-file are two identities: a device that takes a seat holds no key of the member, and is given no phrase")
@@ -570,4 +601,66 @@ func podEnv(d string, env []string, lg *slog.Logger) []string {
 		}
 	}
 	return append(out, "TMPDIR="+tmp)
+}
+
+// podAskEvery is how often a device that has no seat yet asks its
+// issuer again.
+var podAskEvery = 5 * time.Second
+
+// podSeatFrom has a device ask an issuer for its seat (RFC 0007), at a
+// start where it has no identity, and holds it to that issuer at every
+// other. The device makes its key, keeps it beside the identity it does
+// not have yet, and asks with it until the issuer answers: the same key
+// at every asking, since an issuer gives one pod one key. The seat is
+// taken as any seat is (takeSeat), and nothing of the member is typed
+// or read here: the device holds no key of the member.
+func podSeatFrom(d, network string, from *seatFrom, lg *slog.Logger) error {
+	if _, err := os.Stat(identityPath(d)); err == nil {
+		st, err := identity.Load(identityPath(d), network, nil)
+		if err != nil {
+			return fmt.Errorf("pod: --seat-from was given, and this device's identity does not read: %w", err)
+		}
+		c := &st.Certificate
+		if !c.Seat() || !c.Ends() {
+			return errors.New("pod: --seat-from was given, and this device has an identity that is no seat an issuer signed: an identity is not replaced in place, and a device that asks for a seat starts with an empty data directory")
+		}
+		if c.Certificate.Issuer != from.issuer {
+			return fmt.Errorf("pod: this device runs on a seat that another issuer signed (%s), and --issuer names %s: a device that asks for a seat starts with an empty data directory", c.Certificate.Issuer.Short(), from.issuer.Short())
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	dev, err := pendingDeviceKey(d)
+	if err != nil {
+		return fmt.Errorf("pod: the key of this device: %w", err)
+	}
+	var said time.Time
+	for ; ; time.Sleep(podAskEvery) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		got, err := from.ask(ctx, dev, time.Now())
+		cancel()
+		if err != nil {
+			// Said at once and then once a minute: a container's log is
+			// read by people.
+			if time.Since(said) >= time.Minute {
+				said = time.Now()
+				lg.Warn("this device has no identity, and its issuer gave it no seat: the container asks again until it does", "device", dev.ID().Short(), "issuer", from.issuer.Short(), "err", err)
+			}
+			continue
+		}
+		s, err := seat.Asked(dev, got.Certificate, got.Keepers[0])
+		if err != nil {
+			return fmt.Errorf("pod: what the issuer answered is no seat: %w", err)
+		}
+		st, err := takeSeat(d, network, s)
+		if err != nil {
+			return fmt.Errorf("pod: the seat the issuer signed was not taken: %w", err)
+		}
+		_ = os.Remove(filepath.Join(d, "device-key.pending"))
+		lg.Info("this device runs on a seat that ends: it holds no key of the member, reads and writes the buckets its issuer was lent with, and asks for another seat at half of this one's life",
+			"network", network, "member", identity.DisplayCode(st.Member), "device", dev.ID().Short(), "issuer", from.issuer.Short(), "kept_by", s.Keeper.Short(),
+			"ends", got.Certificate.Certificate.EndsAt.UTC().Format(time.RFC3339))
+		return nil
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ const (
 	fileManifest    = "manifest.yaml"
 	fileSignature   = "manifest.sig"
 	fileRevocations = "revocations.cbor"
+	fileSeatsEnded  = "seats-ended.cbor"
 	fileTrust       = "operators.yaml"
 	fileAnchor      = "anchor.yaml"
 )
@@ -83,11 +85,14 @@ type Membership struct {
 	policy      *manifest.Policy
 	revocations []*identity.SignedRevocation
 	held        []*identity.SignedRevocation // of members no manifest lists yet; see hold
-	seen        map[identity.Key]bool        // devices admitted while the manifest was fresh
-	lastFetch   time.Time
-	lastErr     string
-	expired     bool
-	nudged      uint64 // the revision on disk that last brought a fetch forward; see newerOnDisk
+	// ended is each member's word that every seat it made before a moment
+	// is ended: one record for a member, the latest. See AddSeatsEnded.
+	ended     map[identity.Key]*identity.SignedSeatsEnded
+	seen      map[identity.Key]bool // devices admitted while the manifest was fresh
+	lastFetch time.Time
+	lastErr   string
+	expired   bool
+	nudged    uint64 // the revision on disk that last brought a fetch forward; see newerOnDisk
 
 	// saving orders the writes of the revocation file, which all go
 	// through one file name on their way: see storeRevocations. It is
@@ -155,7 +160,7 @@ func Open(cfg Config) (*Membership, error) {
 	if cfg.Fetch == nil {
 		cfg.Fetch = httpFetch
 	}
-	m := &Membership{cfg: cfg, log: cfg.Log.With("component", "membership"), seen: map[identity.Key]bool{}}
+	m := &Membership{cfg: cfg, log: cfg.Log.With("component", "membership"), seen: map[identity.Key]bool{}, ended: map[identity.Key]*identity.SignedSeatsEnded{}}
 	if cfg.Descriptor != nil {
 		// Before the descriptor on disk is replaced: whether this one
 		// changes whom the device trusts.
@@ -196,6 +201,14 @@ func Open(cfg Config) (*Membership, error) {
 		m.log.Info("revocations on disk reduced to one per certificate", "before", len(loaded), "after", len(m.revocations))
 		if err := saveRevocations(filepath.Join(cfg.DataDir, fileRevocations), m.revocations); err != nil {
 			m.log.Warn("revocation file not rewritten", "err", err)
+		}
+	}
+	for _, r := range loadSeatsEnded(filepath.Join(cfg.DataDir, fileSeatsEnded), m.log) {
+		if r.SeatsEnded.Network != m.cfg.Descriptor.Network {
+			continue
+		}
+		if have := m.ended[r.SeatsEnded.Member]; have == nil || r.SeatsEnded.Before.After(have.SeatsEnded.Before) {
+			m.ended[r.SeatsEnded.Member] = r
 		}
 	}
 	if err := m.loadFromDisk(); err != nil {
@@ -427,6 +440,76 @@ func (m *Membership) AddRevocation(r *identity.SignedRevocation) (bool, error) {
 		m.cfg.OnApply(man)
 	}
 	return true, nil
+}
+
+// AddSeatsEnded applies and persists a member's word that every seat it
+// made before a moment is ended (RFC 0007), and reports whether it
+// changed anything: false for one that names no later moment than the
+// one this device has, and for one whose member the manifest does not
+// list. A device keeps one record for a member, so this list is bounded
+// by the members and not by what a member sends: it is not one of the
+// revocations, and counts for none of them.
+func (m *Membership) AddSeatsEnded(r *identity.SignedSeatsEnded) (bool, error) {
+	if err := r.Verify(); err != nil {
+		return false, err
+	}
+	m.mu.Lock()
+	if r.SeatsEnded.Network != m.cfg.Descriptor.Network {
+		m.mu.Unlock()
+		return false, errors.New("a record that ends seats, for another network")
+	}
+	if !listed(m.manifest, r.SeatsEnded.Member) {
+		m.mu.Unlock()
+		return false, nil
+	}
+	if have := m.ended[r.SeatsEnded.Member]; have != nil && !r.SeatsEnded.Before.After(have.SeatsEnded.Before) {
+		m.mu.Unlock()
+		return false, nil
+	}
+	m.ended[r.SeatsEnded.Member] = r
+	if m.policy != nil {
+		m.policy.EndSeats(r)
+	}
+	man := m.manifest
+	m.mu.Unlock()
+	if err := m.storeSeatsEnded(); err != nil {
+		return false, err
+	}
+	m.log.Info("seats ended", "member", r.SeatsEnded.Member.Short(), "made_before", r.SeatsEnded.Before.UTC().Format(time.RFC3339))
+	if m.cfg.OnApply != nil && man != nil {
+		m.cfg.OnApply(man)
+	}
+	return true, nil
+}
+
+// SeatsEnded is the records this device holds, one for a member, in the
+// order of the members' keys.
+func (m *Membership) SeatsEnded() []*identity.SignedSeatsEnded {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.endedList()
+}
+
+// endedList is SeatsEnded for a caller that holds m.mu.
+func (m *Membership) endedList() []*identity.SignedSeatsEnded {
+	out := make([]*identity.SignedSeatsEnded, 0, len(m.ended))
+	for _, r := range m.ended {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SeatsEnded.Member.Less(out[j].SeatsEnded.Member) })
+	return out
+}
+
+// storeSeatsEnded writes the records as they are when the write begins,
+// one write at a time, as storeRevocations does. The caller does not hold
+// m.mu.
+func (m *Membership) storeSeatsEnded() error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
+	m.mu.RLock()
+	recs := m.endedList()
+	m.mu.RUnlock()
+	return saveSeatsEnded(filepath.Join(m.cfg.DataDir, fileSeatsEnded), recs)
 }
 
 // Revocations is the current list: what arrived directly, plus what the
@@ -779,6 +862,18 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 	}
 	m.held = stillHeld
 	m.policy = manifest.NewPolicy(man, m.revocations)
+	m.policy.SignedAt(s.IssuedAt)
+	// A record of a member this manifest no longer lists is dropped: the
+	// list is bounded by the members.
+	forgot := false
+	for k, r := range m.ended {
+		if !listed(man, k) {
+			delete(m.ended, k)
+			forgot = true
+			continue
+		}
+		m.policy.EndSeats(r)
+	}
 	if adopt {
 		m.trusted, m.quorum = ops, next.Quorum
 	}
@@ -787,6 +882,11 @@ func (m *Membership) apply(data, sig []byte, persist bool) error {
 	}
 	m.seen = map[identity.Key]bool{}
 	m.mu.Unlock()
+	if forgot {
+		if err := m.storeSeatsEnded(); err != nil {
+			return err
+		}
+	}
 	if len(promoted) > 0 {
 		if err := m.storeRevocations(); err != nil {
 			return err

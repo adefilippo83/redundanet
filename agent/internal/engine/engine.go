@@ -162,11 +162,17 @@ type Usage struct {
 
 // Config wires the native engine.
 type Config struct {
-	Network  string
-	Member   identity.Key
-	Secret   identity.MemberSecret
-	Device   *identity.DeviceKey
-	Cert     *identity.SignedCertificate
+	Network string
+	Member  identity.Key
+	Secret  identity.MemberSecret
+	Device  *identity.DeviceKey
+	Cert    *identity.SignedCertificate
+	// CertNow, when set, is the device's certificate at this moment: a
+	// seat that ends (RFC 0007) is signed again by its issuer while the
+	// agent runs, for the same key, and what the device signs from then
+	// on carries the certificate it has. Cert is the one it started
+	// with, and what the engine is held to when it is made.
+	CertNow  func() *identity.SignedCertificate
 	Manifest func() *manifest.Manifest
 	Client   *shareproto.Client
 	DB       *localdb.DB
@@ -279,4 +285,16 @@ func (e *Native) Census(_ context.Context, since uint64) (*store.CensusDelta, er
 		return nil, errors.New("engine: this device has no store")
 	}
 	return e.cfg.Store.Census(since)
+}
+
+// cert is the certificate that what the device signs carries: the one
+// it has now, for a seat that is signed again while the agent runs, and
+// otherwise the one it was made with.
+func (e *Native) cert() *identity.SignedCertificate {
+	if e.cfg.CertNow != nil {
+		if c := e.cfg.CertNow(); c != nil {
+			return c
+		}
+	}
+	return e.cfg.Cert
 }

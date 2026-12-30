@@ -29,6 +29,11 @@ type Remote struct {
 	// be answered at all. ctx ends when the asking device stopped
 	// waiting, and after BucketTime. Nil refuses every question.
 	Bucket func(ctx context.Context, peer identity.Peer, ask []byte) ([]byte, error)
+	// Admit says whether a seat that is connected is still admitted:
+	// the rule a connection is made by, asked again at every question
+	// (admitted). Nil leaves the seat's own end against this device's
+	// clock.
+	Admit func(peer identity.Peer) error
 }
 
 // BucketTime bounds the answering of one question about a bucket. A
@@ -92,6 +97,16 @@ func (r *Remote) serve(peer identity.Peer, st wire.Stream, req *Request, log *sl
 	if peer.Keyless() {
 		log.Info("refused to a storage node that holds no key", "type", req.Type, "peer", peer.Device.Short())
 		return writeMsg(st, Response{Status: StatusRefused, Message: keylessRefused})
+	}
+	// A seat that ended, or that is ended, is answered nothing more on
+	// the connection it made while it was good (RFC 0007).
+	var pol any
+	if r.Admit != nil {
+		pol = remoteAdmits(r.Admit)
+	}
+	if err := admitted(pol, peer); err != nil {
+		log.Info("refused to a seat that is no longer admitted", "type", req.Type, "peer", peer.Device.Short(), "err", err)
+		return writeMsg(st, Response{Status: StatusRefused, Message: seatEnded})
 	}
 	// A seat is given no status and starts nothing: of a device of its
 	// member it asks about a bucket, and nothing else (seatMay).
@@ -179,3 +194,9 @@ func (c *Client) Act(ctx context.Context, peer identity.Key, action string) erro
 	done(st)
 	return nil
 }
+
+// remoteAdmits makes a Remote's Admit the policy that admitted asks, and
+// nothing of it when there is none.
+type remoteAdmits func(peer identity.Peer) error
+
+func (f remoteAdmits) Admit(peer identity.Peer) error { return f(peer) }

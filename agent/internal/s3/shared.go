@@ -140,6 +140,11 @@ type attachment struct {
 type asking struct {
 	bucket string
 	device identity.Key
+	// who is the key the asking device is counted and ended by: its
+	// own, or for a seat that ends its issuer's (namedBy). seat says the
+	// device is a seat.
+	who    identity.Key
+	seat   bool
 	cancel context.CancelFunc
 	// ended is set, under smu, when the asking device is a seat that
 	// was ended while its question was being answered: it is given
@@ -322,8 +327,10 @@ func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *
 	// not meet: a seat's is the book of seats, any other device's the
 	// list of the shared buckets.
 	shared, readOnly := s.shr.Shared[q.Bucket].with(device), false
+	who := device
 	if peer.Seat() {
-		shared, readOnly = s.lent(device, q.Bucket)
+		shared, readOnly = s.lent(peer.Certificate, q.Bucket)
+		who = namedBy(peer.Certificate)
 	}
 	// A storage node that holds no key (RFC 0006) is a device of the
 	// member to the mesh and no device for a bucket: one shared with
@@ -352,7 +359,7 @@ func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *
 	if s.asking == nil {
 		s.asking = map[uint64]*asking{}
 	}
-	a := &asking{bucket: q.Bucket, device: device, cancel: cancel}
+	a := &asking{bucket: q.Bucket, device: device, who: who, seat: peer.Seat(), cancel: cancel}
 	s.asking[id] = a
 	s.smu.Unlock()
 
@@ -379,10 +386,10 @@ func (s *Service) answer(ctx context.Context, peer identity.Peer, q *question) *
 	if s.counts[q.Bucket] == nil {
 		s.counts[q.Bucket] = map[identity.Key]*asked{}
 	}
-	c := s.counts[q.Bucket][device]
+	c := s.counts[q.Bucket][who]
 	if c == nil {
 		c = &asked{}
-		s.counts[q.Bucket][device] = c
+		s.counts[q.Bucket][who] = c
 	}
 	c.Questions++
 	if q.Op == askChange && h.Status == 0 {

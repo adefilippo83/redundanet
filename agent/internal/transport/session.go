@@ -50,6 +50,49 @@ const (
 	noPathWait  = 2 * time.Second
 )
 
+// A peer that closed a connection over a seat's certificate closes the
+// next one too, until one of the two changes: a storage device that runs
+// a version from before the certificate's form, or any device once the
+// seat has ended, its issuer is revoked or its member ended it. A device
+// on a seat (Config.Seat) dials it again after refusedFirst, then after
+// twice as long each time, up to refusedMost, and neither asks for it
+// nor sends it a punch meanwhile. A connection that lasted refusedForgot
+// was not refused, and the count begins again. From the refusal until a
+// connection to the peer is filed again, a request to it is answered at
+// once that there is no path (ErrNoPath), and is not made to wait for a
+// connection that nobody is making. They are variables for the tests,
+// and an endpoint takes them as they are when it is made.
+var (
+	refusedFirst  = 30 * time.Second
+	refusedMost   = 10 * time.Minute
+	refusedForgot = 10 * time.Second
+)
+
+// notAdmitted is the application error a device closes a connection
+// with when it looked at the peer again and no longer admits it.
+const notAdmitted = 4
+
+// refusedCertificate reports that the peer ended a connection, or a
+// handshake, over the certificate this device presented: at the
+// handshake, with one of the alerts TLS has for that, or later, when it
+// looked again and no longer admitted the device. Only what the other
+// end sent counts.
+func refusedCertificate(err error) bool {
+	var ae *quic.ApplicationError
+	if errors.As(err, &ae) {
+		return ae.Remote && ae.ErrorCode == notAdmitted
+	}
+	var te *quic.TransportError
+	if !errors.As(err, &te) || !te.Remote || !te.ErrorCode.IsCryptoError() {
+		return false
+	}
+	switch uint8(te.ErrorCode - 0x100) {
+	case 42, 43, 44, 45, 46, 48, 49: // bad, unsupported, revoked, expired and unknown certificate; unknown authority; access denied
+		return true
+	}
+	return false
+}
+
 // Event is one line of a session's history.
 type Event struct {
 	Time time.Time `json:"time"`
@@ -105,6 +148,12 @@ type session struct {
 	lastConn   time.Time
 	down       time.Time // since when no connection is up; zero while one is
 	undirect   time.Time // since when no direct connection is up; zero while one is
+	// The peer refused this device's certificate refused times in a row,
+	// and is not dialled before refusedTill. shut says that its last word
+	// was a refusal: no connection was filed since.
+	refused     int
+	refusedTill time.Time
+	shut        bool
 	// up is closed, and made again, whenever a connection is filed: what
 	// a request that waits for one listens to.
 	up chan struct{}
@@ -194,10 +243,24 @@ func (s *session) best() (*quic.Conn, string) {
 
 // noPath reports whether the peer has been without any connection for
 // long enough that a request should not wait its whole deadline for one.
+// A peer whose last word was a refusal of this device's certificate has
+// none to wait for, however short a time ago it had one: each try brings
+// a connection up for the moment the peer takes to refuse it.
 func (s *session) noPath() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.shut && s.directConn == nil && s.relayConn == nil {
+		return true
+	}
 	return !s.down.IsZero() && time.Since(s.down) > noPathAfter
+}
+
+// refusedNow reports that the peer's last word was a refusal of this
+// device's certificate, and that no connection to it is up.
+func (s *session) refusedNow() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shut && s.directConn == nil && s.relayConn == nil
 }
 
 func (s *session) wantsRendezvous() bool {
@@ -214,6 +277,39 @@ func (s *session) rendezvousIn() time.Duration {
 		return rendezvousSlow
 	}
 	return rendezvousEvery
+}
+
+// held reports that the peer refused this device's certificate and is
+// not to be dialled yet.
+func (s *session) held() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Now().Before(s.refusedTill)
+}
+
+// wasRefused notes that the peer closed a connection, or a handshake,
+// over this device's certificate, and says for how long it is left alone.
+func (s *session) wasRefused() {
+	if !s.ep.cfg.Seat {
+		return
+	}
+	s.mu.Lock()
+	s.shut = true
+	if time.Now().Before(s.refusedTill) {
+		// The direct and the relayed connection of one try are refused
+		// together, and count once.
+		s.mu.Unlock()
+		return
+	}
+	wait := s.ep.refusedFirst
+	for i := 0; i < s.refused && wait < s.ep.refusedMost; i++ {
+		wait *= 2
+	}
+	wait = min(wait, s.ep.refusedMost)
+	s.refused++
+	s.refusedTill = time.Now().Add(wait)
+	s.mu.Unlock()
+	s.event("the peer refused this device's certificate: not dialled again for %s", wait)
 }
 
 // connUp is closed when the next connection is filed.
@@ -252,7 +348,7 @@ func (s *session) setConn(conn *quic.Conn, path string) {
 		s.setPeer(*p)
 		if err := s.ep.cfg.Allow(*p); err != nil {
 			s.event("%s connection refused after the handshake: %v", path, err)
-			_ = conn.CloseWithError(4, "no longer admitted")
+			_ = conn.CloseWithError(notAdmitted, "no longer admitted")
 			return
 		}
 	}
@@ -266,6 +362,7 @@ func (s *session) setConn(conn *quic.Conn, path string) {
 	}
 	s.lastConn = time.Now()
 	s.down = time.Time{}
+	s.shut = false
 	if s.up != nil {
 		close(s.up)
 		s.up = make(chan struct{})
@@ -302,8 +399,16 @@ func (s *session) serve(conn *quic.Conn, path string) {
 			}
 		}
 	}()
+	began := time.Now()
 	<-conn.Context().Done()
+	cause := context.Cause(conn.Context())
+	if refusedCertificate(cause) {
+		s.wasRefused()
+	}
 	s.mu.Lock()
+	if time.Since(began) >= s.ep.refusedForgot {
+		s.refused = 0
+	}
 	mine := false
 	if path == PathDirect && s.directConn == conn {
 		s.directConn, mine = nil, true
@@ -320,7 +425,7 @@ func (s *session) serve(conn *quic.Conn, path string) {
 	}
 	s.mu.Unlock()
 	if mine {
-		s.event("%s connection closed: %v", path, context.Cause(conn.Context()))
+		s.event("%s connection closed: %v", path, cause)
 	}
 }
 
@@ -340,7 +445,9 @@ func (s *session) loop() {
 		}
 		if !time.Now().Before(next) {
 			wait := s.rendezvousIn()
-			if s.wantsRendezvous() {
+			// A peer that refused this device's certificate is not
+			// asked for either, while it is left alone.
+			if s.wantsRendezvous() && !s.held() {
 				wait = s.ask(wait)
 			}
 			next = time.Now().Add(wait)
@@ -499,6 +606,9 @@ func (s *session) candidates(c *hubClient, cand wire.Candidates) {
 }
 
 func (s *session) punch(addrs []string) {
+	if s.held() {
+		return
+	}
 	var targets []*net.UDPAddr
 	for _, a := range addrs {
 		ap, err := netip.ParseAddrPort(a)
@@ -618,7 +728,7 @@ func (s *session) confirmed(addr *net.UDPAddr) {
 
 func (s *session) dialRelay(c *hubClient) {
 	s.mu.Lock()
-	if s.dialing[PathRelay] || s.relayConn != nil {
+	if s.dialing[PathRelay] || s.relayConn != nil || time.Now().Before(s.refusedTill) {
 		s.mu.Unlock()
 		return
 	}
@@ -633,6 +743,9 @@ func (s *session) dialRelay(c *hubClient) {
 	conn, err := c.relayTr.Dial(ctx, wire.RelayAddr(s.peer), s.ep.cfg.Identity.ClientConfig(s.peer, s.ep.cfg.Allow), relayedQUICConfig)
 	if err != nil {
 		s.event("relay dial failed after %s: %v", time.Since(started).Round(time.Millisecond), err)
+		if refusedCertificate(err) {
+			s.wasRefused()
+		}
 		return
 	}
 	s.event("relay handshake took %s", time.Since(started).Round(time.Millisecond))
@@ -641,7 +754,7 @@ func (s *session) dialRelay(c *hubClient) {
 
 func (s *session) dialDirect(addr *net.UDPAddr) {
 	s.mu.Lock()
-	if s.dialing[PathDirect] || s.directConn != nil {
+	if s.dialing[PathDirect] || s.directConn != nil || time.Now().Before(s.refusedTill) {
 		s.mu.Unlock()
 		return
 	}
@@ -655,6 +768,9 @@ func (s *session) dialDirect(addr *net.UDPAddr) {
 	conn, err := s.ep.tr.Dial(ctx, addr, s.ep.cfg.Identity.ClientConfig(s.peer, s.ep.cfg.Allow), peerQUICConfig)
 	if err != nil {
 		s.event("direct dial of %s failed after %s: %v", addr, time.Since(started).Round(time.Millisecond), err)
+		if refusedCertificate(err) {
+			s.wasRefused()
+		}
 		// Not the peer's address after all, or not now: forget it, so the
 		// next address confirmed is the one dialled.
 		s.mu.Lock()
