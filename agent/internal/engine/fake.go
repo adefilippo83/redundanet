@@ -328,6 +328,14 @@ func (f *Fake) PutRoot(_ context.Context, root Root) (uint64, error) {
 	return f.version, nil
 }
 
+// Readings is RootReads, for a test that reads it while something else
+// reads the roots.
+func (f *Fake) Readings() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.RootReads
+}
+
 // GetRoots lists the member's roots.
 func (f *Fake) GetRoots(_ context.Context, member identity.Key) (*Roots, error) {
 	f.mu.Lock()

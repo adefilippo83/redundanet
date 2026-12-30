@@ -87,7 +87,7 @@ func seatsAppoint(c *api.Client, d, network, name string, buckets []string, read
 		}
 	}
 	ctx, cancel = seatsAsk()
-	err = c.SeatsAppoint(ctx, name, buckets, readOnly, &is.Appointment)
+	notTold, err := c.SeatsAppoint(ctx, name, buckets, readOnly, &is.Appointment)
 	cancel()
 	if err != nil {
 		if tmp != "" {
@@ -118,6 +118,9 @@ func seatsAppoint(c *api.Client, d, network, name string, buckets []string, read
 		fmt.Fprintln(seatsErr, "The line is the issuer: whoever holds it signs seats that read, write and delete in those buckets until redundanet seats end "+name+".")
 	}
 	fmt.Fprintln(seatsErr, "It is written once. This device kept nothing of it: a text that is lost is appointed again under another name.")
+	if notTold != "" {
+		fmt.Fprintf(seatsErr, "note: %s.\n", notTold)
+	}
 	fmt.Fprintln(seatsErr, "redundanet issuer --file FILE runs it; a device asks it for its seat with redundanet pod --seat-from ADDRESS --issuer "+is.Key().String())
 	if out == "" && seatsOnTerminal() {
 		fmt.Fprintln(seatsErr, "note: the issuer was shown on this terminal. redundanet seats appoint NAME ... --out FILE writes one to a file and shows nothing.")

@@ -286,6 +286,8 @@ func (lendsAll) ReadOnly() map[string]bool                             { return 
 func (lendsAll) Issuers() map[string]bool                              { return nil }
 func (lendsAll) Lendings() map[string]map[string][]identity.Key        { return nil }
 func (lendsAll) Forget(string) ([]identity.Key, error)                 { return nil, nil }
+func (lendsAll) Issued(string) []Carried                               { return nil }
+func (lendsAll) Adopt(string, []Carried) error                         { return nil }
 
 // `redundanet s3 attach BUCKET` on a seat, with no device named,
 // attaches to the device that made the seat: no root is read to find

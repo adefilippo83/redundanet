@@ -32,8 +32,28 @@ type seatLife struct {
 	now     func() time.Time
 
 	cur atomic.Pointer[identity.SignedCertificate]
-	// took, when set, is told each certificate the issuer signed.
-	took func(*identity.SignedCertificate)
+	// took, when set, is told each certificate the issuer signed, and
+	// stood the devices the issuer says stand by for the one that keeps
+	// the buckets (RFC 0007), each time it answers.
+	took  func(*identity.SignedCertificate)
+	stood func([]identity.Key)
+	// named is what the issuer last said stands by, for a stood that is
+	// set after the first answer.
+	named atomic.Pointer[[]identity.Key]
+}
+
+// standbysOf is the devices an issuer's answer names beside the one
+// that keeps the buckets: the ones that stand by for it.
+func standbysOf(keepers []identity.Key, keeper, self identity.Key) []identity.Key {
+	var out []identity.Key
+	seen := map[identity.Key]bool{keeper: true, self: true}
+	for _, k := range keepers {
+		if !k.IsZero() && !seen[k] {
+			seen[k] = true
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // newSeatLife is the life of the seat a device runs on, from the
@@ -83,18 +103,26 @@ func (l *seatLife) ask(ctx context.Context) error {
 	case c.Member != l.member:
 		return errors.New("the issuer answered a seat of another member")
 	}
-	have := l.cur.Load()
-	if !c.EndsAt.After(have.Certificate.EndsAt) {
-		// Nothing gained: the issuer's appointment ends, or it was asked
-		// twice in a second.
-		return nil
-	}
+	// Who keeps the buckets, and who stands by, is what the issuer says
+	// now, whether or not the seat it signed is a later one.
 	kept := false
 	for _, k := range got.Keepers {
 		kept = kept || k == l.keeper
 	}
 	if !kept {
 		l.log.Warn("the issuer names other devices that keep the buckets than the one this device took its seat with: it goes on asking the one it has", "kept_by", l.keeper.Short())
+	} else {
+		keys := standbysOf(got.Keepers, l.keeper, l.dev.ID())
+		l.named.Store(&keys)
+		if l.stood != nil {
+			l.stood(keys)
+		}
+	}
+	have := l.cur.Load()
+	if !c.EndsAt.After(have.Certificate.EndsAt) {
+		// Nothing gained: the issuer's appointment ends, or it was asked
+		// twice in a second.
+		return nil
 	}
 	l.cur.Store(got.Certificate)
 	l.log.Info("this device's seat was signed again", "device", l.dev.ID().Short(), "ends", c.EndsAt.UTC().Format(time.RFC3339))

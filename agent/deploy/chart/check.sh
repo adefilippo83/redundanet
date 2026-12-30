@@ -102,6 +102,11 @@ own=$(iss -s templates/issuer.yaml)
 [ "$(printf '%s\n' "$own" | count '^ *resources: \[')" = 1 ] && has "$own" '    resources: ["pods"]' || fail "the issuer's account reads pods and nothing else"
 [ "$(printf '%s\n' "$own" | count '^ *- apiGroups:')" = 1 ] && has "$own" '  - apiGroups: [""]' || fail "the issuer's account has one rule"
 if iss --set identity.seatSecret=s >/dev/null 2>&1; then fail "an issuer and a seat together are refused"; fi
+# The devices that stand by for the one that keeps the bucket are the
+# issuer's to name, each by its key, and nothing of the pod that backs up.
+two=$(iss --set 'identity.issuer.standbys={aaaa,bbbb}')
+has "$two" 'args: ["--file", "/issuer/issuer", "--listen", ":4474", "--kubernetes", "--standby", "aaaa", "--standby", "bbbb"]' || fail "the issuer is not told the devices that stand by"
+[ "$(printf '%s\n' "$two" | count '"--standby"')" = 1 ] || fail "the devices that stand by are named to the issuer alone"
 if iss --set identity.phraseSecret=p >/dev/null 2>&1; then fail "an issuer and the phrase together are refused"; fi
 if iss --set device.existingClaim=mine >/dev/null 2>&1; then fail "an issuer and a claim together are refused"; fi
 if t --set identity.issuer.secret=iss >/dev/null 2>&1; then fail "an issuer without its key is refused"; fi

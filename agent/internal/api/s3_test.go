@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -30,6 +31,28 @@ type buckets struct {
 	answers    bool                // the device attached to answers: no warning
 	which      error               // what an attach that names no device is refused with
 	missing    string              // what is in the way of a program beside the agent
+	notTold    error               // why the root does not say yet whom a bucket is lent to
+}
+
+func (b *buckets) Standby(_ context.Context, bucket string, on bool, after time.Duration) (*s3.Standing, error) {
+	b.asked = append(b.asked, fmt.Sprintf("standby %s %v %s", bucket, on, after))
+	if b.fail != nil {
+		return nil, b.fail
+	}
+	return &s3.Standing{Bucket: bucket, On: on, After: int(after / time.Second), Number: 1, Device: "kept-by"}, nil
+}
+
+func (b *buckets) Take(_ context.Context, bucket string) (*s3.Taken, error) {
+	b.asked = append(b.asked, "take "+bucket)
+	if b.fail != nil {
+		return nil, b.fail
+	}
+	return &s3.Taken{Bucket: bucket, Number: 2}, nil
+}
+
+func (b *buckets) Told(context.Context) error {
+	b.asked = append(b.asked, "told")
+	return b.notTold
 }
 
 func (b *buckets) Ready(context.Context) *s3.Ready {

@@ -1277,6 +1277,19 @@ func runAgent(args []string) error {
 			// lent with, and for no other.
 			Seats:       seats,
 			Credentials: *s3Credentials, AttachAtStart: attachAtStart,
+			// A bucket of this device is given a number, and this device
+			// stands by for another's, only where it could not be put
+			// back to an agent that knows no number.
+			GuardSwitch: func() error {
+				exe, err := os.Executable()
+				if err == nil {
+					exe, err = filepath.EvalSymlinks(exe)
+				}
+				if err != nil {
+					return err
+				}
+				return standbyGuard(exe, versionOf)
+			},
 			Budget: func(ctx context.Context) error {
 				if runner == nil {
 					return nil
@@ -2243,12 +2256,39 @@ func seatAgent(rc *runtimeConfig, client *shareproto.Client, ldb *localdb.DB, de
 	if err != nil {
 		return nil, err
 	}
-	buckets, err := s3.NewService(s3.ServiceConfig{DataDir: rc.dataDir, Engine: eng, Keeper: rc.keeper, Member: rc.state.Member, Device: rc.device, Log: rc.log,
+	// The devices that stand by for the one that made the seat, as the
+	// seat's issuer named them (RFC 0007): a bucket is followed to one
+	// of them, and to no other. A list that does not read is none.
+	standbys, err := seat.Standbys(rc.dataDir, rc.state)
+	if err != nil {
+		rc.log.Error("the list of the devices that stand by for the one that keeps this seat's buckets did not read: the device follows a bucket to none of them until its seat is signed again", "err", err)
+		standbys = nil
+	}
+	buckets, err := s3.NewService(s3.ServiceConfig{DataDir: rc.dataDir, Engine: eng, Keeper: rc.keeper, Standbys: standbys, Member: rc.state.Member, Device: rc.device, Log: rc.log,
 		Ask: askKeeper(client), Credentials: credentials, AttachAtStart: attach, SeatEnded: ended, SeatEnds: ends, SeatAsks: asks})
 	if err != nil {
 		// On a seat the interface is the whole agent: one that does not
 		// start is said at once, where a container's log shows it.
 		return nil, fmt.Errorf("the S3 interface of this seat: %w", err)
+	}
+	if life != nil {
+		// What the issuer says each time it signs the seat again.
+		last := fmt.Sprint(standbys)
+		life.stood = func(keys []identity.Key) {
+			if now := fmt.Sprint(keys); now != last {
+				last = now
+				if err := seat.SaveStandbys(rc.dataDir, keys); err != nil {
+					rc.log.Warn("the devices that stand by for the one that keeps this seat's buckets could not be written down", "err", err)
+				}
+				rc.log.Info("the issuer of this device's seat names the devices that stand by for the one that keeps its buckets", "standbys", len(keys))
+			}
+			buckets.SetStandbys(keys)
+		}
+		// The issuer may have answered already, before the agent
+		// connected.
+		if n := life.named.Load(); n != nil {
+			life.stood(*n)
+		}
 	}
 	return buckets, nil
 }

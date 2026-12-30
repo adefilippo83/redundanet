@@ -40,9 +40,15 @@ identity:
   # nor that Secret: it holds no key of yours, asks the issuer for its seat
   # at every start, and stores to backup.bucket, which the issuer has to
   # be appointed with. The Secret stays, for the issuer.
+  # standbys are the devices of yours that stand by for the one that
+  # keeps the bucket (`redundanet s3 standby BUCKET` on each), by their
+  # whole keys, as `redundanet identity show` prints them there. They are
+  # no secrets. The pod follows the bucket to one of them when it takes
+  # the bucket, and to no other device.
   issuer:
     secret: ""
     key: ""
+    standbys: []
 
 # The device's volume: its identity, its settings and its own copy of the
 # agent. It has to outlive the pod, and only the agent's container mounts it.

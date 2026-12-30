@@ -126,6 +126,7 @@ What is in it:
 | `service.log` | The service's output on macOS; Linux uses the journal. At start and once a day, when it is over 50 MB, the agent moves its newest 10 MB to `service.log.1` and the log starts again empty; the diagnostics bundle reads across both. A status line with every session the device holds is written a minute after start and then hourly (`--status-every`). |
 | `seats.json` | Only on a device that made seats ([s3.md](s3.md#seats-for-devices-that-hold-no-key-of-yours)): the book of them, free, lent or ended. A file this version does not read lends nothing, answers no seat and is not written over. |
 | `seat-keeper.json` | Only on a device on a seat: the device that made its seat, the one it attaches to. An agent on a seat does not start without it. |
+| `seat-standbys.json` | Only on a device on a seat whose issuer names devices that stand by for that one (`redundanet issuer --standby`): their keys, as the issuer last gave them. The device follows a bucket to one of them. A file the agent does not read is said in the log, and the device follows to none until its seat is signed again. |
 | `spool/` | Staging for uploads. |
 | `bin/` | The agent's own copy of the program, `redundanet`, which the updater replaces, and the one before it, `redundanet.old`. |
 | `launcher/` | On macOS: the copy of the program the service starts the agent through, made once and never replaced. |

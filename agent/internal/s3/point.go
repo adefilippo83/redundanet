@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/adefilippo83/redundanet/agent/internal/engine"
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 	"github.com/adefilippo83/redundanet/agent/internal/object"
 	"github.com/adefilippo83/redundanet/agent/internal/snapshot"
@@ -92,6 +93,66 @@ func (g *Gateway) pinState(bucket, at string) (*snapshot.Index, func(), error) {
 	return nil, nil, errBusy
 }
 
+// rootIndex is the index a root names: an empty one for a root that
+// names none yet.
+func rootIndex(ctx context.Context, eng engine.Engine, indexCap string) (*snapshot.Index, error) {
+	x := &snapshot.Index{Version: snapshot.IndexVersion}
+	if indexCap == "" {
+		return x, nil
+	}
+	rc, err := object.ParseReadCap(indexCap)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := eng.Get(ctx, rc, &buf, nil); err != nil {
+		return nil, err
+	}
+	return snapshot.DecodeIndex(buf.Bytes())
+}
+
+// basis is the changes that make a bucket of this device, name, hold
+// what a bucket holds in an index and in the changes that waited beside
+// it: the one that points the bucket at the tree, or makes it, and the
+// changes after that. base is nil when there is no such bucket there.
+func (g *Gateway) basis(ctx context.Context, x *snapshot.Index, waiting []record, bucket, name, at string, flags uint64) (base *record, after []record, ae *apiError) {
+	snap := stateOf(x, bucket, at)
+	// The bucket to begin from, and the changes after it.
+	if snap != nil && len(snap.Folders) > 0 {
+		top, err := g.listing(ctx, snap.Top, false)
+		if err != nil {
+			return nil, nil, asAPI(err)
+		}
+		e := top.Find(bucket)
+		if e == nil || e.Kind != snapshot.KindDir || e.Cap == "" {
+			return nil, nil, &apiError{http.StatusNotFound, "NoSuchBucket", "the snapshot does not list the bucket"}
+		}
+		ce := *e
+		base = &record{Op: opPoint, Bucket: name, Entry: &ce, Flags: flags}
+	}
+	for i := range waiting {
+		rec := waiting[i]
+		if rec.Bucket != bucket {
+			continue
+		}
+		switch rec.Op {
+		case opMake:
+			if base == nil {
+				base, after = &record{Op: opMake, Bucket: name}, nil
+			}
+		case opPoint:
+			base, after = &record{Op: opPoint, Bucket: name, Entry: rec.Entry, Flags: flags}, nil
+		case opRemove, opGiven:
+			base, after = nil, nil
+		case opPut, opDelete:
+			// An object of an upload in parts is the object; the upload
+			// itself, were it still open, is not taken over.
+			after = append(after, record{Op: rec.Op, Bucket: name, Key: rec.Key, Entry: rec.Entry, Flags: rec.Flags & flagWrapped})
+		}
+	}
+	return base, after, nil
+}
+
 // Point makes the bucket name the tree that from names.
 func (g *Gateway) Point(ctx context.Context, name string, from PointFrom) *apiError {
 	if !bucketName.MatchString(name) || !bucketName.MatchString(from.Bucket) {
@@ -139,19 +200,8 @@ func (g *Gateway) Point(ctx context.Context, name string, from PointFrom) *apiEr
 				return &apiError{http.StatusConflict, "InvalidRequest", "that device's root does not open with the member's key"}
 			}
 			found = true
-			x = &snapshot.Index{Version: snapshot.IndexVersion}
-			if v.Root.IndexCap != "" {
-				rc, err := object.ParseReadCap(v.Root.IndexCap)
-				if err != nil {
-					return asAPI(err)
-				}
-				var buf bytes.Buffer
-				if err := g.cfg.Engine.Get(ctx, rc, &buf, nil); err != nil {
-					return asAPI(err)
-				}
-				if x, err = snapshot.DecodeIndex(buf.Bytes()); err != nil {
-					return asAPI(err)
-				}
+			if x, err = rootIndex(ctx, g.cfg.Engine, v.Root.IndexCap); err != nil {
+				return asAPI(err)
 			}
 			if from.At == "" {
 				// What that device was told OK for and had not folded.
@@ -164,45 +214,13 @@ func (g *Gateway) Point(ctx context.Context, name string, from PointFrom) *apiEr
 			return &apiError{http.StatusNotFound, "NoSuchBucket", "the member has no root of that device"}
 		}
 	}
-	snap := stateOf(x, from.Bucket, from.At)
-	// The bucket to begin from, and the changes after it.
 	var flags uint64
 	if from.Replace {
 		flags = flagReplace
 	}
-	var base *record
-	if snap != nil && len(snap.Folders) > 0 {
-		top, err := g.listing(ctx, snap.Top, false)
-		if err != nil {
-			return asAPI(err)
-		}
-		e := top.Find(from.Bucket)
-		if e == nil || e.Kind != snapshot.KindDir || e.Cap == "" {
-			return &apiError{http.StatusNotFound, "NoSuchBucket", "the snapshot does not list the bucket"}
-		}
-		ce := *e
-		base = &record{Op: opPoint, Bucket: name, Entry: &ce, Flags: flags}
-	}
-	var after []record
-	for i := range waiting {
-		rec := waiting[i]
-		if rec.Bucket != from.Bucket {
-			continue
-		}
-		switch rec.Op {
-		case opMake:
-			if base == nil {
-				base, after = &record{Op: opMake, Bucket: name}, nil
-			}
-		case opPoint:
-			base, after = &record{Op: opPoint, Bucket: name, Entry: rec.Entry, Flags: flags}, nil
-		case opRemove:
-			base, after = nil, nil
-		case opPut, opDelete:
-			// An object of an upload in parts is the object; the upload
-			// itself, were it still open, is not taken over.
-			after = append(after, record{Op: rec.Op, Bucket: name, Key: rec.Key, Entry: rec.Entry, Flags: rec.Flags & flagWrapped})
-		}
+	base, after, ae := g.basis(ctx, x, waiting, from.Bucket, name, from.At, flags)
+	if ae != nil {
+		return ae
 	}
 	if base == nil {
 		if from.At != "" {

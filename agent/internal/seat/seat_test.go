@@ -312,3 +312,77 @@ func TestTheKeeperOfATakenSeat(t *testing.T) {
 		t.Fatal("a device that is no seat was given a keeper")
 	}
 }
+
+// The devices that stand by for the one that made a seat are a file of
+// their own, read strictly: the file that names that device is what it
+// was, and an agent from before does not look for the other.
+func TestTheStandbysOfATakenSeat(t *testing.T) {
+	s := fixedSeat(t)
+	dir := t.TempDir()
+	st := s.State()
+	if err := SaveKeeper(dir, s); err != nil {
+		t.Fatal(err)
+	}
+	keeperFile, err := os.ReadFile(KeeperFile(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Standbys(dir, st); err != nil || got != nil {
+		t.Fatalf("a seat with no list of standbys: %v %v", got, err)
+	}
+	a, b := deviceOf(t, 3).ID(), deviceOf(t, 4).ID()
+	if err := SaveStandbys(dir, []identity.Key{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Standbys(dir, st); err != nil || len(got) != 2 || got[0] != a || got[1] != b {
+		t.Fatalf("the standbys read back: %v %v", got, err)
+	}
+	raw, err := os.ReadFile(StandbysFile(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"version":1,"standbys":["` + a.String() + `","` + b.String() + `"]}` + "\n"; string(raw) != want {
+		t.Fatalf("the file of the standbys: %s", raw)
+	}
+	if after, err := os.ReadFile(KeeperFile(dir)); err != nil || string(after) != string(keeperFile) {
+		t.Fatalf("the file that names the device that made the seat changed: %s", after)
+	}
+	if k, err := Keeper(dir, st); err != nil || k != s.Keeper {
+		t.Fatalf("the keeper beside a list of standbys: %v", err)
+	}
+	good := string(raw)
+	for what, text := range map[string]string{
+		"empty":            "",
+		"not JSON":         "standbys",
+		"an unknown field": strings.Replace(good, `"version"`, `"more":1,"version"`, 1),
+		"a later version":  strings.Replace(good, `"version":1`, `"version":2`, 1),
+		"no device":        `{"version":1,"standbys":[]}`,
+		"a key cut short":  strings.Replace(good, a.String(), a.String()[:40], 1),
+		"a device twice":   strings.Replace(good, b.String(), a.String(), 1),
+		"its own device":   strings.Replace(good, a.String(), s.Device().String(), 1),
+		"a second record":  good + good,
+	} {
+		if err := os.WriteFile(StandbysFile(dir), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Standbys(dir, st); err == nil {
+			t.Errorf("a file of standbys that is %s was read: %v", what, got)
+		}
+	}
+	// No device stands by any longer: no file.
+	if err := SaveStandbys(dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(StandbysFile(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an empty list left a file: %v", err)
+	}
+	if err := SaveStandbys(dir, nil); err != nil {
+		t.Fatalf("an empty list where there is no file: %v", err)
+	}
+	if err := SaveStandbys(dir, make([]identity.Key, MaxStandbys+1)); err == nil {
+		t.Fatal("more standbys than an issuer names were written")
+	}
+	if err := SaveStandbys(dir, []identity.Key{{}}); err == nil {
+		t.Fatal("a standby with no key was written")
+	}
+}

@@ -89,6 +89,10 @@ type SeatsLent struct {
 // out of the book: the seats, by their keys.
 type SeatsEnded struct {
 	Seats []string `json:"seats"`
+	// Warning is what is not done yet where a device stands by for a
+	// bucket of this one (RFC 0007): the root that tells a device that
+	// takes the bucket of this change is not confirmed.
+	Warning string `json:"warning,omitempty"`
 }
 
 // The requests about seats are the command line's alone. A page that is
@@ -235,7 +239,7 @@ func (s *Server) apiSeatsEnd(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, SeatsEnded{Seats: keyStrings(ended)})
+	writeJSON(w, SeatsEnded{Seats: keyStrings(ended), Warning: s.told(r.Context())})
 }
 
 // apiSeatsRevoked takes out of the book the seats whose revocation the
@@ -265,7 +269,7 @@ func (s *Server) apiSeatsRevoked(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, SeatsEnded{Seats: keyStrings(keys)})
+	writeJSON(w, SeatsEnded{Seats: keyStrings(keys), Warning: s.told(r.Context())})
 }
 
 // apiSeatsAppoint lends buckets under a name to an issuer (RFC 0007).
@@ -296,7 +300,7 @@ func (s *Server) apiSeatsAppoint(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, SeatsEnded{Seats: []string{ap.Appointment.Issuer.String()}})
+	writeJSON(w, SeatsEnded{Seats: []string{ap.Appointment.Issuer.String()}, Warning: s.told(r.Context())})
 }
 
 // apiSeatsEndedBefore takes the member's signed word that every seat it
@@ -341,16 +345,17 @@ func (s *Server) apiSeatsEndedBefore(w http.ResponseWriter, r *http.Request) {
 // SeatsAppoint lends buckets under a name to an issuer, by its
 // appointment. An agent from before has no such request, and the error
 // says so: nothing is lent.
-func (c *Client) SeatsAppoint(ctx context.Context, name string, buckets []string, readOnly bool, ap *identity.SignedAppointment) error {
+func (c *Client) SeatsAppoint(ctx context.Context, name string, buckets []string, readOnly bool, ap *identity.SignedAppointment) (warning string, err error) {
 	enc, err := ap.Encode()
 	if err != nil {
-		return err
+		return "", err
 	}
-	err = c.doJSON(ctx, http.MethodPost, "/api/seats/appoint", map[string]any{"name": name, "buckets": buckets, "read_only": readOnly, "appointment": enc}, nil)
+	var out SeatsEnded
+	err = c.doJSON(ctx, http.MethodPost, "/api/seats/appoint", map[string]any{"name": name, "buckets": buckets, "read_only": readOnly, "appointment": enc}, &out)
 	if err != nil && unknown(err) {
-		return errors.New("the running agent is older than this command, and appoints no issuer: nothing was lent. Restarting the service brings the agent this command is")
+		return "", errors.New("the running agent is older than this command, and appoints no issuer: nothing was lent. Restarting the service brings the agent this command is")
 	}
-	return err
+	return out.Warning, err
 }
 
 // SeatsEndedBefore hands the running agent the member's signed word that

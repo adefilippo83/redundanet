@@ -61,11 +61,13 @@ func runIssuer(args []string) error {
 	listen := fs.String("listen", "", "the `address` it answers on, such as 127.0.0.1:4474")
 	local := fs.Bool("local", false, "one machine: the address is a loopback one, and whoever reaches it is given a seat")
 	kube := fs.Bool("kubernetes", false, "a pod of a cluster: a pod of this namespace that carries the label "+issuer.SeatLabel+" and shows the token the cluster made for it and for this issuer is given a seat")
+	var standing words
+	fs.Var(&standing, "standby", "a device of the member that stands by for the one that keeps the buckets (redundanet s3 standby), by its `key`; the flag again for another. A device on a seat follows a bucket to one of them")
 	verbose := fs.Bool("v", false, "debug logging")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	const usage = "usage: issuer --file FILE --listen ADDRESS (--local | --kubernetes)"
+	const usage = "usage: issuer --file FILE --listen ADDRESS (--local | --kubernetes) [--standby KEY ...]"
 	if fs.NArg() != 0 {
 		return errors.New("issuer: an issuer is read from --file, never from the command line: a command line is seen by others. " + usage)
 	}
@@ -76,6 +78,10 @@ func runIssuer(args []string) error {
 		return errors.New("issuer: say where it runs, and say one place. --local is one machine: the address is a loopback one, and whoever reaches it is given a seat. --kubernetes is a pod of a cluster: a pod of its namespace that carries the label " + issuer.SeatLabel + " is given a seat")
 	}
 	is, err := issuerFromFile(*file)
+	if err != nil {
+		return err
+	}
+	standbys, err := issuerStandbys(standing, is)
 	if err != nil {
 		return err
 	}
@@ -102,7 +108,7 @@ func runIssuer(args []string) error {
 		may, said = cl.May, "the issuer answers: a pod of its namespace that carries the label and shows the token the cluster made for it and for this issuer is given a seat"
 		where = []any{"namespace", cl.Namespace(), "label", issuer.SeatLabel}
 	}
-	srv, err := issuer.New(issuer.Config{Issuer: is, May: may, Log: lg})
+	srv, err := issuer.New(issuer.Config{Issuer: is, Standbys: standbys, May: may, Log: lg})
 	if err != nil {
 		return err
 	}
@@ -116,6 +122,9 @@ func runIssuer(args []string) error {
 	attrs := []any{"addr", ln.Addr().String(), "issuer", is.Key().Short(), "network", a.Network, "member", a.Member.Short(), "kept_by", is.Keeper.Short(), "seat_hours", a.SeatHours}
 	if !a.EndsAt.IsZero() {
 		attrs = append(attrs, "signs_until", a.EndsAt.UTC().Format(time.RFC3339))
+	}
+	if len(standbys) > 0 {
+		attrs = append(attrs, "standbys", len(standbys))
 	}
 	lg.Info(said, append(attrs, where...)...)
 	if issuerStarted != nil {
@@ -195,4 +204,28 @@ func (f *seatFrom) ask(ctx context.Context, dev *identity.DeviceKey, now time.Ti
 		token = t
 	}
 	return issuer.Ask(ctx, f.addr, f.issuer, dev, token, now)
+}
+
+// issuerStandbys reads the devices named with --standby: each by its
+// whole key, once, and none of them the device that keeps the buckets or
+// the issuer itself.
+func issuerStandbys(words []string, is *seat.Issuer) ([]identity.Key, error) {
+	var out []identity.Key
+	seen := map[identity.Key]bool{}
+	for _, w := range words {
+		k, err := identity.ParseKey(w)
+		switch {
+		case err != nil || k.IsZero() || k.String() != w:
+			return nil, errors.New("issuer: --standby names a device by its whole key, as redundanet identity show gives it on that device")
+		case k == is.Keeper:
+			return nil, errors.New("issuer: --standby names the device that keeps the buckets, which the issuer names already: it is for the other devices that stand by for that one")
+		case k == is.Key():
+			return nil, errors.New("issuer: --standby names the issuer's own key")
+		case seen[k]:
+			return nil, errors.New("issuer: --standby names a device twice")
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	return out, nil
 }

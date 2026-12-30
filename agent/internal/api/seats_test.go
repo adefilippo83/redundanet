@@ -400,7 +400,11 @@ func TestAnIssuerThroughTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SeatsAppoint(ctx, "pods", []string{"velero"}, true, &is.Appointment); err != nil {
+	appoint := func(name string, buckets []string, readOnly bool, ap *identity.SignedAppointment) error {
+		_, err := c.SeatsAppoint(ctx, name, buckets, readOnly, ap)
+		return err
+	}
+	if err := appoint("pods", []string{"velero"}, true, &is.Appointment); err != nil {
 		t.Fatal(err)
 	}
 	list, err := c.Seats(ctx)
@@ -426,9 +430,9 @@ func TestAnIssuerThroughTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, err := range map[string]error{
-		"a bucket it does not keep":  c.SeatsAppoint(ctx, "more", []string{"nothere"}, false, &other.Appointment),
-		"a name that is lent":        c.SeatsAppoint(ctx, "pods", []string{"velero"}, false, &other.Appointment),
-		"another member's issuer":    c.SeatsAppoint(ctx, "more", []string{"velero"}, false, &foreign.Appointment),
+		"a bucket it does not keep":  appoint("more", []string{"nothere"}, false, &other.Appointment),
+		"a name that is lent":        appoint("pods", []string{"velero"}, false, &other.Appointment),
+		"another member's issuer":    appoint("more", []string{"velero"}, false, &foreign.Appointment),
 		"an appointment with no end": h.post(t, "/api/seats/appoint", `{"name":"more","buckets":["velero"],"appointment":"AAAA"}`),
 		"a body with a word more":    h.post(t, "/api/seats/appoint", `{"name":"more","buckets":["velero"],"appointment":"AAAA","seed":"x"}`),
 	} {

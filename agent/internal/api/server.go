@@ -412,6 +412,8 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/s3/unshare", s.apiS3Unshare)
 	mux.HandleFunc("POST /api/s3/attach", s.apiS3Attach)
 	mux.HandleFunc("POST /api/s3/detach", s.apiS3Detach)
+	mux.HandleFunc("POST /api/s3/standby", s.apiS3Standby)
+	mux.HandleFunc("POST /api/s3/take", s.apiS3Take)
 	mux.HandleFunc("GET /api/seats", s.apiSeats)
 	mux.HandleFunc("POST /api/seats/add", s.apiSeatsAdd)
 	mux.HandleFunc("POST /api/seats/lend", s.apiSeatsLend)
