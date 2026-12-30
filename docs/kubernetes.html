@@ -99,6 +99,16 @@
                     <p data-i18n="k8s.back.desc">The cluster holds seats: identities with no key of yours, lent by a device of yours that stays outside it, and ended when you say. Your twelve words never enter the cluster. In a trial, a test cluster wiped whole came back on a new one with every file of its volumes the same, and nobody typed the words.</p>
                 </div>
                 <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+                    <h2 data-i18n="k8s.ends.title">Seats that end by themselves</h2>
+                    <p data-i18n="k8s.ends.desc">Or let each pod ask for its own. An issuer you appoint signs every pod a seat for a day, and signs it again while the pod runs. A pod that is gone leaves nothing to revoke, a seat that leaks ends within a day, and one command ends the issuer with every seat it signed.</p>
+                </div>
+                <div class="card">
+                    <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg></div>
+                    <h2 data-i18n="k8s.standby.title">A second device stands by</h2>
+                    <p data-i18n="k8s.standby.desc">One device of yours outside the cluster keeps the bucket, and a second can stand by for it. When the first is lost the second takes the bucket, and the pods that asked an issuer follow by themselves: no new seats, and nothing to change in the cluster. In a trial the keeping device was killed in the middle of writes, time after time, and nothing that had been confirmed as stored went missing.</p>
+                </div>
+                <div class="card">
                     <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/></svg></div>
                     <h2 data-i18n="k8s.taken.title">If the cluster is taken</h2>
                     <p data-i18n="k8s.taken.desc">Whoever takes the cluster holds its seats: they can read the bucket and empty it. They cannot reach its history, which your device outside the cluster keeps, with a state from before each deletion. You end the seats, set the bucket back with one command and lend new ones. In a drill, a seat in an attacker's hands deleted every backup two seconds after one was made, and all of it came back.</p>
@@ -107,7 +117,7 @@
 <pre><code>git clone https://github.com/adefilippo83/redundanet
 helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
   --set backup.bucket=web --set 'backup.volumes={web-data}'</code></pre>
-            <p class="center muted note" data-i18n="k8s.note">Tried on a small test cluster of one node, up to the loss of the whole cluster. What a cluster stores counts against its member's allocation, and it stores and reads only while the device that lends the seats is on. What was read from a taken cluster stays read. The later an attack is seen the more it costs, and after the bucket's history, seven days unless you set more, there is nothing to go back to.</p>
+            <p class="center muted note" data-i18n="k8s.note">Tried on a small test cluster of one node, up to the loss of the whole cluster. What a cluster stores counts against its member's allocation, and it stores and reads only while a device of yours that keeps the bucket is on: the one that lends the seats, or a second that stands by for it. What was read from a taken cluster stays read. The later an attack is seen the more it costs, and after the bucket's history, seven days unless you set more, there is nothing to go back to.</p>
             <p class="center"><a href="https://github.com/adefilippo83/redundanet/blob/main/docs/kubernetes.md" data-i18n="k8s.link">Back up a cluster, step by step</a></p>
         </div>
     </section>
