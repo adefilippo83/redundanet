@@ -477,6 +477,9 @@ func runHub(args []string) error {
 		return b, nil
 	}
 	stopBundle := func(b *bundle) {
+		// Before a channel is closed: a sample of the hub closing is a
+		// sample of nothing.
+		b.col.Stopping()
 		b.stopHTTP()
 		live.CompareAndSwap(b.h, nil)
 		_ = b.h.Close()

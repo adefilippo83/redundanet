@@ -73,7 +73,8 @@ table: every five minutes it notes which storage devices are online and
 what is stored, and keeps a row a day for the network, a row a day for
 each storage device the manifest lists (400 days) and a list of what
 happened (90 days). The page draws the last 90 days from it. A day the hub
-did not run has no record, and is not a day a device was away. The file
+did not run has no record, and is not a day a device was away; the hub
+notes nothing while it closes, for an update or for good. The file
 is this hub's own: with several hubs each keeps one, of what it heard
 itself, and each page links to the others'. Removing the file loses the
 history and nothing else; the hub starts a new one.

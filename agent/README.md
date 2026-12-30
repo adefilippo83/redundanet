@@ -341,9 +341,17 @@ appeared or went away counts as a change, and a reconnect of a holder does
 not start the window again. Every census carries the node's whole list
 of tombstones, over as many frames as it takes; the hub takes the list
 when the last frame is in, writing only what changed, and keeps the one
-before until then. The page and `status.json`
+before until then. An object that never had every share, and of which
+a server told a share in the last fifteen minutes, is arriving: its
+shares are still coming in, as they do for a few seconds at a time while
+a backup runs, and it is in no other count (not under-placed, not
+unreadable, not in the objects per number of copies or per devices they
+can lose) until it has them all or the fifteen minutes have passed. The
+computation that is kept ends when the first object arrives no more, as
+it does when one grows out of its quiescence window. The page and
+`status.json`
 carry the counts only: objects per number of copies, under-placed,
-unreadable, due for repair, and per member its under-placed objects and
+unreadable, arriving, due for repair, and per member its under-placed objects and
 what it stores, as data (each encoding's share bytes times k over n, the
 measure of the allocation beside it) and as shares. Sizes on the page are
 in decimal units, what their labels say.

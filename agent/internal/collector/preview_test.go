@@ -72,6 +72,7 @@ func TestVerdict(t *testing.T) {
 		"repair due":                     {Status{Grid: &Grid{Objects: 3, Placed: 2, UnderPlaced: 1, Repair: 1}}, "warn"},
 		"unreadable wins":                {Status{Grid: &Grid{Objects: 3, UnderPlaced: 1, Unreadable: 1}, Devices: []Device{{State: "down"}}}, "bad"},
 		"servers disagree":               {Status{Grid: &Grid{Objects: 3, Placed: 3, Conflicts: 1}}, "bad"},
+		"objects arriving":               {Status{Grid: &Grid{Objects: 5, Placed: 3, Arriving: 2}, Devices: []Device{{Name: "falcon", State: "online"}}}, "ok"},
 	} {
 		if got := pageData(c.st).Verdict; got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)

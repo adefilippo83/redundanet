@@ -31,10 +31,12 @@ type page struct {
 	// is due or running or a storage device is away (a client that is away
 	// is a closed laptop), bad when an object is unreadable,
 	// beyond repair or in conflict; "" before the hub tracks placement.
+	// An object whose shares are still coming in changes none of it: the
+	// grid counts it as arriving and as nothing else.
 	Verdict string
 
-	// Live is the objects that are not deleted, and Summary what the first
-	// card says of them.
+	// Live is the objects that are not deleted and not still arriving, and
+	// Summary what the first card says of them.
 	Live    int
 	Summary string
 	// Margin is the safety tile: the devices most objects can lose, of how
@@ -122,7 +124,7 @@ func pageWith(st Status, h History) page {
 		if g.Unreadable > 0 || g.BeyondRepair > 0 || g.Conflicts > 0 {
 			p.Verdict = "bad"
 		}
-		p.Live = g.Objects - g.Tombstoned
+		p.Live = g.Objects - g.Tombstoned - g.Arriving
 		p.safety(g)
 		var parts []string
 		for _, k := range sortedKeys(g.Copies) {
@@ -227,8 +229,16 @@ func pageWith(st Status, h History) page {
 // safety fills what the page says of how many devices the objects can
 // lose. A status from a hub that does not count that says nothing of it.
 func (p *page) safety(g *Grid) {
+	// What is arriving is said after the rest, and is none of it.
+	more := ""
+	if g.Arriving > 0 {
+		more = " " + num(g.Arriving) + " more " + are(g.Arriving) + " arriving."
+	}
 	if p.Live <= 0 {
 		p.Summary = "Nothing is stored yet."
+		if g.Arriving > 0 {
+			p.Summary += " " + count(g.Arriving, "object") + " " + are(g.Arriving) + " arriving."
+		}
 		return
 	}
 	levels := make([]int, 0, len(g.Spare))
@@ -247,6 +257,7 @@ func (p *page) safety(g *Grid) {
 	case g.UnderPlaced > 0:
 		then = count(g.UnderPlaced, "object") + " " + are(g.UnderPlaced) + " still being placed."
 	}
+	then += more
 	if len(levels) == 0 {
 		p.Summary = count(p.Live, "object") + " stored. " + then
 		return

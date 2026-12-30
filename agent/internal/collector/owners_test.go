@@ -50,6 +50,10 @@ func TestTwoOwnersUnderOneIndexAreTwoObjects(t *testing.T) {
 	// numbers of an object of his own under the same index on both.
 	w.report(falcon, 1, share(9, 0, alice), share(9, 1, alice), squatted(9, 0, bob))
 	w.report(spare, 1, share(9, 2, alice), share(9, 3, alice), squatted(9, 1, bob))
+	// Bob's is short, and not merely arriving, once arriving has passed.
+	w.advance(arriving)
+	w.heartbeat(falcon)
+	w.heartbeat(spare)
 	objs := objectsOf(t, w, 9)
 	a, b := objs[alice], objs[bob]
 	if len(objs) != 2 || !a.Placed || a.Conflict || len(a.Shares) != 4 || a.Surplus != 0 || a.Hash[1] != 0 {

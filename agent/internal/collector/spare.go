@@ -26,8 +26,8 @@ type Without struct {
 	Unreadable int `json:"unreadable"`
 }
 
-// safetyCounts is the objects that are not deleted, sorted by the devices
-// they can lose, what the loss of each member's storage devices would
+// safetyCounts is the objects that are not deleted and not still arriving,
+// sorted by the devices they can lose, what the loss of each member's storage devices would
 // leave, and the bytes of shares that deleted objects still take. It is
 // counted once for a computation and a list of storage devices (of), and
 // kept with the computation: see Collector.safety.
@@ -145,6 +145,11 @@ func countSafety(objects []Object, members map[identity.Key]string) *safetyCount
 			for _, ns := range o.Holders {
 				out.deletedBytes += o.Size * int64(len(ns))
 			}
+			continue
+		}
+		// What is still arriving has no safety to speak of yet: the
+		// shares it will be read from are on their way.
+		if o.Arriving {
 			continue
 		}
 		key, isPlain := plainKey{k: o.K}, true
