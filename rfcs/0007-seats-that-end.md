@@ -6,9 +6,9 @@ has to be there. This document changes the three: a seat ends by itself
 after a day, a pod asks for its own, and more than one device can keep
 the bucket.
 
-- Status: Draft. Step 1 (the network knows a seat that ends), step 2 (a pod asks) and step 3 (several devices that keep) are built and were tried with a build, on a test network and on a test cluster, on 29 and 30 December 2026 ("Step 1 as built", "Step 2 as built", "Step 3 as built"); they are not released. The design was tried in one process before that ("What was tried").
-- Version: 2
-- Date: 2026-12-30
+- Status: Implemented. Its three steps are built and released together in 3.0.96, on 30 December 2026: step 1 (the network knows a seat that ends), step 2 (a pod asks) and step 3 (several devices that keep). Each was tried with a build, on a test network and on a test cluster, on 29 and 30 December 2026 ("Step 1 as built", "Step 2 as built", "Step 3 as built"), and their exits ran on 30 December 2026 with the released binaries ("The exits"). The design was tried in one process before that ("What was tried").
+- Version: 3
+- Date: 2026-12-30; the release in 3.0.96 and the exits with the released binaries added the same day
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -68,8 +68,8 @@ files that put it there ("Step 2 as built"). Step 3 is built as well:
 a device that stands by for a bucket and takes it when the one that
 keeps it is lost, with whom it was shared with and lent to, and the
 attached devices and the pods that follow it there ("Step 3 as built").
-None of the three is in a release: one release has them all, and its
-exits with the released binaries are step 4.
+The three are released together, in 3.0.96 of 30 December 2026, and
+their exits ran that day with the released binaries ("The exits").
 
 Before anything was built, the records and the two rules that carry the
 risk were written as a trial that runs in one process, against the
@@ -773,7 +773,7 @@ test network made for it on one machine: a hub, four storage devices
 under 2-of-3, a device of a member that keeps a bucket, an issuer with
 `--local`, and agents started as `redundanet pod --seat-from` in the
 place of pods. One storage device and a second device of the member ran
-the last release, 3.0.95. Nothing of it is released.
+the release before, 3.0.95. It is released in 3.0.96.
 
 ### What it is
 
@@ -858,10 +858,10 @@ the last release, 3.0.95. Nothing of it is released.
   --made-before now` reached the hub and the three storage devices that
   know it. Three seats in use were answered `503`, the book went back
   to version 1, and an issuer appointed afterwards worked.
-- **An agent of the last release refuses the seat.** The storage device
-  on 3.0.95 refused the certificate, and what the seat stored went to
-  the three others.
-- **A device of the member on the last release does not read what the
+- **An agent of the release before refuses the seat.** The storage
+  device on 3.0.95 refused the certificate, and what the seat stored
+  went to the three others.
+- **A device of the member on the release before does not read what the
   seat stored.** Its restore of the bucket's state ended "complete with
   exceptions": one for each object a seat that ends wrote, and the rest
   restored. The keeping device restored all of it, identical.
@@ -891,12 +891,12 @@ the last release, 3.0.95. Nothing of it is released.
 
 ### What was left as it is
 
-- **Where the storage device of the last release dials**, the device
+- **Where the storage device of the release before dials**, the device
   on the seat does not see the refusal: the other end gives up its own
   handshake. Requests then wait for that storage device as for one that
   is switched off: their whole time in the first 45 seconds after the
   agent starts, and no wait after that.
-- **A storage device of the last release dials a seat that ends about
+- **A storage device of the release before dials a seat that ends about
   forty times a minute**, each time the seat asks the hub for it, and
   gives up each time. It stops when the device updates.
 - **A device whose seat has ended tries its hub every 16 seconds.**
@@ -919,7 +919,7 @@ test cluster: k3s 1.37 on one arm64 node, with the network policies k3s
 enforces by itself, Velero 1.19.0 and restic 0.20.0. The test network
 ran beside the cluster on the same machine: a hub, three storage devices
 under 2-of-3 and a device of a member that keeps the buckets, outside
-the cluster. Nothing of it is released.
+the cluster. It is released in 3.0.96.
 
 ### What it is
 
@@ -1102,7 +1102,7 @@ the cluster. Nothing of it is released.
 - An amd64 node.
 - The cluster's keys changed while the issuer runs. A test holds it.
 - A seat of a day signed again in a pod: a seat of an hour was.
-- Released binaries, which is step 4.
+- Released binaries: those were the exits ("The exits").
 
 ## Step 3 as built
 
@@ -1110,8 +1110,8 @@ Built on 29 December 2026 and tried that day and the next, with a
 build, on a test network and on the test cluster of step 2. The test
 network had a hub, three storage devices under 2-of-3 and four devices
 of one member: one that keeps a bucket, two that stand by for it and one
-that is attached, where a tool writes. All ran on one machine. Nothing
-of it is released.
+that is attached, where a tool writes. All ran on one machine. It is
+released in 3.0.96.
 
 ### What it is
 
@@ -1538,7 +1538,300 @@ seconds after a kill, where it had been 67 to 71 in the first run.
   bound of what stands, which only a test fills.
 - A bucket of more than 3 GB or 21,000 keys.
 - A hub of another implementation.
-- Released binaries: that is step 4.
+- Released binaries: those were the exits ("The exits").
+
+## The exits
+
+Run on 30 December 2026 with the released binaries of 3.0.96, each
+archive held to the hash the signed index gives, and the index to the
+release key in the source. Two test networks were made new for it, each
+with a hub and storage devices under 2-of-3: one on a server (Debian
+13, amd64) for step 1, and one in a virtual machine (Ubuntu 26.04,
+arm64) for steps 2 and 3, beside the test cluster of step 2 (k3s 1.37,
+one node, Velero 1.19.0, restic 0.20.0). The files of `agent/deploy`
+were those of the release's tag.
+
+The cluster pulled the released image, whose binary is byte for byte
+the one of the arm64 archive, and the issuer's pods that `issuer.yaml`
+makes ran it as pulled. Every other pod with the program in it, the
+chart's issuer among them, ran an image made by the release's own
+Dockerfile from that binary, with one certificate more in its
+certificate file: the test network serves its manifest under an
+authority of its own, which the released image does not know.
+
+**Step 1**, on the server. A hub, three storage devices and the device
+that keeps the bucket ran 3.0.96. A fourth storage device and a second
+device of the member ran the release before, 3.0.95. Agents started as
+`redundanet pod --seat-from` stood in the place of pods, with an issuer
+started with `--local`.
+
+- **An issuer is appointed**, for seats of one hour. Its text was
+  written once, to a file for its owner alone, in one line. The book
+  had version 3 and no text in it, `seats` listed the issuer by its
+  key, and `seats show` read the file. No hub of that network has a
+  status address the command reads: it said so and went on.
+- **A program stores and reads through a seat that ends.** Two agents
+  with no identity asked the issuer and had their seats at once. A 3 MB
+  object was stored in 0.24 s and read back identical in under 0.1 s,
+  the second device read what the first had stored, and the keeping
+  device's status counted the changes under the issuer's lending.
+- **Signed again at half of its life**, twice: thirty minutes after the
+  seat was made and thirty minutes after that, each to the second. A
+  read every second through that device was answered `200` all the
+  while.
+- **The seat is refused after its end.** A device that was started
+  again without its issuer said in its status that it asks for no other
+  seat. Its reads were answered `200` until the second its seat ended
+  and `503` from that second on. The hub closed its channel three
+  seconds later and the storage devices and the keeping device five
+  seconds later, each naming the seat as ended.
+- **An issuer is ended, then revoked.** A seat of a second issuer
+  stored 1.5 MB and read it back. After `seats end` it was answered
+  `403` for a read and for a change, in under 20 ms, and the seat of
+  the first issuer stored on. `seats revoke` came a moment later: the
+  hub, the keeping device and the storage devices closed the seat's
+  connections within 20 ms of each other and named its issuer as
+  revoked. That was one revocation, and all four storage devices took
+  it, the one on 3.0.95 too. The issuer left the list.
+- **One record ends every seat made before a moment.** `seats revoke
+  --made-before now` reached the hub and three of the four storage
+  devices: the fourth ran 3.0.95, which does not know the record, as
+  the command says. The seat in use was answered `503` a second later,
+  the book went back to version 1, and a device on a seat of an issuer
+  appointed afterwards stored, and read what a seat had stored before
+  the record.
+- **A storage device of the release before refuses the seat.** The one
+  on 3.0.95 refused the certificate as one it does not read, the
+  devices on seats left it alone, and what they stored went to the
+  three others.
+- **A device of the member on the release before does not read what a
+  seat stored on the storage servers.** Its restore of the bucket's
+  state ended "complete with exceptions": four files of five, and one
+  exception for the 3 MB object a seat had stored. Two objects of six
+  bytes that seats had stored were restored there. An object of up to
+  256 bytes is kept in its folder's listing, which the keeping device
+  writes, so a device from before reads it. The keeping device restored
+  all five, identical.
+- **The logs.** Of the 5,576 lines in the logs of the exit's programs,
+  none has the text of an issuer or of a seat and none names the
+  bucket.
+
+**Step 2**, on the cluster, with the device that keeps the buckets
+outside it. The volumes were small, a few files each.
+
+- **A pod asks and is given a seat.** The cluster put the agent first
+  in a labelled pod, with the issuer's key from the ConfigMap and a
+  token of the pod's own in the agent's container alone. The pod had
+  its seat a second after its first question and was ready seven
+  seconds after it was made, and restic stored a snapshot through it.
+- **Ten pods at once** were each given a seat, ten different devices,
+  four by one copy of the issuer and six by the other. All ten were
+  ready three seconds after they were made, and each listed the bucket
+  through its own agent.
+- **What is refused.** Asked from the node: a question without a
+  token; a token made for the cluster's own server; the token of a pod
+  without the label; of a pod of another namespace; of a pod that was
+  gone; of a pod that was gone with another of its name in its place;
+  and a second key shown with a token whose pod had asked that copy.
+  Each was refused with its reason. A labelled pod's own first key was
+  given a seat, and the copy that pod had not asked gave a second key
+  one, as "Limits" says. No token was in a log of the issuer.
+- **Who reaches the port.** A labelled pod of the namespace did. A pod
+  of the namespace without the label did not, and neither did a
+  labelled pod of another namespace, by the issuer's name or by a
+  copy's own address.
+- **One copy killed.** Three pods made afterwards were given their
+  seats by the other, and were ready within three seconds.
+- **Both copies away for an hour.** The pods that had their seats went
+  on, and one stored a snapshot at the end of the hour. A pod made
+  meanwhile waited with its program not started. The cluster started
+  its agent's container again three times in that hour, and it asked
+  with the one key each time. It was ready seven seconds after the
+  issuer was asked for again, given one seat by one copy.
+- **Signed again at half of its life, in a pod.** A seat of one hour
+  was signed again thirty minutes after it was made, to the second,
+  for the same pod and the same key, with a token the cluster had made
+  since. The agent was not started again, and the pod stored after it.
+- **Without the ConfigMap.** In a namespace named for an issuer that
+  had none, a labelled pod was refused with a reason that names the
+  ConfigMap, and a pod without the label was made as ever. With the
+  ConfigMap there the labelled pod was given the agent.
+- **A namespace is backed up and brought back with one Secret in the
+  cluster.** The chart with an issuer stored its first backup 21
+  seconds after `helm install`. The pod that backs up mounted no
+  Secret of the member's, and the backup held the namespace's objects
+  and none of the issuer's. The namespace was deleted with its volume
+  and brought back by the page's steps, with the issuer's Secret, the
+  two settings and no phrase: the eight files of the volume were the
+  same in content, the one that was looked at had its owner and its
+  mode, and the new pod stored its first backup 45 seconds after the
+  namespace was made again.
+- **Velero with an issuer.** Velero's server was given the agent by
+  the policy and a seat by the issuer, and called its location
+  `Available`. A backup of a namespace with a volume completed in 12
+  seconds: the pod Velero made for the volume asked and was given a
+  seat. The namespace was deleted and restored, the files the same,
+  and the pod Velero made for the restore was given its seat too.
+- **The cluster is gone.** Velero was taken away with everything of
+  its namespace, a new issuer was appointed on the keeping device and
+  the old one ended. Velero listed its backup about a minute after it
+  was installed again, and restored the namespace with the location
+  read-only, the files the same: 110 seconds from the first command
+  to the restored namespace.
+- **A labelled pod in Velero's backup.** Velero took the program's two
+  volumes and none of the four the policy adds. The namespace was
+  deleted and restored: the ConfigMap and the namespace's label came
+  back, the issuer's Secret did not, and the issuer's pods and the
+  program's waited. 15 seconds after the Secret was made again the pod
+  was ready, with one agent in it and its volume as recorded. The
+  backup took nearly three minutes, on a machine busy with the other
+  pods of the exit.
+- **An issuer is changed for another.** In a namespace set up from the
+  files, the Secret and the ConfigMap were made again from a new
+  appointment and the issuer and the program were started again: the
+  program's new pod asked the new key and was ready 33 seconds later.
+  With the chart, `helm upgrade` with the same key left the issuer's
+  pods as they were, and with the new key made them and the backup pod
+  again: the new pod stored a backup 8 seconds later. The old issuer
+  was ended after each, and the pod listed its snapshots.
+- **An issuer is ended, then revoked, with its pods running.** After
+  `seats end` on the keeping device, restic in a pod of that issuer
+  was refused two seconds later. A pod made then was given a seat by
+  the issuer, which still had its file, and was answered nothing: its
+  bucket was not attached and its program did not start. `seats
+  revoke` with the phrase took the four issuers that had been ended
+  in the exit, four revocations of the 256. Within a twentieth of a
+  second the keeping device, the three storage devices and the hub
+  closed the connections of their seats and named the issuer as
+  revoked, the hub for 16 devices, and a pod's agent left each peer
+  that refused it alone for half a minute. The pods of the other
+  issuers went on: two listed their snapshots, and Velero's location
+  stayed `Available`.
+- **The way of before, with the released binary.** A pool of two
+  seats, the one that hands them over and a labelled pod in a
+  namespace named for a pool: the pod was handed its seat, was ready
+  eight seconds after it was made and stored, as before.
+
+**Step 3**, on the same network: the device that keeps a bucket, two
+more devices of the member that stand by for it and a fourth that is
+attached, where a tool writes objects of 20 to 280 kB one after the
+other. The devices stood by with twenty seconds unless a line says
+otherwise.
+
+- **The keeping device killed in the middle of writes.** Six rounds in
+  one run, the first device and the second killed in turns with no
+  warning, the other standing by. By the devices' own logs the bucket
+  was taken 21 to 31 seconds after the kill, the claim and the reading
+  taking under a tenth of a second of that, and the attached device
+  moved within ten seconds more. The tool was told OK again 26 to 42
+  seconds after the kill, with two or three answers of `503` between.
+  After every round every key the tool had been told OK for since the
+  run began was read from the device that had taken the bucket, with
+  the bytes it was stored with: 3,402 keys, and none was missing or
+  differed. The killed device, started again, was attached to the
+  other within eleven seconds.
+- **Cut off from the device that stands by, and not from the storage
+  servers** (two rounds; a tool writes to the keeping device itself).
+  The device that stood by heard nothing and took the bucket after 24
+  and 40 seconds. The keeping device went on telling its tool OK until
+  then, for 1,055 and 1,301 keys, and gave the bucket up 7 and 24 ms
+  after the other's claim. Every one of those keys was read from the
+  device that took the bucket, 3,291 keys in the two rounds. From then
+  on the first device answered a change and a read `503`. In the
+  second round it stood by for the bucket by itself while the cut went
+  on: when its twenty seconds had passed it said that it waits for a
+  first answer of the device that took the bucket, and took nothing.
+  With the cut mended it was attached to the other within eight
+  seconds, and its tool was told OK again through it.
+- **Cut off from the storage servers and the hub, and not from the
+  other devices** (one round; a tool writes through the fourth
+  device). The keeping device told nobody OK: no key in the fifteen
+  seconds after the cut, a change of its own tool `503`, a read `503`
+  forty seconds in. The device that stood by kept the bucket 78
+  seconds after the cut, and the tool was told OK through it. Mended,
+  the first device gave the bucket up and was attached to the other
+  two seconds later. No key told OK was missing, of 3,341.
+- **Two devices that take at the same moment** (four rounds, two of
+  them with the keeping device killed first; a tool writes through the
+  fourth device). After every round one device kept the bucket and no
+  other said that it did, and every key told OK was read from it,
+  9,847 in all. In two rounds one of the two had the bucket within a
+  twentieth of a second of its claim, and the other gave way. In the
+  other two both gave way, each to the other's claim, within a
+  hundredth of a second. Where the keeping device was there, it kept
+  the bucket and the tool wrote on. Where it had been killed, a device
+  that stood by took the bucket by itself 122 seconds after the kill:
+  the device it stood by for had taken the bucket by a command and had
+  no wait to pass on, so it stood by with the two minutes a device
+  waits unless it is told otherwise.
+- **A pod on a seat follows.** The chart's release, with
+  `identity.issuer.standbys` set to the second device. The first
+  device was killed: the second kept the bucket 21 seconds later by
+  its own log, with its lending to the issuer, the pod's agent was
+  attached to it 29 seconds after the kill, and restic in the pod read
+  its repository again a second after that, with no person and no
+  restart. A backup was stored through the second device. A new pod,
+  started while the first device was away, asked the issuer, attached
+  by itself to the second device and made its first backup 17 seconds
+  after the restart. `s3 take` on the first device while the second
+  kept the bucket: the pod followed 33 seconds later.
+- **A pod that ran before the second device was named did not
+  follow, until it was started again.** `helm upgrade` with the
+  setting made the issuer's pods again and not the pod that backs up,
+  which had its seat from before. With the first device killed it went
+  on asking that one, and restic read nothing for seventeen minutes,
+  until the pod was started again: then it asked the issuer, was told
+  of the second device and attached to it. A device learns of the
+  devices that stand by with a seat, so a pod that runs already learns
+  of one named since at its next signing or its next start.
+  The pod on a seat of one hour showed the first: the second device
+  was named to its issuer while it ran, and from its next signing,
+  five minutes later, its status said that it follows a bucket to one
+  device, with no restart. `docs/kubernetes.md` and `docs/s3.md` say
+  so now.
+- **Switches in turns, with a pod and with no command between them.**
+  The first device, started again, was attached to the second eleven
+  seconds after its start and stood by for the bucket by itself, with
+  the second's twenty seconds, and the pod stayed where the bucket
+  was. Then the second was killed: the first took the bucket back by
+  itself 30 seconds later, the pod's agent was attached to it 66
+  seconds after the kill, and a backup was stored through it. The
+  second, started again, stood by in its turn. A file stored through
+  the second device was read back through the first with the bytes it
+  had, and `restic check --read-data` found no error in the
+  repository.
+- **Two buckets in turns, with no command between the rounds** (three
+  rounds; a tool writes to the first bucket through the fourth
+  device). One device kept two buckets and the other stood by for
+  both, for the first with two minutes and for the second with twenty
+  seconds. The keeping device was killed in each round, the first, the
+  second and the first again. By the devices' logs the other took the
+  second bucket 23 to 30 seconds after the kill and the first 125 to
+  130 seconds after it, and the tool was told OK again 129 to 148
+  seconds after the kill. The killed device, started again, was
+  attached to both within eleven seconds and stood by for both by
+  itself, each with the wait the other had stood by with. Every key
+  told OK was read after each round, 1,130 in all, and none was
+  missing or differed.
+- **The logs.** Of the 2,680 lines the four devices wrote from their
+  start to the end of the rounds, none names a bucket. A whole key is
+  in a device's snapshot of its own status and in the lines where it
+  says which device it is, and in no other. The two lines at the
+  level of an error are the setup's: a device started before it was
+  given a free port for its S3 interface.
+
+Not in these exits. Windows and macOS: every device ran Linux. A
+cluster of several nodes, or one on amd64. A seat of a day signed
+again: the seats that were signed again were of one hour. The
+question `seats appoint` puts to a hub about the storage devices'
+versions, since neither network's hub has a status address the
+command reads, and an appointment that ran out its days. A hub of
+another implementation. Of what was tried with a build, three things
+did not run again: a device that stands by and is detached, storage
+servers that take no share, and the device that keeps the bucket in
+Velero's own pod. What the trials with a build left out is left out
+here too, but for the two minutes a device waits unless it is told
+otherwise, which four rounds here ran.
 
 ## The steps, in order
 
@@ -1554,8 +1847,9 @@ runs.
    stores and reads through a seat that ends; the seat is refused after
    its end, an hour after it was signed, since a seat's hours are real
    ones; an issuer is revoked and its seats are refused; an agent of the
-   last release refuses the seat and a laptop of the last release does
-   not read what the seat stored. Built and tried: "Step 1 as built".
+   release before refuses the seat and a laptop of the release before
+   does not read what the seat stored. Built and tried: "Step 1 as
+   built".
 2. **A pod asks.** `issuer --kubernetes`, the policies and the files of
    `agent/deploy`, the chart. *Tried with a build on a test cluster:* a
    namespace is backed up and brought back with one Secret in the
@@ -1577,7 +1871,8 @@ runs.
    as built".
 4. **The release, and the exits** of the three with the released
    binaries, on the test network and the test cluster. Their record is a
-   change of this document and of `docs/`.
+   change of this document and of `docs/`. Released in 3.0.96 on 30
+   December 2026 and run that day: "The exits".
 
 ## What this changes
 
