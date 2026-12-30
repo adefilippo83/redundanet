@@ -1,0 +1,175 @@
+{{- if .Values.identity.issuer.secret }}
+{{- /*
+The issuer the pod asks for its seat (identity.issuer): two copies of one
+small program that holds the issuer's file and nothing else. Its objects
+carry the release's labels, so that the backup leaves them out as it does
+the rest of the release; its pods carry a name of their own, since the
+release's two labels are how the Deployment of the pod that backs up finds
+its own pod.
+*/ -}}
+{{- $n := printf "%s-issuer" (include "rb.name" .) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $n }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# The one right the issuer has in the cluster: it reads a pod of this
+# namespace, to see that the pod a token names is there, is the same one,
+# and asks for a seat. It reads no Secret but its own file, runs nothing
+# in a pod and deletes none.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $n }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $n }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $n }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $n }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $n }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+spec:
+  # Two copies, on two nodes where the cluster has them: a node that is
+  # lost holds no start of the pod up.
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redundanet-issuer
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        # The issuer reads its file once, when it starts. A release
+        # that is given another issuer's key makes these pods again, so
+        # that they read the file that goes with it.
+        redundanet.com/issuer: {{ .Values.identity.issuer.key | quote }}
+      labels:
+        app.kubernetes.io/name: redundanet-issuer
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        # In no backup of a Velero on the same cluster.
+        velero.io/exclude-from-backup: "true"
+    spec:
+      serviceAccountName: {{ $n }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: redundanet-issuer
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        # This pod backs up no volume: the group is for the issuer's file,
+        # which is for the issuer's user alone.
+        fsGroup: 65532
+      containers:
+        - name: issuer
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/redundanet", "issuer"]
+          # It listens on the pod's address, and the policy below says what
+          # reaches it. --kubernetes is what lets it: nobody is given a
+          # seat for reaching the port.
+          args: ["--file", "/issuer/issuer", "--listen", ":4474", "--kubernetes"]
+          ports:
+            - {name: issuer, containerPort: 4474}
+          readinessProbe:
+            tcpSocket: {port: issuer}
+            periodSeconds: 10
+          securityContext:
+            capabilities: {drop: [ALL]}
+            {{- include "rb.confined" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+          volumeMounts:
+            - {name: issuer, mountPath: /issuer, readOnly: true}
+            - {name: account, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      volumes:
+        - name: issuer
+          secret: {secretName: {{ .Values.identity.issuer.secret | quote }}, defaultMode: 0440}
+        - name: account
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+              - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/name: redundanet-issuer
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - {name: issuer, port: 4474, targetPort: issuer}
+---
+# What reaches the issuer's port: the pods of this namespace that carry
+# the label by which a pod asks for a seat, and nothing else, where the
+# cluster's network enforces such policies. The issuer does not go by
+# this policy: a pod that reaches the port and is not one of those is
+# given nothing either.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $n }}
+  labels:
+    {{- include "rb.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redundanet-issuer
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: redundanet.com/seat, operator: Exists}
+      ports:
+        - {protocol: TCP, port: 4474}
+{{- end }}

@@ -1,0 +1,38 @@
+# Velero's server, for an agent that asks the issuer for its seat:
+#
+#   kubectl -n velero patch deployment velero --patch-file velero-server.yaml
+#
+# for a bucket that a device of yours outside the cluster keeps. The patch
+# adds no agent: the policy does (velero.yaml), to this pod as to the ones
+# Velero makes. What it gives the pod is the place of the S3 key file, the
+# label by which a pod asks for a seat, and the label by which Velero
+# leaves a pod out of its backups. The pod mounts no seat and holds no key
+# of yours (docs/kubernetes.md, "Velero with an issuer").
+#
+# Velero was installed with its AWS plugin, --no-secret and
+# s3Url=http://127.0.0.1:4471.
+spec:
+  # One pod is one device: the old pod goes before the new one comes.
+  strategy:
+    type: Recreate
+    rollingUpdate: null
+  template:
+    metadata:
+      labels:
+        # The policy adds the agent to a pod of Velero's that carries
+        # this label, and the issuer gives a seat to a pod that does.
+        redundanet.com/seat: wanted
+        # Velero backs up no pod with this label, and so no folder of it:
+        # the device's folder and the S3 key file are in no backup. The
+        # Deployment is backed up, and makes the pod again.
+        velero.io/exclude-from-backup: "true"
+    spec:
+      containers:
+      - name: velero
+        env:
+        - {name: AWS_SHARED_CREDENTIALS_FILE, value: /rn/credentials}
+        volumeMounts:
+        - {name: redundanet-s3, mountPath: /rn, readOnly: true}
+      volumes:
+      - name: redundanet-s3
+        emptyDir: {medium: Memory}

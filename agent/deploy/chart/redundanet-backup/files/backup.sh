@@ -32,9 +32,10 @@ fi
 # by itself would count such a lock as stale only after half an hour.
 # The bucket of a pod on a seat is another device's, which may have lent it
 # to more than this pod: there only the locks restic itself counts as stale
-# are taken off.
+# are taken off. That is so for a seat from a Secret and for one an issuer
+# signed.
 if ! pgrep -f '^/usr/bin/restic' >/dev/null 2>&1; then
-  if [ -n "$SEAT_SECRET" ]; then restic unlock >/dev/null 2>&1; else restic unlock --remove-all >/dev/null 2>&1; fi
+  if [ -n "$SEAT_SECRET$ISSUER_SECRET" ]; then restic unlock >/dev/null 2>&1; else restic unlock --remove-all >/dev/null 2>&1; fi
 fi
 
 if [ "$OBJECTS" = true ]; then

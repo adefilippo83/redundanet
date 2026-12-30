@@ -1,0 +1,172 @@
+# The issuer, in the namespace whose pods it gives seats:
+#
+#   kubectl -n velero create secret generic redundanet-issuer --from-file=issuer=issuer.txt
+#   kubectl -n velero label secret redundanet-issuer velero.io/exclude-from-backup=true
+#   kubectl -n velero create configmap redundanet-issuer --from-literal=key=KEY
+#   kubectl apply -f issuer.yaml
+#
+# issuer.txt is the file `redundanet seats appoint NAME --bucket BUCKET
+# --out issuer.txt` wrote, on the device that keeps the bucket, and KEY
+# the issuer's public key, which that command and `redundanet seats`
+# print. The Secret is the one thing of yours the cluster holds: whoever
+# reads it signs seats for the buckets it was appointed with, until
+# `redundanet seats end NAME` on that device. The ConfigMap is no secret:
+# the policies beside this file (velero.yaml, pods.yaml) read the key in
+# it, to tell a pod which issuer to ask. docs/kubernetes.md has the whole
+# install.
+#
+# For another namespace than Velero's:
+#
+#   sed 's/namespace: velero/namespace: NAMESPACE/' issuer.yaml | kubectl apply -f -
+#
+# What it is: two copies of one small program, `redundanet issuer`, which
+# holds the issuer's file and nothing else. A pod of this namespace that
+# carries the label redundanet.com/seat asks it for a seat, with a token
+# the cluster made for that pod and for this issuer; the issuer checks the
+# token against the cluster's public keys, reads the pod, and signs a seat
+# that ends by itself. Its account reads the pods of this namespace and
+# has no other right: it reads no Secret but its own file, runs nothing in
+# a pod and deletes none.
+#
+# What is yours to change: the image, which is the agent's of the release
+# these files are from.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: redundanet-issuer
+  namespace: velero
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: redundanet-issuer
+  namespace: velero
+rules:
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: redundanet-issuer
+  namespace: velero
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: redundanet-issuer
+subjects:
+- kind: ServiceAccount
+  name: redundanet-issuer
+  namespace: velero
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redundanet-issuer
+  namespace: velero
+  labels:
+    app.kubernetes.io/name: redundanet-issuer
+spec:
+  # Two copies, on two nodes where the cluster has them: a node that is
+  # lost holds no new pod up. Each keeps by itself which key a pod asked
+  # with first, and nothing else, so two answer as one does.
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redundanet-issuer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redundanet-issuer
+        # Velero backs up no pod with this label: this one is made again
+        # by the commands above.
+        velero.io/exclude-from-backup: "true"
+    spec:
+      serviceAccountName: redundanet-issuer
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 10
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: redundanet-issuer
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        # The issuer's file is for the issuer's user alone.
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: issuer
+        image: ghcr.io/adefilippo83/redundanet:3.0.96
+        command: ["/usr/local/bin/redundanet", "issuer"]
+        # It listens on the pod's address, and the policy at the end of
+        # this file says what reaches it. --kubernetes is what lets it:
+        # nobody is given a seat for reaching the port.
+        args: ["--file", "/issuer/issuer", "--listen", ":4474", "--kubernetes"]
+        ports:
+        - {name: issuer, containerPort: 4474}
+        # A copy that does not answer yet is sent no pod.
+        readinessProbe:
+          tcpSocket: {port: issuer}
+          periodSeconds: 10
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+        volumeMounts:
+        - {name: issuer, mountPath: /issuer, readOnly: true}
+        - {name: account, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      volumes:
+      - name: issuer
+        secret: {secretName: redundanet-issuer, defaultMode: 0440}
+      - name: account
+        projected:
+          sources:
+          - serviceAccountToken: {path: token, expirationSeconds: 3600}
+          - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+          - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redundanet-issuer
+  namespace: velero
+  labels:
+    app.kubernetes.io/name: redundanet-issuer
+spec:
+  selector:
+    app.kubernetes.io/name: redundanet-issuer
+  ports:
+  - {name: issuer, port: 4474, targetPort: issuer}
+---
+# What reaches the issuer's port: the pods of this namespace that carry
+# the label by which a pod asks for a seat, and nothing else. A cluster
+# whose network does not enforce such policies lets every pod reach it:
+# docs/kubernetes.md says how to tell. The issuer does not go by this
+# policy: a pod that reaches the port and is not one of those is given
+# nothing either.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redundanet-issuer
+  namespace: velero
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redundanet-issuer
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchExpressions:
+        - {key: redundanet.com/seat, operator: Exists}
+    ports:
+    - {protocol: TCP, port: 4474}

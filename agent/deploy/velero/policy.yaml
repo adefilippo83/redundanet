@@ -55,7 +55,7 @@ spec:
           JSONPatch{op: "add", path: "/spec/initContainers", value: [
             Object.spec.initContainers{
               name: "redundanet",
-              image: "ghcr.io/adefilippo83/redundanet:3.0.85",
+              image: "ghcr.io/adefilippo83/redundanet:3.0.96",
               restartPolicy: "Always",
               args: ["--no-update", "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", "velero"],
               startupProbe: Object.spec.initContainers.startupProbe{

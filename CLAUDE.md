@@ -372,6 +372,33 @@ that chain.
   server and no hub. An issuer's text comes in by a file, to `issuer`
   and to `seats show`, never by a command line, and is in no log
   (`TestTheLogHoldsNothingOfAnIssuer`, `TestTheIssuerCommand`).
+- **The issuer is the one program that listens beyond its own machine,
+  and only where a cluster says who asks** (RFC 0007, step 2). The
+  local API and the S3 interface stay loopback only, on every device
+  and in every pod: nothing of the issuer is a reason to change them.
+  `issuer` takes exactly one of `--local` and `--kubernetes`, and
+  `Listen` takes an address that is no loopback IP for the second
+  alone. `Local` answers the programs of this machine and no other
+  (`TestLocalAnswersThisMachineAlone`). `Cluster.May` in
+  `internal/issuer` (`kube.go`) is the one place that says which pod is
+  given a seat: the token is checked by the issuer itself against the
+  cluster's public keys, for the issuer's own audience and no other,
+  the cluster's own server's included; the pod it names is read from
+  the cluster's server and has to be in the issuer's namespace, that
+  pod and not a later one of its name, labelled `redundanet.com/seat`,
+  not being deleted and not ended; and a pod is one device, held to
+  the first key it asked with (`TestWhatIsGivenNoSeatInACluster`,
+  `TestAPodOfTheClusterIsGivenASeat`). Whatever cannot be checked is
+  refused: a key that is not known, an algorithm not on the list, keys
+  that cannot be read. The issuer asks the cluster as its own account
+  (`TestTheIssuerAsksAsItsAccount`), which reads a pod of its namespace
+  and has no other right: it reviews no token, reads no Secret, runs
+  nothing in a pod and deletes none, and a design that needs more is a
+  decision of its own.
+  No token is in a log, the pod's nor the account's. Each copy of an
+  issuer holds the one key of a pod by its own memory, which is
+  bounded (`TestTheNamesAnIssuerRemembers`); the copies share nothing,
+  and the docs say what that leaves open.
 - **A device on a seat that ends asks the issuer it was told of, and
   its identity is written once.** `pod --seat-from` makes the device's
   key, asks with that one key until it is answered and takes the seat
@@ -656,7 +683,10 @@ only; the agent and `kubectl` are sidecar containers so that restic is
 stopped before them. With `identity.seatSecret` the pod runs on a seat in
 the phrase's place: it has no claim, the seat's Secret is mounted in the
 agent's container alone, and the Secret its identity came from, the
-phrase's or the seat's, is left out of the backup (`files/own.jq`).
+phrase's or the seat's, is left out of the backup (`files/own.jq`). With
+`identity.issuer` the release runs an issuer and the pod asks it for its
+seat: the pod mounts no Secret of the member, and the issuer's Secret and
+objects are left out of the backup the same way.
 
 `agent/deploy/velero` puts the agent beside Velero's server and in the
 pods Velero makes as it goes, for the files of volumes and for its upkeep
@@ -679,6 +709,37 @@ given none, the pod is handed a seat by Velero's `seats.yaml` and
 `seats.sh` in its own namespace, and a pod that asks and cannot be given
 the agent is refused, not started without it. `agent/deploy/pods/check.sh`
 holds the file to its lines (the workflow `chart`).
+
+`agent/deploy/issuer` is the other way to give those pods their seats:
+an issuer in the cluster that each pod asks (RFC 0007;
+`docs/kubernetes.md`, "An issuer in the cluster" and "Velero with an
+issuer", tried the same way). `issuer.yaml` is the issuer, `pods.yaml`
+and `velero.yaml` are in the place of the two policies above, and
+`velero-server.yaml` in the place of `seat.yaml`; the chart runs an
+issuer of its own with `identity.issuer`. A namespace is set up one way
+or the other (`redundanet.com/seats=on` or `=issuer`), the files of the
+pool stay as they are, and the policy that refuses a labelled pod is one
+policy in both folders. `agent/deploy/issuer/check.sh` holds the files
+to their lines (the workflow `chart`).
+
+- **In a cluster the issuer's file is in one Secret, which the issuer's
+  pods mount and no other pod does.** A pod that asks mounts no seat,
+  no phrase and no Secret of the member: it is given a token of its own
+  that the cluster makes for the issuer's audience
+  (`redundanet-issuer:KEY`, the same words in `Audience` in
+  `internal/issuer` and in the files) and for ten minutes, in the
+  agent's container alone. The issuer's public key comes from a
+  ConfigMap of the pod's namespace; without it the policies change
+  nothing and refuse the pods they would have changed, and never every
+  pod of the namespace (`parameterNotFoundAction: Allow` beside a
+  policy that refuses: `Deny` there kept the issuer's own pods from
+  starting). The issuer's account has one rule, `get` on `pods`, in a
+  Role and never a ClusterRole. The network policy of its port lets in
+  the labelled pods of its own namespace; the issuer does not go by
+  it. Its pods are the one place a `fsGroup` is set, for the issuer's
+  file: they back up nothing, and the chart's backup pod still has
+  none. `check.sh` in the issuer's folder and in the chart's holds all
+  of this.
 
 - **The one that hands seats over gives a seat to one living pod.** It
   hands out nothing until every pod that was there before it has said
@@ -708,9 +769,11 @@ holds the file to its lines (the workflow `chart`).
   the device's three volumes to Velero on the pod instead
   (`backup.velero.io/backup-volumes-excludes`), keeps a note of that kind
   the pod already had, and never gives the pod the label
-  (`agent/deploy/pods/check.sh`). A Secret
-  with a seat or the phrase is labelled the same by the person who makes
-  it, as the page says.
+  (`agent/deploy/pods/check.sh`). `pods.yaml` of `agent/deploy/issuer`
+  is the same exception, with the volume of the pod's token named too.
+  The issuer's own pods carry the label. A Secret
+  with a seat, an issuer's file or the phrase is labelled the same by
+  the person who makes it, as the page says.
 
 ## Conventions
 

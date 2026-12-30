@@ -32,7 +32,7 @@ spec:
         fsGroup: 1001
       initContainers:
       - name: redundanet
-        image: ghcr.io/adefilippo83/redundanet:3.0.85
+        image: ghcr.io/adefilippo83/redundanet:3.0.96
         # A sidecar: it starts before Velero and stops after it.
         restartPolicy: Always
         args: ["--seat-file", "/seat/seat", "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", "velero"]

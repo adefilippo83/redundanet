@@ -34,10 +34,10 @@ type Config struct {
 	// the token of its question. It is the one place that decides, and
 	// there is no default: a server without it answers nobody. who, when
 	// it is not empty, names what asks as the place it runs in knows it
-	// (a pod, by its uid): the first key that asks under a name is the
-	// only one the server signs for it, for as long as the server runs.
-	// An error is said to the asking device as it is, so it holds
-	// nothing that is a secret.
+	// (a pod, by its name and uid): the first key that asks under a name
+	// is the only one the server signs for it (oneKey). An error is said
+	// to the asking device as it is, so it holds nothing that is a
+	// secret.
 	May func(ctx context.Context, a Asker, token []byte) (who string, err error)
 	// PerMinute bounds the questions of one address in a minute; 0 is
 	// DefaultPerMinute.
@@ -57,6 +57,13 @@ const (
 	maxNames  = 1 << 16
 )
 
+// named is the key a name asked with first, and the end of the last
+// seat this server signed for it.
+type named struct {
+	key  identity.Key
+	ends time.Time
+}
+
 // Server answers devices that ask for a seat.
 type Server struct {
 	cfg  Config
@@ -66,9 +73,12 @@ type Server struct {
 	// The times it holds an exchange to, as they were when it was made.
 	handshake, exchange time.Duration
 
+	// How many names it remembers a key for, as it was when it was made.
+	maxNames int
+
 	mu    sync.Mutex
-	asked map[string]*rate        // by the address's host
-	names map[string]identity.Key // the key each name asked with first
+	asked map[string]*rate  // by the address's host
+	names map[string]*named // the key each name asked with first
 	// Signed counts the seats that were signed, and Refused the
 	// questions that were not answered with one.
 	signed, refused int64
@@ -115,7 +125,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, log: cfg.Log.With("component", "issuer"), slot: make(chan struct{}, maxAtOnce), handshake: handshakeTime, exchange: exchangeTime,
-		asked: map[string]*rate{}, names: map[string]identity.Key{}}
+		maxNames: maxNames, asked: map[string]*rate{}, names: map[string]*named{}}
 	s.tls = &tls.Config{
 		Certificates: []tls.Certificate{mine},
 		NextProtos:   []string{ALPN},
@@ -151,9 +161,27 @@ func Listen(addr string, local bool) (net.Listener, error) {
 	return ln, nil
 }
 
+// ErrNotThisMachine is what Local says to a device that is not of this
+// machine.
+var ErrNotThisMachine = errors.New("this issuer answers the machine it runs on and no other")
+
 // Local is May for one machine: whoever reaches the port is given a
-// seat. It is for a listener that Listen made with local set.
-func Local(context.Context, Asker, []byte) (string, error) { return "", nil }
+// seat. It is for a listener that Listen made with local set, and holds
+// that by itself too: a device whose address is not a loopback one is
+// given nothing, whatever the listener is.
+func Local(_ context.Context, a Asker, _ []byte) (string, error) {
+	if a.Addr == nil {
+		return "", ErrNotThisMachine
+	}
+	host, _, err := net.SplitHostPort(a.Addr.String())
+	if err != nil {
+		host = a.Addr.String()
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return "", ErrNotThisMachine
+	}
+	return "", nil
+}
 
 // Serve answers on ln until ctx ends, and closes it.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
@@ -230,24 +258,46 @@ func (s *Server) allowed(addr net.Addr, now time.Time) bool {
 	return r.n <= s.cfg.PerMinute
 }
 
-// oneKey holds a name to the first key it asked with.
-func (s *Server) oneKey(who string, key identity.Key) bool {
+// oneKey holds a name to the first key it asked with. A name is
+// remembered for as long as the server runs, and while there is room
+// for it: when the server holds as many names as it remembers, it
+// forgets those whose last seat has ended, which is what a pod that is
+// gone leaves, since one that lives asks at half of its seat's life. A
+// name that then cannot be remembered is given no seat: the rule is
+// not left out for a count.
+func (s *Server) oneKey(who string, key identity.Key, now time.Time) bool {
 	if who == "" {
 		return true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if have, ok := s.names[who]; ok {
-		return have == key
+		return have.key == key
 	}
-	if len(s.names) >= maxNames {
-		// Not reached by the pods of a cluster in the life of a server.
-		// A name that cannot be remembered is given no seat: the rule
-		// is not left out for a count.
-		return false
+	if len(s.names) >= s.maxNames {
+		for w, n := range s.names {
+			if !now.Before(n.ends) {
+				delete(s.names, w)
+			}
+		}
+		if len(s.names) >= s.maxNames {
+			return false
+		}
 	}
-	s.names[who] = key
+	s.names[who] = &named{key: key}
 	return true
+}
+
+// signedFor notes the end of the seat that was signed for a name.
+func (s *Server) signedFor(who string, ends time.Time) {
+	if who == "" {
+		return
+	}
+	s.mu.Lock()
+	if n := s.names[who]; n != nil {
+		n.ends = ends
+	}
+	s.mu.Unlock()
 }
 
 func (s *Server) serve(ctx context.Context, raw net.Conn) {
@@ -290,7 +340,7 @@ func (s *Server) serve(ctx context.Context, raw net.Conn) {
 		refuse(err.Error())
 		return
 	}
-	if !s.oneKey(who, key) {
+	if !s.oneKey(who, key, now) {
 		refuse("this issuer gave a seat to another key for the same pod, and a pod is one device")
 		return
 	}
@@ -300,11 +350,16 @@ func (s *Server) serve(ctx context.Context, raw net.Conn) {
 		s.log.Warn("a seat could not be signed", "err", err)
 		return
 	}
+	s.signedFor(who, sc.Certificate.EndsAt)
 	keepers := append([]identity.Key{s.cfg.Issuer.Keeper}, s.cfg.Standbys...)
 	if err := writeMsg(c, &answer{V: protoVersion, Certificate: sc, Keepers: keepers}); err != nil {
 		s.count(false)
 		return
 	}
 	s.count(true)
-	s.log.Info("a seat was signed", "device", key.Short(), "ends", sc.Certificate.EndsAt.UTC().Format(time.RFC3339))
+	attrs := []any{"device", key.Short(), "ends", sc.Certificate.EndsAt.UTC().Format(time.RFC3339)}
+	if who != "" {
+		attrs = append(attrs, "asked_as", who)
+	}
+	s.log.Info("a seat was signed", attrs...)
 }

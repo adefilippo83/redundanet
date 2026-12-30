@@ -18,6 +18,18 @@ Velero is installed with `--no-secret` and
 `s3Url=http://127.0.0.1:4471`, and makes no bucket: `redundanet s3 make`
 does, on the device that keeps it.
 
+In both ways the pods Velero makes can ask an issuer for their seats
+instead ([deploy/issuer](../issuer/README.md)): the cluster then holds the
+issuer's file in one Secret, and there is no pool and nothing that hands
+seats over. With the keeping device outside, Velero's server asks too,
+and mounts no seat: `velero-server.yaml` there is in `seat.yaml`'s place,
+and `velero.yaml` in `policy.yaml`'s, with `node-agent.yaml` of this
+folder as it is. With the keeping device in Velero's pod, `device.yaml`
+and `sidecar.yaml` stay, without `--seats`, and that pod appoints the
+issuer, by one command a person runs
+([kubernetes.md](../../../docs/kubernetes.md#velero-with-an-issuer)). A
+cluster has `policy.yaml` or `velero.yaml`, not both.
+
 ## The files
 
 - `seat.yaml`: a patch for Velero's Deployment. The agent

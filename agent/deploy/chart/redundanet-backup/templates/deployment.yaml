@@ -9,6 +9,21 @@
 {{- if and $seat .Values.device.existingClaim }}
 {{- fail "identity.seatSecret and device.existingClaim: a pod on a seat has no volume of its own" }}
 {{- end }}
+{{- $issuer := .Values.identity.issuer.secret }}
+{{- if and $issuer (or $seat .Values.identity.phraseSecret) }}
+{{- fail "identity.issuer.secret with identity.seatSecret or identity.phraseSecret: a pod asks an issuer for its seat, or is given one, or is a device of its own, and one of the three" }}
+{{- end }}
+{{- if and $issuer .Values.device.existingClaim }}
+{{- fail "identity.issuer.secret and device.existingClaim: a pod on a seat has no volume of its own" }}
+{{- end }}
+{{- if and $issuer (not (regexMatch "^[a-z2-7]{52}$" .Values.identity.issuer.key)) }}
+{{- fail "identity.issuer.key: the issuer's public key, 52 letters and digits, as `redundanet seats` prints it after --issuer" }}
+{{- end }}
+{{- if and .Values.identity.issuer.key (not $issuer) }}
+{{- fail "identity.issuer.key without identity.issuer.secret: the chart runs the issuer from the Secret that holds its file" }}
+{{- end }}
+{{- /* On a seat, whichever way it comes: no volume of the device, the bucket named at start. */ -}}
+{{- $lent := or $seat $issuer }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,6 +46,11 @@ spec:
         # and so no folder of it: the device's is in no backup of
         # Velero's. Your volumes are backed up from your own pods.
         velero.io/exclude-from-backup: "true"
+        {{- if $issuer }}
+        # What the issuer reads on the pod, and what lets the pod reach
+        # the issuer's port.
+        redundanet.com/seat: wanted
+        {{- end }}
       annotations:
         checksum/scripts: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
@@ -77,17 +97,25 @@ spec:
             - --seat-file
             - /seat/seat
             {{- end }}
+            {{- if $issuer }}
+            - --seat-from
+            - {{ include "rb.name" . }}-issuer:4474
+            - --issuer
+            - {{ .Values.identity.issuer.key | quote }}
+            - --seat-token
+            - /token/token
+            {{- end }}
             {{- if not .Values.selfUpdate }}
             - --no-update
             {{- end }}
             - --s3
             - --s3-credentials
             - /rn/credentials
-            {{- if $seat }}
+            {{- if $lent }}
             - --s3-attach
             - {{ .Values.backup.bucket | quote }}
             {{- end }}
-          {{- if $seat }}
+          {{- if $lent }}
           # restic starts when the bucket answers, and not before: until
           # then the pod's state says what the agent waits for.
           startupProbe:
@@ -114,6 +142,9 @@ spec:
             {{- end }}
             {{- if $seat }}
             - {name: seat, mountPath: /seat, readOnly: true}
+            {{- end }}
+            {{- if $issuer }}
+            - {name: token, mountPath: /token, readOnly: true}
             {{- end }}
         {{- if .Values.backup.objects }}
         # Answers the pod's loopback with the service account's rights, and
@@ -161,6 +192,7 @@ spec:
             - {name: RESTORE, value: {{ .Values.restore | quote }}}
             - {name: PHRASE_SECRET, value: {{ .Values.identity.phraseSecret | quote }}}
             - {name: SEAT_SECRET, value: {{ $seat | quote }}}
+            - {name: ISSUER_SECRET, value: {{ $issuer | quote }}}
           securityContext:
             runAsUser: 0
             runAsGroup: 0
@@ -184,9 +216,9 @@ spec:
             {{- end }}
       volumes:
         - name: device
-          {{- if $seat }}
-          # A seat is taken from its Secret at every start, so nothing of
-          # the device has to outlive the pod.
+          {{- if $lent }}
+          # A seat is taken from its Secret, or asked of the issuer, at
+          # every start, so nothing of the device has to outlive the pod.
           emptyDir: {}
           {{- else }}
           persistentVolumeClaim: {claimName: {{ include "rb.claim" . }}}
@@ -206,6 +238,15 @@ spec:
         {{- if $seat }}
         - name: seat
           secret: {secretName: {{ $seat | quote }}, optional: true}
+        {{- end }}
+        {{- if $issuer }}
+        # The pod's own token, which the cluster makes for the issuer and
+        # for ten minutes at a time: what the agent shows the issuer. The
+        # agent's container alone mounts it.
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: "redundanet-issuer:{{ .Values.identity.issuer.key }}", expirationSeconds: 600, path: token}
         {{- end }}
         {{- if .Values.backup.objects }}
         - name: objects

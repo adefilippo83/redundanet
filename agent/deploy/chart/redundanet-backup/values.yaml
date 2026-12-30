@@ -30,10 +30,24 @@ identity:
   # the seat keeps, and which has to be backup.bucket. The Secret stays:
   # the pod takes its seat from it at every start.
   seatSecret: ""
+  # In the phrase's place too: an issuer in this namespace, which gives the
+  # pod a seat that ends by itself, and another before it does. The chart
+  # runs the issuer, two copies of it, from the Secret named here, which
+  # holds under the key "issuer" the file that `redundanet seats appoint
+  # NAME --bucket BUCKET --out FILE` wrote on the device that keeps the
+  # bucket. key is the issuer's public key, which that command and
+  # `redundanet seats` print. The pod that backs up mounts neither a seat
+  # nor that Secret: it holds no key of yours, asks the issuer for its seat
+  # at every start, and stores to backup.bucket, which the issuer has to
+  # be appointed with. The Secret stays, for the issuer.
+  issuer:
+    secret: ""
+    key: ""
 
 # The device's volume: its identity, its settings and its own copy of the
 # agent. It has to outlive the pod, and only the agent's container mounts it.
-# A pod on a seat has none: its folder ends with the pod.
+# A pod on a seat has none, from a Secret or from an issuer: its folder
+# ends with the pod.
 device:
   size: 1Gi
   storageClass: ""
@@ -43,7 +57,7 @@ device:
 backup:
   # The S3 bucket restic keeps its repository in. The device makes it at
   # its first backup and keeps it. A pod on a seat makes none: this is the
-  # bucket its seat was lent with.
+  # bucket its seat was lent with, or its issuer appointed with.
   bucket: cluster
   # A backup when the pod starts, and then one this long after the last one
   # ended: 30m, 6h, 1d.

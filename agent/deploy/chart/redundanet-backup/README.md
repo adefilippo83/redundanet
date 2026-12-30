@@ -38,9 +38,9 @@ Who holds what:
   `restore: true` the volumes are writable and it also sets owners and
   modes.
 
-The pod sets no `fsGroup`: where a volume driver applies one, it would
-change the group of every file on the volumes the pod backs up. The
-`device` container gives the agent its volume instead.
+The pod that backs up sets no `fsGroup`: where a volume driver applies
+one, it would change the group of every file on the volumes the pod backs
+up. The `device` container gives the agent its volume instead.
 
 The agent and `kubectl` are sidecar containers, so they start before
 restic and are stopped after it: a restic that is told to stop still
@@ -54,7 +54,8 @@ reaches its bucket and takes its lock off the repository.
 | `selfUpdate` | `true` | `false`: the image decides the version (`--no-update`) |
 | `network.descriptor` | empty | another network than the one built into the agent |
 | `identity.phraseSecret` | empty | a Secret with the twelve words under the key `phrase`, read once |
-| `identity.seatSecret` | empty | in the phrase's place: a Secret with one seat under the key `seat`, read at every start (below) |
+| `identity.seatSecret` | empty | in the phrase's place: a Secret with one seat under the key `seat`, read at every start ([On a seat](#on-a-seat)) |
+| `identity.issuer.secret`, `identity.issuer.key` | empty | in the phrase's place too: a Secret with an issuer's file under the key `issuer`, and the issuer's public key. The chart runs the issuer, and the pod asks it for its seat ([With an issuer](#with-an-issuer)) |
 | `device.size`, `device.storageClass` | `1Gi`, the cluster's default | the device's volume |
 | `device.existingClaim` | empty | a claim made by hand, in place of the chart's |
 | `backup.bucket` | `cluster` | the bucket restic keeps its repository in |
@@ -89,16 +90,49 @@ the seat was lent with, which is `backup.bucket`. What changes in the pod:
 - restic takes off only the locks it counts as stale itself, since the
   bucket may be lent to more than this pod.
 
-The pod and the claim of a device's volume carry the label
-`velero.io/exclude-from-backup`: a Velero on the same cluster takes no
-folder of a device into its backups. Your own volumes are not touched by
-it: Velero backs them up from your own pods.
+## With an issuer
+
+With `identity.issuer.secret` and `identity.issuer.key` the pod runs on a
+seat that nobody lent it ahead: it asks an issuer for one at every start,
+and the seat ends by itself
+([docs/kubernetes.md](../../../../docs/kubernetes.md#an-issuer-in-the-cluster)).
+The pod is as [on a seat](#on-a-seat), with these differences:
+
+- the release has six more objects, the issuer's: two copies of
+  `redundanet issuer` with the Secret mounted, an account that may read a
+  pod of the namespace and nothing else, an address in the cluster
+  (`RELEASE-issuer`, port 4474), and a network policy that lets in the
+  pods of the namespace that carry the label `redundanet.com/seat`;
+- the agent is started with `--seat-from`, `--issuer` and `--seat-token`,
+  and the pod carries that label and a token of its own, which the cluster
+  makes for the issuer and for ten minutes at a time, in the agent's
+  container alone;
+- the pod that backs up mounts no Secret of yours: the issuer's is mounted
+  by the issuer's pods alone, stays, and is left out of the backup. With
+  `backup.objects` the `kubectl` container reads every Secret of the
+  namespace, as before, and that one is among them;
+- the issuer's objects carry the release's labels and are left out of the
+  backup with the rest of the release. Its pods are the one place a
+  `fsGroup` is set, for the issuer's file: they back up nothing.
+
+The issuer runs the image the values name and does not update itself: a
+new version is a new `image.tag`, or a later chart. It reads its file
+once, when it starts: for another issuer, make the Secret again from the
+new file and give the release the new key (`helm upgrade --reuse-values
+--set identity.issuer.key=KEY`), which makes the issuer's pods and the
+backup pod again.
+
+The pod, the issuer's pods and the claim of a device's volume carry the
+label `velero.io/exclude-from-backup`: a Velero on the same cluster takes
+no folder of a device into its backups. Your own volumes are not touched
+by it: Velero backs them up from your own pods.
 
 ## The files
 
 `files/run.sh` is the schedule, `files/backup.sh` one backup,
 `files/objects.sh` reads the namespace's objects through the proxy,
-`files/own.jq` leaves out the Secret the pod's identity came from, and
+`files/own.jq` leaves out the Secret the pod's identity came from (the
+phrase's, the seat's or the issuer's), and
 `files/objects.jq` turns the rest into what `kubectl apply` takes back.
 `files/restic` and `files/backup` are the two commands the container has
 on its path. They are plain `sh` for the tools restic's image has

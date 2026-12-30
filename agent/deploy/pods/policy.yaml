@@ -79,7 +79,7 @@ spec:
           JSONPatch{op: "add", path: "/spec/initContainers/0", value:
             Object.spec.initContainers{
               name: "redundanet",
-              image: "ghcr.io/adefilippo83/redundanet:3.0.85",
+              image: "ghcr.io/adefilippo83/redundanet:3.0.96",
               restartPolicy: "Always",
               args: ["--no-update", "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", string(object.metadata.labels["redundanet.com/bucket"])],
               startupProbe: Object.spec.initContainers.startupProbe{
@@ -122,7 +122,9 @@ spec:
         redundanet.com/seats: "on"
 ---
 # A pod that carries the label and was not given the agent is refused, in
-# every namespace, with what is missing.
+# every namespace, with what is missing. ../issuer/pods.yaml has the same
+# policy, for the namespaces where an issuer gives the pods their seats:
+# a namespace is labelled for one way or the other.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -138,14 +140,14 @@ spec:
   validations:
   - expression: "object.metadata.labels['redundanet.com/bucket'].matches('^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$')"
     message: "the label redundanet.com/bucket names a bucket: 3 to 63 lower-case letters, digits, dots and hyphens"
-  - expression: "has(namespaceObject.metadata.labels) && 'redundanet.com/seats' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['redundanet.com/seats'] == 'on'"
-    message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and its namespace is not one the agent is added in: kubectl label namespace NAMESPACE redundanet.com/seats=on"
+  - expression: "has(namespaceObject.metadata.labels) && 'redundanet.com/seats' in namespaceObject.metadata.labels && namespaceObject.metadata.labels['redundanet.com/seats'] in ['on', 'issuer']"
+    message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and its namespace is not one the agent is added in: kubectl label namespace NAMESPACE redundanet.com/seats=issuer where an issuer gives the pods their seats, or redundanet.com/seats=on where they are handed seats of a pool"
   - expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'redundanet-s3')"
     message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and has no volume named redundanet-s3: an emptyDir its program mounts, where the agent writes the S3 key file"
   - expression: "has(object.spec.securityContext) && has(object.spec.securityContext.runAsUser) && object.spec.securityContext.runAsUser != 0"
     message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and does not say in spec.securityContext.runAsUser which user it runs as, or says root: the agent runs as the pod's user, because the S3 key file is for its owner alone"
   - expression: "has(object.spec.initContainers) && object.spec.initContainers.exists(c, c.name == 'redundanet')"
-    message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and was not given it: is the policy redundanet-pod-seat in the cluster, with its binding?"
+    message: "this pod asks for the RedundaNet agent with the label redundanet.com/bucket, and was not given it. Where an issuer gives the pods their seats: is the ConfigMap redundanet-issuer in this namespace, with the issuer's key, and the policy redundanet-pod-issuer in the cluster, with its binding? Where pods are handed seats of a pool: is the policy redundanet-pod-seat in the cluster, with its binding?"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

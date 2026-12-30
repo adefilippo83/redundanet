@@ -13,6 +13,13 @@ pod itself, it has no identity when it starts, and one small pod of the
 namespace hands it a seat from a pool. Nothing of the cluster is reached
 over its network.
 
+The other way needs no pool and nothing that hands seats over: the pod
+asks an issuer of its namespace for a seat that ends by itself
+([deploy/issuer](../issuer/README.md), `pods.yaml` there). A pod writes
+the same three things for both, and a namespace is labelled for one way
+or the other: `redundanet.com/seats=on` for the pool of this folder,
+`redundanet.com/seats=issuer` for an issuer.
+
 ## What a pod writes
 
 Three things in its template, and two in its program's container:

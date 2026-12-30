@@ -10,7 +10,9 @@
 # a device outside the cluster keeps.
 #
 # "--seats", "16": while the phrase is there the device also makes seats,
-# which it lends to the pods Velero makes for the files of volumes.
+# which it lends to the pods Velero makes for the files of volumes. Where
+# those pods ask an issuer instead (../issuer), no seat is lent ahead and
+# the two words can be taken out.
 #
 # The agent runs as the user of Velero's image, so that Velero reads the
 # file the agent writes its S3 key pair to, which is for its owner alone.
@@ -34,7 +36,7 @@ spec:
         fsGroup: 1001
       initContainers:
       - name: redundanet
-        image: ghcr.io/adefilippo83/redundanet:3.0.85
+        image: ghcr.io/adefilippo83/redundanet:3.0.96
         # A sidecar: it starts before Velero and stops after it.
         restartPolicy: Always
         args: ["--phrase-file", "/phrase/phrase", "--seats", "16", "--s3", "--s3-credentials", "/rn/credentials"]
