@@ -81,7 +81,7 @@ func (e *Native) PutRoot(ctx context.Context, root Root) (uint64, error) {
 	if err != nil {
 		return v, err
 	}
-	env, err := shareproto.SignRoot(e.cfg.Network, e.cfg.Device, e.cfg.Cert, v, ct)
+	env, err := shareproto.SignRoot(e.cfg.Network, e.cfg.Device, e.cert(), v, ct)
 	if err != nil {
 		return v, err
 	}

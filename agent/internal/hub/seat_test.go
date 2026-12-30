@@ -191,7 +191,7 @@ func TestTheFramesOfASeatArePinned(t *testing.T) {
 	seats := map[string]bool{
 		"FrameHello": true, "FrameConnect": true, "FrameSeek": true, "FrameRelay": true, "FramePing": true, "FramePong": true,
 		// From a device, and not from a seat.
-		"FrameCensus": false, "FrameShares": false, "FrameTaskReport": false, "FrameRevocation": false, "FrameStatement": false,
+		"FrameCensus": false, "FrameShares": false, "FrameTaskReport": false, "FrameRevocation": false, "FrameSeatsEnded": false, "FrameStatement": false,
 		// From a hub to a device: a hub reads none of them from anybody.
 		"FrameWelcome": false, "FrameCandidates": false, "FrameError": false, "FrameTask": false, "FrameRelease": false, "FrameStatementAck": false,
 	}

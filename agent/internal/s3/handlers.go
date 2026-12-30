@@ -72,6 +72,19 @@ func (g *Gateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		writeError(w, r, e)
 		return
 	}
+	if g.cfg.InFlight != nil {
+		g.cfg.InFlight.Add(1)
+		defer g.cfg.InFlight.Add(-1)
+	}
+	// A seat that has ended (RFC 0007) is refused by every storage
+	// server and by the device that keeps its buckets: the program is
+	// told to ask again, which is what holds once the issuer signed
+	// another, and is told nothing that came half way.
+	if g.cfg.SeatEnded != nil && g.cfg.SeatEnded() {
+		w.op = "seat-ended"
+		writeError(w, r, errSeatEnded)
+		return
+	}
 	if err := g.ready(r.Context()); err != nil {
 		w.op = "not-ready"
 		writeError(w, r, asAPI(err))
@@ -1046,3 +1059,7 @@ func (g *Gateway) listUploads(ctx context.Context, w *answer, b *bucket) *apiErr
 	writeXML(w, http.StatusOK, out)
 	return nil
 }
+
+// errSeatEnded is what a program is told on a device whose seat has
+// ended and whose issuer has not signed it another yet.
+var errSeatEnded = &apiError{http.StatusServiceUnavailable, "SlowDown", "this device's seat has ended and its issuer has not signed it another yet; ask again"}

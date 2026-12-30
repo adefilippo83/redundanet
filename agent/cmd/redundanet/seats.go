@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -21,7 +22,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/seat"
 )
 
-// ---- seats | seats make N | lend NAME | end NAME | revoke | show ----
+// ---- seats | seats make N | lend NAME | appoint NAME | end NAME | revoke | show ----
 //
 // A seat (RFC 0005) is an identity of the member made ahead for a device
 // that will come later: a device key, a certificate whose one role is
@@ -33,6 +34,12 @@ import (
 // for it, and it stays in this process. In between, `lend` and `end`
 // need no phrase. The running agent keeps the book; these commands change
 // it through the agent, which is the book's one writer.
+//
+// An issuer (RFC 0007) is a key the member appoints to sign seats that
+// end: `appoint` asks for the phrase, makes the key, signs the
+// appointment and lends buckets to every seat the issuer signs. The
+// issuer's text goes to the output of `appoint`, once, and the device
+// keeps nothing of it but the public key.
 //
 // The text of a seat goes to the output of `lend` and to nothing else:
 // never to an argument, and never to a log. `show` reads texts and says
@@ -49,31 +56,44 @@ var (
 )
 
 func runSeats(args []string) error {
-	const subs = "make, lend, end, revoke, show; and none, for the list"
+	const subs = "make, lend, appoint, end, revoke, show; and none, for the list"
 	sub := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		sub, args = args[0], args[1:]
 	}
 	fs := flag.NewFlagSet(strings.TrimSpace("seats "+sub), flag.ContinueOnError)
-	dir, _ := commonFlags(fs)
+	dir, network := commonFlags(fs)
 	var buckets words
-	fs.Var(&buckets, "bucket", "lend: a `bucket` of this device the seats are lent with, and the flag again for another")
+	fs.Var(&buckets, "bucket", "lend, appoint: a `bucket` of this device the seats are lent with, and the flag again for another")
 	count := fs.Int("count", 0, "lend: how many seats under the name (default 1)")
-	out := fs.String("out", "", "lend: write the seats to this `file`, for its owner alone, and not to the output")
-	readOnly := fs.Bool("read-only", false, "lend: the seats read the buckets and change nothing in them: for what only restores")
+	out := fs.String("out", "", "lend, appoint: write the seats, or the issuer, to this `file`, for its owner alone, and not to the output")
+	readOnly := fs.Bool("read-only", false, "lend, appoint: the seats read the buckets and change nothing in them: for what only restores")
+	hours := fs.Int("hours", seat.DefaultSeatHours, "appoint: how many hours a seat the issuer signs lasts, 1 to 168; a device asks for another at half of them")
+	days := fs.Int("days", 0, "appoint: the issuer signs nothing after this many `days` (default: it signs until it is revoked)")
+	yes := fs.Bool("yes", false, "appoint: do not ask before appointing while some storage devices run a version that refuses a seat that ends")
+	madeBefore := fs.String("made-before", "", "revoke: end every seat and every issuer of the member made before this `moment` with one record, the ones that are lent too: now, or a time such as 2026-12-29T10:00:00Z")
 	seatFile := fs.String("seat-file", "", "revoke: revoke the seats in this `file`, a seat's text on a line each, and not the ones that were ended here: for the seats of a keeping device that is lost; show: read the seats from this file and not from the input")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
 	}
-	if sub != "lend" && (len(buckets) != 0 || *count != 0 || *out != "" || *readOnly) {
-		return errors.New("--bucket, --count, --out and --read-only are for seats lend")
+	if sub != "lend" && sub != "appoint" && (len(buckets) != 0 || *out != "" || *readOnly) {
+		return errors.New("--bucket, --out and --read-only are for seats lend and seats appoint")
+	}
+	if sub != "lend" && *count != 0 {
+		return errors.New("--count is for seats lend: an issuer signs a seat for each device that asks")
+	}
+	if sub != "appoint" && (*hours != seat.DefaultSeatHours || *days != 0 || *yes) {
+		return errors.New("--hours, --days and --yes are for seats appoint")
+	}
+	if sub != "revoke" && *madeBefore != "" {
+		return errors.New("--made-before is for seats revoke")
 	}
 	if sub != "revoke" && sub != "show" && *seatFile != "" {
 		return errors.New("--seat-file is for seats revoke and seats show")
 	}
 	switch sub {
-	case "", "make", "lend", "end", "revoke", "show":
+	case "", "make", "lend", "appoint", "end", "revoke", "show":
 	default:
 		return fmt.Errorf("seats: unknown subcommand %q: %s", sub, subs)
 	}
@@ -100,10 +120,23 @@ func runSeats(args []string) error {
 		return seatsMake(c, n)
 	}
 	if sub == "revoke" {
-		if len(pos) != 0 {
-			return errors.New("usage: seats revoke [--seat-file FILE]; it asks for the phrase")
+		if len(pos) != 0 || (*seatFile != "" && *madeBefore != "") {
+			return errors.New("usage: seats revoke [--seat-file FILE | --made-before MOMENT]; it asks for the phrase")
+		}
+		if *madeBefore != "" {
+			return seatsRevokeBefore(c, *madeBefore)
 		}
 		return seatsRevoke(c, *seatFile)
+	}
+	if sub == "appoint" {
+		if len(pos) != 1 || len(buckets) == 0 {
+			return errors.New("usage: seats appoint NAME --bucket BUCKET [--bucket BUCKET] [--read-only] [--hours 24] [--days N] [--out FILE]; it asks for the phrase")
+		}
+		d, err := dataDir(*dir)
+		if err != nil {
+			return err
+		}
+		return seatsAppoint(c, d, *network, pos[0], buckets, *readOnly, *hours, *days, *out, *yes)
 	}
 	ctx, cancel := seatsAsk()
 	defer cancel()
@@ -150,6 +183,9 @@ func seatsBook(ctx context.Context, c *api.Client) (*api.SeatsList, error) {
 
 func seatsCount(list *api.SeatsList) (free, lent, ended int) {
 	for _, s := range list.Seats {
+		if s.Issuer {
+			continue
+		}
 		switch s.State {
 		case seat.Free:
 			free++
@@ -168,28 +204,57 @@ func seatsList(ctx context.Context, c *api.Client) error {
 		return err
 	}
 	if len(list.Seats) == 0 {
-		fmt.Fprintln(seatsOut, "no seats: redundanet seats make N makes them, with the phrase")
+		fmt.Fprintln(seatsOut, "no seats: redundanet seats make N makes them, with the phrase, and redundanet seats appoint NAME appoints an issuer that signs seats that end")
 		return nil
 	}
 	free, lent, ended := seatsCount(list)
-	fmt.Fprintf(seatsOut, "seats: %d (%d free, %d lent, %d ended)\n", len(list.Seats), free, lent, ended)
+	issuers, issuersEnded := 0, 0
+	for _, s := range list.Seats {
+		if s.Issuer {
+			issuers++
+			if s.State == seat.Ended {
+				issuersEnded++
+			}
+		}
+	}
+	head := fmt.Sprintf("seats: %d (%d free, %d lent, %d ended)", len(list.Seats)-issuers, free, lent, ended)
+	if issuers > 0 {
+		head += fmt.Sprintf("; issuers: %d (%d lent, %d ended)", issuers, issuers-issuersEnded, issuersEnded)
+	}
+	fmt.Fprintln(seatsOut, head)
 	for _, s := range list.Seats {
 		line := fmt.Sprintf("  %-10s %-6s", short(s.Device), s.State)
-		switch s.State {
-		case seat.Free:
+		if s.Issuer {
+			line = fmt.Sprintf("  %-10s %-6s", short(s.Device), "issuer")
+		}
+		switch {
+		case s.Issuer && s.State == seat.Ended:
+			line += fmt.Sprintf(" was lent to %s, ended %s", s.Name, when(s.Ended))
+		case s.Issuer:
+			line += fmt.Sprintf(" lent to %s since %s, with %s, signs seats of %s", s.Name, when(s.Lent), seatsBuckets(s.Buckets), seatHours(s.Hours))
+			if s.ReadOnly {
+				line += ", to read only"
+			}
+			// Its public key whole: it is what a device is told with
+			// --issuer, and no secret.
+			line += "\n             --issuer " + s.Device
+		case s.State == seat.Free:
 			line += fmt.Sprintf(" made %s", when(s.Made))
-		case seat.Lent:
+		case s.State == seat.Lent:
 			line += fmt.Sprintf(" to %s since %s, with %s", s.Name, when(s.Lent), seatsBuckets(s.Buckets))
 			if s.ReadOnly {
 				line += ", to read only"
 			}
-		case seat.Ended:
+		case s.State == seat.Ended:
 			line += fmt.Sprintf(" was lent to %s, ended %s", s.Name, when(s.Ended))
 		}
 		fmt.Fprintln(seatsOut, line)
 	}
 	if ended > 0 {
 		fmt.Fprintln(seatsOut, "An ended seat is answered nothing and can still store until it is revoked: redundanet seats revoke, with the phrase.")
+	}
+	if issuersEnded > 0 {
+		fmt.Fprintln(seatsOut, "An ended issuer's seats are answered nothing, and it can still sign seats that store until it is revoked: redundanet seats revoke, with the phrase.")
 	}
 	return nil
 }
@@ -262,6 +327,9 @@ func seatsMake(c *api.Client, n int) error {
 	if need > 0 && len(list.Seats)+need > seat.MaxSeats {
 		return fmt.Errorf("a device keeps at most %d seats, and it has %d: the ended ones leave when they are revoked (redundanet seats revoke)", seat.MaxSeats, len(list.Seats))
 	}
+	if err := seatsRoom(list, ended); err != nil {
+		return err
+	}
 	seed, err := seatsPhrase(self)
 	if err != nil {
 		return err
@@ -297,14 +365,49 @@ func seatsMake(c *api.Client, n int) error {
 	return seatsRevokeEnded(c, seed, self, seatsEndedKeys(list), true)
 }
 
-func seatsEndedKeys(list *api.SeatsList) []identity.Key {
-	var out []identity.Key
+// revocationsKept is how many revocations of one member `seats revoke`
+// leaves room for: a device keeps a bounded number of them, and a lost
+// laptop or storage node has to be revoked whatever was done with seats.
+const revocationsKept = 32
+
+// seatsRoom refuses to revoke seats that do not fit in the revocations
+// a device keeps of one member, less the room kept for devices, and
+// names the one record that ends them all. It is asked before the
+// phrase is.
+func seatsRoom(list *api.SeatsList, n int) error {
+	if list == nil || list.RevocationsMost == 0 {
+		return nil
+	}
+	if room := list.RevocationsMost - revocationsKept - list.Revocations; n > room {
+		if room < 0 {
+			room = 0
+		}
+		return fmt.Errorf("there are %d to revoke and room for %d: a device keeps at most %d revocations of one member, this one keeps %d, and %d are kept for a laptop or a storage node that is lost. None was revoked. redundanet seats revoke --made-before now ends every seat and every issuer of the member made before now with one record that is not one of them, the ones that are lent too",
+			n, room, list.RevocationsMost, list.Revocations, revocationsKept)
+	}
+	return nil
+}
+
+// revokee is what one revocation names: a seat by its key and every
+// certificate of it, or an issuer (RFC 0007) by its key and the serial
+// of its appointment, which ends every seat it signed.
+type revokee struct {
+	key    identity.Key
+	serial uint64
+}
+
+func seatsEndedKeys(list *api.SeatsList) []revokee {
+	var out []revokee
 	for _, s := range list.Seats {
 		if s.State != seat.Ended {
 			continue
 		}
 		if k, err := identity.ParseKey(s.Device); err == nil {
-			out = append(out, k)
+			r := revokee{key: k}
+			if s.Issuer {
+				r.serial = s.Serial
+			}
+			out = append(out, r)
 		}
 	}
 	return out
@@ -381,9 +484,23 @@ func seatsWrite(path string, texts []string) error {
 }
 
 func seatsEnd(ctx context.Context, c *api.Client, name string) error {
+	// Whether the name is an issuer's, for what is said afterwards.
+	hours := 0
+	if list, err := c.Seats(ctx); err == nil {
+		for _, s := range list.Seats {
+			if s.Issuer && s.Name == name && s.State == seat.Lent {
+				hours = s.Hours
+			}
+		}
+	}
 	e, err := c.SeatsEnd(ctx, name)
 	if err != nil {
 		return err
+	}
+	if hours > 0 {
+		fmt.Fprintf(seatsErr, "the issuer lent to %s was ended. The seats it signed, and the ones it signs from now on, are answered nothing by this device, and it is never lent again.\n", name)
+		fmt.Fprintf(seatsErr, "Until it is revoked it can still sign seats, and a storage server still takes what they store, each for at most %s: redundanet seats revoke, with the phrase, ends them all at once.\n", seatHours(hours))
+		return nil
 	}
 	fmt.Fprintf(seatsErr, "seats lent to %s that were ended: %d. They are answered nothing from now on, and are never lent again.\n", name, len(e.Seats))
 	fmt.Fprintln(seatsErr, "Until they are revoked their certificates are good, and a storage server still takes what they store: redundanet seats revoke, with the phrase.")
@@ -400,10 +517,10 @@ func seatsRevoke(c *api.Client, file string) error {
 	if err != nil {
 		return err
 	}
-	var keys []identity.Key
+	var keys []revokee
+	var list *api.SeatsList
 	if file == "" {
-		list, err := seatsBook(ctx, c)
-		if err != nil {
+		if list, err = seatsBook(ctx, c); err != nil {
 			return err
 		}
 		if keys = seatsEndedKeys(list); len(keys) == 0 {
@@ -411,6 +528,9 @@ func seatsRevoke(c *api.Client, file string) error {
 			return nil
 		}
 	} else {
+		// The count of revocations is asked of a book that may not
+		// read: the seats of a file need none.
+		list, _ = c.Seats(ctx)
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			return fmt.Errorf("the seat file does not read: %w", err)
@@ -432,8 +552,11 @@ func seatsRevoke(c *api.Client, file string) error {
 			case s.Member() != self.member:
 				return fmt.Errorf("%s: seat %d is of another member; none was revoked", file, i+1)
 			}
-			keys = append(keys, s.Device())
+			keys = append(keys, revokee{key: s.Device()})
 		}
+	}
+	if err := seatsRoom(list, len(keys)); err != nil {
+		return err
 	}
 	seed, err := seatsPhrase(self)
 	if err != nil {
@@ -453,13 +576,15 @@ func seatsRevoke(c *api.Client, file string) error {
 // server keeps long, loses nothing of what it did. inBook is false for
 // the seats of a file, which the book may not hold and need not read
 // for.
-func seatsRevokeEnded(c *api.Client, seed identity.Seed, self *seatsSelf, keys []identity.Key, inBook bool) error {
+func seatsRevokeEnded(c *api.Client, seed identity.Seed, self *seatsSelf, keys []revokee, inBook bool) error {
 	done, waits, untold := 0, 0, 0
 	why, last := "", api.RevokeReport{}
-	for _, k := range keys {
+	for _, kr := range keys {
+		k := kr.key
 		// Every certificate of the seat's key: the key is the seat's
-		// alone.
-		rv, err := identity.Revoke(seed, identity.Revocation{Network: self.network, Device: k})
+		// alone. An issuer is named with the serial of its appointment:
+		// one revocation, however many seats it signed.
+		rv, err := identity.Revoke(seed, identity.Revocation{Network: self.network, Device: k, Serial: kr.serial})
 		if err != nil {
 			return err
 		}
@@ -494,12 +619,19 @@ func seatsRevokeEnded(c *api.Client, seed identity.Seed, self *seatsSelf, keys [
 		}
 	}
 	if done > 0 {
-		fmt.Fprintf(seatsErr, "seats revoked: %d. The storage servers and the hubs refuse them from now on, and they left the list\n", done)
+		what := "seats"
+		for _, kr := range keys {
+			if kr.serial != 0 {
+				// An issuer among them: every seat it signed goes with it.
+				what = "seats and issuers"
+			}
+		}
+		fmt.Fprintf(seatsErr, "%s revoked: %d. The storage servers and the hubs refuse them from now on, and they left the list\n", what, done)
 		if untold > 0 {
 			fmt.Fprintf(seatsErr, "The book of seats was not told of %d of them: it does not read, or does not hold them. They are revoked all the same.\n", untold)
 		}
 		if last.OfMemberMost > 0 {
-			fmt.Fprintf(seatsErr, "Revocations of this member that this device keeps: %d, of the %d a device keeps at most. Each seat and each device that is revoked is one, for good.\n", last.OfMember, last.OfMemberMost)
+			fmt.Fprintf(seatsErr, "Revocations of this member that this device keeps: %d, of the %d a device keeps at most. Each seat, each issuer with every seat it signed, and each device that is revoked is one, for good.\n", last.OfMember, last.OfMemberMost)
 			if last.OfMemberMost-last.OfMember < last.OfMemberMost/8 {
 				fmt.Fprintln(seatsErr, "Few are left. When there is none, no seat and no device of the member is revoked this way: keep them for a device that is lost.")
 			}
@@ -554,6 +686,22 @@ func seatsShow(file string) error {
 		zero()
 		return fmt.Errorf("more than %d bytes were given, and that is no file of seats", seatsShowMax)
 	}
+	// An issuer's file is read too: its public key is what a device is
+	// told with --issuer.
+	if bytes.Contains(raw, []byte("rn3:issuer:")) {
+		is, err := seat.ParseOneIssuer(raw)
+		zero()
+		if err != nil {
+			return err
+		}
+		a := is.Appointment.Appointment
+		fmt.Fprintf(seatsOut, "%s  network %s  issuer, kept by %s, signs seats of %s", is.Key(), a.Network, is.Keeper, seatHours(a.SeatHours))
+		if !a.EndsAt.IsZero() {
+			fmt.Fprintf(seatsOut, " until %s", a.EndsAt.UTC().Format(time.RFC3339))
+		}
+		fmt.Fprintln(seatsOut)
+		return nil
+	}
 	seats, err := seat.ParseAll(raw)
 	zero()
 	if err != nil {
@@ -594,6 +742,23 @@ func readOnlyGuard(exe string, ask func(ctx context.Context, exe string) (string
 	return earlierGuard(exe, ask, readOnlyRead,
 		"A device put back to an agent before %s does not read the book of seats while a lending in it only reads, and answers no seat at all then, so no seat is lent to read only beside one it does not know",
 		"A device put back to it would not read the book of seats while a lending in it only reads, and would answer no seat at all, so no seat is lent to read only")
+}
+
+// issuerRead is the first release whose agent reads a book of seats that
+// holds an issuer (version 3 of seats.json, RFC 0007), and knows a seat
+// that an issuer signed. An agent before it does not read such a book,
+// and then lends nothing and answers no seat.
+const issuerRead = "3.0.96"
+
+// issuerGuard refuses to appoint an issuer beside an earlier agent that
+// does not read a book with one in it: the updater goes back to that
+// agent by itself when a new one does not start well, and every seat of
+// this device would then be answered nothing until the issuer's lending
+// was ended and revoked.
+func issuerGuard(exe string, ask func(ctx context.Context, exe string) (string, error)) error {
+	return earlierGuard(exe, ask, issuerRead,
+		"A device put back to an agent before %s does not read the book of seats while it holds an issuer, and answers no seat at all then, so no issuer is appointed beside one it does not know",
+		"A device put back to it would not read the book of seats while it holds an issuer, and would answer no seat at all, so no issuer is appointed")
 }
 
 // earlierGuard is the two guards: no is said beside an earlier agent

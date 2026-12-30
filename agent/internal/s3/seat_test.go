@@ -103,7 +103,7 @@ type lender struct {
 // newLender starts the fake's own device with a book of seats.
 // isLent is Lent's first answer: whether the seat is lent with the bucket.
 func isLent(b *seat.Book, k identity.Key, bucket string) bool {
-	lent, _ := b.Lent(k, bucket)
+	lent, _ := b.Lent(seatCert(k), bucket)
 	return lent
 }
 
@@ -815,4 +815,11 @@ func TestASeatLentToReadOnlyChangesNothing(t *testing.T) {
 		}
 	}
 	k.must(k.do("HEAD", "/lent/stays", nil, nil, nil), 200)
+}
+
+// seatCert is the certificate of a seat the member signed, as the mesh
+// hands it to the book once it verified it: the book goes by the key
+// and the role, and verifies nothing again.
+func seatCert(k identity.Key) *identity.SignedCertificate {
+	return &identity.SignedCertificate{Certificate: identity.Certificate{Device: k, Roles: []string{identity.RoleSeat}}}
 }

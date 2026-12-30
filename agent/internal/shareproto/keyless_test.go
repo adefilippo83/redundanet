@@ -365,7 +365,7 @@ func TestTheRequestsOfAKeylessDeviceArePinned(t *testing.T) {
 	may := map[string]bool{
 		"TypePut": true, "TypeGet": true, "TypeHas": true,
 		"TypePutRoot": false, "TypeGetRoots": false, "TypeDelete": false, "TypeUndelete": false, "TypeList": false,
-		"TypeRevoke": false, "TypeUsage": false, "TypeView": false, "TypeAct": false, "TypeBucket": false,
+		"TypeRevoke": false, "TypeSeatsEnded": false, "TypeUsage": false, "TypeView": false, "TypeAct": false, "TypeBucket": false,
 	}
 	src, err := os.ReadFile("proto.go")
 	if err != nil {

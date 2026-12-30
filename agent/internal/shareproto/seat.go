@@ -2,6 +2,7 @@ package shareproto
 
 import (
 	"errors"
+	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
 )
@@ -35,6 +36,29 @@ func seatMay(typ string) bool {
 
 // seatRefused is what a seat is told of a request that is not its own.
 const seatRefused = "a seat may not ask this"
+
+// seatEnded is what a seat is told when it is no longer admitted: it has
+// ended, its issuer was revoked, or its member ended the seats it made.
+const seatEnded = "the seat is no longer admitted"
+
+// admitted holds a seat to the rule a connection is made by, at every
+// request and not only when it connects (RFC 0007): a seat that ends is
+// refused from its hour on, on a connection it made before. A device that
+// is no seat is asked nothing here: it ends by a revocation, which closes
+// its connections. Where the policy does not say, the seat's own end
+// against this device's clock is what is left.
+func admitted(pol any, peer identity.Peer) error {
+	if !peer.Seat() {
+		return nil
+	}
+	if a, ok := pol.(Admitter); ok {
+		return a.Admit(peer)
+	}
+	if peer.Certificate.Ended(time.Now()) {
+		return errors.New("the seat has ended")
+	}
+	return nil
+}
 
 // seatOwn holds a seat's question about an object to an object of its own
 // member. Any device of a member may read a share of any member's object,

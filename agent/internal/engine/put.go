@@ -69,7 +69,7 @@ func (e *Native) Put(ctx context.Context, r io.Reader, size int64) (object.ReadC
 		_ = e.cfg.DB.RememberObject(localdb.Object{PlaintextHash: ph, Params: p, Cap: rc, Placed: len(v)})
 		return rc, nil
 	}
-	sd, err := object.Sign(enc.Descriptor, e.cfg.Device, e.cfg.Cert)
+	sd, err := object.Sign(enc.Descriptor, e.cfg.Device, e.cert())
 	if err != nil {
 		return object.ReadCap{}, err
 	}

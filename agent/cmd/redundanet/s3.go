@@ -175,6 +175,9 @@ func runS3(args []string) error {
 		if st.Seat != "" {
 			fmt.Printf("this device runs on a seat, made by the device %s: it keeps no bucket, and answers the ones the seat was lent with\n", short(st.Seat))
 		}
+		if line := seatEndLine(st.SeatEnds, st.SeatAsks, time.Now()); line != "" {
+			fmt.Println(line)
+		}
 		if st.Listening && st.Error == "" && st.Seat == "" {
 			if len(st.Buckets) == 0 {
 				fmt.Println("no buckets: a tool makes its own, and redundanet s3 make NAME makes one for a tool that does not")
@@ -205,11 +208,17 @@ func runS3(args []string) error {
 			fmt.Println("buckets seats are lent with (redundanet seats lists the seats; the changes are those made since the agent started):")
 		}
 		for _, l := range st.Lent {
+			// An issuer signs the seats (RFC 0007): how many is not
+			// known here.
+			seats := fmt.Sprintf("seats: %d", l.Seats)
+			if l.Issuer {
+				seats = "seats: signed by its issuer"
+			}
 			if l.ReadOnly {
-				fmt.Printf("  %-24s lent to %s to read only, seats: %d\n", l.Bucket, l.Name, l.Seats)
+				fmt.Printf("  %-24s lent to %s to read only, %s\n", l.Bucket, l.Name, seats)
 				continue
 			}
-			fmt.Printf("  %-24s lent to %s, seats: %d, changes: %d\n", l.Bucket, l.Name, l.Seats, l.Changes)
+			fmt.Printf("  %-24s lent to %s, %s, changes: %d\n", l.Bucket, l.Name, seats, l.Changes)
 		}
 		if len(st.Lent) > 0 && !st.Listening {
 			fmt.Println("    not answered while the interface is off")
@@ -515,4 +524,25 @@ func versionIn(said string) (string, error) {
 		return "", errors.New("it answered something else to `version`")
 	}
 	return f[1], nil
+}
+
+// seatEndLine is what the status says of a seat that ends (RFC 0007):
+// when, and whether the agent asks its issuer for another. An agent that
+// was not told its issuer asks nobody, and the line says so, not that a
+// seat is on its way.
+func seatEndLine(ends string, asks bool, now time.Time) string {
+	at, err := time.Parse(time.RFC3339, ends)
+	if err != nil {
+		return ""
+	}
+	switch before := now.Before(at); {
+	case before && asks:
+		return fmt.Sprintf("its seat ends %s; the agent asks its issuer for another at half of the seat's life", ends)
+	case before:
+		return fmt.Sprintf("its seat ends %s, and the agent was not told its issuer (--seat-from and --issuer): it asks for no other, and every request is answered 503 from then on", ends)
+	case asks:
+		return fmt.Sprintf("its seat ended %s: every request is answered 503 until its issuer signs it another", ends)
+	default:
+		return fmt.Sprintf("its seat ended %s, and the agent was not told its issuer (--seat-from and --issuer): every request is answered 503", ends)
+	}
 }

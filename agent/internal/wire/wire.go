@@ -56,6 +56,13 @@ const (
 	// one. A hub or a device that does not know the frames skips them.
 	FrameStatement    byte = 16
 	FrameStatementAck byte = 17
+	// FrameSeatsEnded carries a member's signed word that every seat it
+	// made before a moment is ended (identity.SignedSeatsEnded, RFC
+	// 0007): device to hub, which keeps the latest of a member and sends
+	// it on to every device, on arrival and to each device that connects,
+	// as it does a revocation. A hub or a device that does not know the
+	// frame skips it.
+	FrameSeatsEnded byte = 18
 )
 
 // MaxFrame bounds a frame payload.

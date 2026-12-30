@@ -23,6 +23,11 @@ type Seats interface {
 	LendReadOnly(ctx context.Context, name string, buckets []string, count int) (*seat.Lending, error)
 	End(name string) ([]identity.Key, error)
 	Revoked(seats []identity.Key) (int, error)
+	// Appoint lends buckets under a name to an issuer the member
+	// appointed (RFC 0007), and EndedBefore takes out of the book what
+	// the member's word that seats made before a moment are ended ends.
+	Appoint(ctx context.Context, name string, buckets []string, readOnly bool, ap *identity.SignedAppointment) error
+	EndedBefore(rec *identity.SignedSeatsEnded) (int, error)
 }
 
 // SeatStatus is a seat as `redundanet seats` lists it: nothing in it
@@ -38,6 +43,12 @@ type SeatStatus struct {
 	Made     time.Time `json:"made"`
 	Lent     time.Time `json:"lent,omitzero"`
 	Ended    time.Time `json:"ended,omitzero"`
+	// Issuer says the entry is no seat but a key the member appointed
+	// to sign seats that end (RFC 0007): Device is that key, Serial its
+	// appointment's and Hours the longest a seat it signs lasts.
+	Issuer bool   `json:"issuer,omitempty"`
+	Serial uint64 `json:"serial,omitempty"`
+	Hours  int    `json:"hours,omitempty"`
 }
 
 // SeatsList is the book.
@@ -46,6 +57,19 @@ type SeatsList struct {
 	// Error is why the book did not read: then no seat is lent, and the
 	// commands that change it are refused.
 	Error string `json:"error,omitempty"`
+	// Revocations is how many revocations of the member this device
+	// keeps, and RevocationsMost how many a device keeps at most: what
+	// `seats revoke` leaves room in.
+	Revocations     int `json:"revocations,omitempty"`
+	RevocationsMost int `json:"revocations_most,omitempty"`
+}
+
+// SeatsEndedBefore is how far the member's word that seats made before a
+// moment are ended got right away, and how many seats and issuers left
+// this device's book for it.
+type SeatsEndedBefore struct {
+	RevokeReport
+	Left int `json:"left"`
 }
 
 // SeatsLent is the answer to lending: the seats of the name, each with
@@ -117,7 +141,11 @@ func (s *Server) apiSeats(w http.ResponseWriter, r *http.Request) {
 		out.Error = err.Error()
 	}
 	for _, st := range b.List() {
-		out.Seats = append(out.Seats, SeatStatus{Device: st.Device.String(), State: st.State, Name: st.Name, Buckets: st.Buckets, ReadOnly: st.ReadOnly, Made: st.Made, Lent: st.Lent, Ended: st.Ended})
+		out.Seats = append(out.Seats, SeatStatus{Device: st.Device.String(), State: st.State, Name: st.Name, Buckets: st.Buckets, ReadOnly: st.ReadOnly, Made: st.Made, Lent: st.Lent, Ended: st.Ended,
+			Issuer: st.Issuer, Serial: st.Serial, Hours: st.Hours})
+	}
+	if f := s.actions().Revocations; f != nil {
+		out.Revocations, out.RevocationsMost = f()
 	}
 	writeJSON(w, out)
 }
@@ -238,6 +266,106 @@ func (s *Server) apiSeatsRevoked(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, SeatsEnded{Seats: keyStrings(keys)})
+}
+
+// apiSeatsAppoint lends buckets under a name to an issuer (RFC 0007).
+// What comes is the appointment, which the member's signing key signed
+// and which is no secret: the issuer's own key is made by the command
+// that asks and is never sent here. It is a request of its own, which an
+// agent from before does not have, and so lends nothing.
+func (s *Server) apiSeatsAppoint(w http.ResponseWriter, r *http.Request) {
+	b := s.needSeats(w, r)
+	if b == nil {
+		return
+	}
+	var in struct {
+		Name        string   `json:"name"`
+		Buckets     []string `json:"buckets"`
+		ReadOnly    bool     `json:"read_only"`
+		Appointment []byte   `json:"appointment"`
+	}
+	if !seatsInput(w, r, &in) {
+		return
+	}
+	ap, err := identity.DecodeAppointment(in.Appointment)
+	if err != nil {
+		http.Error(w, "the appointment does not read", http.StatusBadRequest)
+		return
+	}
+	if err := b.Appoint(r.Context(), in.Name, in.Buckets, in.ReadOnly, ap); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, SeatsEnded{Seats: []string{ap.Appointment.Issuer.String()}})
+}
+
+// apiSeatsEndedBefore takes the member's signed word that every seat it
+// made before a moment is ended, applies it here, hands it to every
+// storage server and hub as a revocation is handed, and takes out of
+// the book what it ends.
+func (s *Server) apiSeatsEndedBefore(w http.ResponseWriter, r *http.Request) {
+	b := s.needSeats(w, r)
+	if b == nil {
+		return
+	}
+	if s.actions().EndSeats == nil {
+		http.Error(w, "ending seats is not configured", http.StatusNotImplemented)
+		return
+	}
+	var in struct {
+		Record []byte `json:"record"`
+	}
+	if !seatsInput(w, r, &in) {
+		return
+	}
+	rec, err := identity.DecodeSeatsEnded(in.Record)
+	if err != nil {
+		http.Error(w, "the record does not read", http.StatusBadRequest)
+		return
+	}
+	rep, err := s.actions().EndSeats(r.Context(), rec)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	out := SeatsEndedBefore{RevokeReport: rep}
+	// The book last: what the network was not told is not forgotten
+	// here. A book that does not read is said, and the record stands.
+	if out.Left, err = b.EndedBefore(rec); err != nil {
+		http.Error(w, "the network was told, and the book of seats could not be changed: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, out)
+}
+
+// SeatsAppoint lends buckets under a name to an issuer, by its
+// appointment. An agent from before has no such request, and the error
+// says so: nothing is lent.
+func (c *Client) SeatsAppoint(ctx context.Context, name string, buckets []string, readOnly bool, ap *identity.SignedAppointment) error {
+	enc, err := ap.Encode()
+	if err != nil {
+		return err
+	}
+	err = c.doJSON(ctx, http.MethodPost, "/api/seats/appoint", map[string]any{"name": name, "buckets": buckets, "read_only": readOnly, "appointment": enc}, nil)
+	if err != nil && unknown(err) {
+		return errors.New("the running agent is older than this command, and appoints no issuer: nothing was lent. Restarting the service brings the agent this command is")
+	}
+	return err
+}
+
+// SeatsEndedBefore hands the running agent the member's signed word that
+// every seat it made before a moment is ended.
+func (c *Client) SeatsEndedBefore(ctx context.Context, r *identity.SignedSeatsEnded) (*SeatsEndedBefore, error) {
+	enc, err := r.Encode()
+	if err != nil {
+		return nil, err
+	}
+	var out SeatsEndedBefore
+	err = c.doJSON(ctx, http.MethodPost, "/api/seats/ended-before", map[string][]byte{"record": enc}, &out)
+	if err != nil && unknown(err) {
+		return nil, errors.New("the running agent is older than this command, and does not know the record: nothing was ended. Restarting the service brings the agent this command is")
+	}
+	return &out, err
 }
 
 // Seats lists the book of the seats this device lends.

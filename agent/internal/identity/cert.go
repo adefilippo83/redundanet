@@ -37,6 +37,12 @@ const domainDeviceCert = "device-certificate"
 // Certificate binds a device key to a member key for one network. The
 // member signing key signs it; it has no validity window, so a node without
 // a real-time clock cannot fail it, and it ends by revocation.
+//
+// The one certificate that ends is a seat's that an issuer signed (RFC
+// 0007): it names its issuer and its end, and is signed by the issuer's
+// key and not by the member's. Both fields are left out of every other
+// certificate, which is then byte for byte what it was before there were
+// such seats.
 type Certificate struct {
 	Network  string    `cbor:"network"`
 	Device   Key       `cbor:"device"`
@@ -44,12 +50,19 @@ type Certificate struct {
 	Roles    []string  `cbor:"roles"`
 	IssuedAt time.Time `cbor:"issued_at"`
 	Serial   uint64    `cbor:"serial"` // increases per device certified by this member, so a revocation names one certificate
+	Issuer   Key       `cbor:"issuer,omitzero"`
+	EndsAt   time.Time `cbor:"ends_at,omitzero"`
 }
 
-// SignedCertificate is a certificate with the member's signature.
+// SignedCertificate is a certificate with the member's signature, or,
+// where it carries an appointment, with the signature of the issuer the
+// appointment names. An agent from before the appointment reads neither
+// such a certificate nor anything that carries one: a signed record is
+// decoded strictly.
 type SignedCertificate struct {
-	Certificate Certificate `cbor:"certificate"`
-	Signature   []byte      `cbor:"signature"`
+	Certificate Certificate        `cbor:"certificate"`
+	Signature   []byte             `cbor:"signature"`
+	Appointment *SignedAppointment `cbor:"appointment,omitempty"`
 }
 
 // Issue certifies a device with the member's seed. The seed is used once and
@@ -57,6 +70,9 @@ type SignedCertificate struct {
 func Issue(seed Seed, c Certificate) (*SignedCertificate, error) {
 	if err := c.check(); err != nil {
 		return nil, err
+	}
+	if !c.Issuer.IsZero() || !c.EndsAt.IsZero() {
+		return nil, errors.New("certificate: the member signs no certificate that ends")
 	}
 	c.Member = seed.MemberKey()
 	c.IssuedAt = c.IssuedAt.UTC().Truncate(time.Second)
@@ -100,15 +116,25 @@ func (c Certificate) check() error {
 	return nil
 }
 
-// Verify checks the member's signature and the certificate's shape. It says
-// nothing about whether the member is in the manifest or the device is
-// revoked; that is the membership package's question.
+// Verify checks the signature and the certificate's shape: the member's
+// signature, or for a seat that ends the member's on its appointment and
+// the issuer's on the certificate (verifySeat). It is the one place that
+// says whose a certificate is. It says nothing about whether the member is
+// in the manifest, the device is revoked or the seat has ended; those are
+// the membership package's questions. It looks at no clock, so that what a
+// seat stored while it was good is read for as long as it is kept.
 func (s *SignedCertificate) Verify() error {
 	if err := s.Certificate.check(); err != nil {
 		return err
 	}
 	if s.Certificate.Member.IsZero() {
 		return errors.New("certificate: member key is empty")
+	}
+	if s.Appointment != nil {
+		return s.verifySeat()
+	}
+	if !s.Certificate.Issuer.IsZero() || !s.Certificate.EndsAt.IsZero() {
+		return errors.New("certificate: it names an issuer or an end, and carries no appointment")
 	}
 	body, err := Marshal(s.Certificate)
 	if err != nil {
@@ -124,6 +150,16 @@ func (s *SignedCertificate) HasRole(role string) bool {
 
 // Seat reports whether the certificate is a seat's.
 func (s *SignedCertificate) Seat() bool { return s != nil && s.HasRole(RoleSeat) }
+
+// Ends reports whether the certificate is one of a seat that ends: an
+// issuer signed it, and it carries the appointment that says so.
+func (s *SignedCertificate) Ends() bool { return s != nil && s.Appointment != nil }
+
+// Ended reports whether a seat that ends has ended at t. Every other
+// certificate has no end, and ends by revocation.
+func (s *SignedCertificate) Ended(t time.Time) bool {
+	return s.Ends() && !t.Before(s.Certificate.EndsAt)
+}
 
 // Keyless reports whether the certificate is one of a device that holds
 // no key of its member and is no seat (RFC 0006): it has no client role.

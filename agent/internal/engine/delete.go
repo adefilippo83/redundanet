@@ -46,7 +46,7 @@ func (e *Native) DeleteByIndex(ctx context.Context, si object.StorageIndex, dhas
 	if err != nil {
 		return nil, err
 	}
-	token, err := shareproto.SignDelete(e.cfg.Network, e.cfg.Device, e.cfg.Cert, si, dhash, e.cfg.Now())
+	token, err := shareproto.SignDelete(e.cfg.Network, e.cfg.Device, e.cert(), si, dhash, e.cfg.Now())
 	if err != nil {
 		return nil, err
 	}

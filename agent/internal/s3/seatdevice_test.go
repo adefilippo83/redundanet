@@ -281,10 +281,11 @@ func TestAServiceOnASeatIsHeldToItsKeeper(t *testing.T) {
 // lendsAll is a book that says every seat is lent with every bucket.
 type lendsAll struct{}
 
-func (lendsAll) Lent(identity.Key, string) (bool, bool)         { return true, false }
-func (lendsAll) ReadOnly() map[string]bool                      { return nil }
-func (lendsAll) Lendings() map[string]map[string][]identity.Key { return nil }
-func (lendsAll) Forget(string) ([]identity.Key, error)          { return nil, nil }
+func (lendsAll) Lent(*identity.SignedCertificate, string) (bool, bool) { return true, false }
+func (lendsAll) ReadOnly() map[string]bool                             { return nil }
+func (lendsAll) Issuers() map[string]bool                              { return nil }
+func (lendsAll) Lendings() map[string]map[string][]identity.Key        { return nil }
+func (lendsAll) Forget(string) ([]identity.Key, error)                 { return nil, nil }
 
 // `redundanet s3 attach BUCKET` on a seat, with no device named,
 // attaches to the device that made the seat: no root is read to find

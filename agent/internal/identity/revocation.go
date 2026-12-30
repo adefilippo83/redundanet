@@ -56,10 +56,23 @@ func (s *SignedRevocation) Verify() error {
 
 // Covers reports whether the revocation retires the given certificate: the
 // one with its serial, or every certificate of the device when the serial
-// is 0, which is what a lost device gets.
+// is 0, which is what a lost device gets. A seat that ends is retired too
+// by a revocation that names its issuer: the issuer's key with the serial
+// of the appointment, or with 0 for every appointment of that key (RFC
+// 0007). So one record ends an issuer and every seat it signed.
 func (s *SignedRevocation) Covers(c *SignedCertificate) bool {
 	r, cc := s.Revocation, c.Certificate
-	return r.Network == cc.Network && r.Member == cc.Member && r.Device == cc.Device && (r.Serial == 0 || r.Serial == cc.Serial)
+	if r.Network != cc.Network || r.Member != cc.Member {
+		return false
+	}
+	if r.Device == cc.Device && (r.Serial == 0 || r.Serial == cc.Serial) {
+		return true
+	}
+	if c.Appointment == nil {
+		return false
+	}
+	a := c.Appointment.Appointment
+	return r.Device == a.Issuer && (r.Serial == 0 || r.Serial == a.Serial)
 }
 
 // Encode is the wire and at-rest form.

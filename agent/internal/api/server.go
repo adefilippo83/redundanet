@@ -110,6 +110,12 @@ type Actions struct {
 	// Revoke applies a member's signed device revocation here and sends it
 	// to every storage server and hub: the direct path of "Losing a device".
 	Revoke func(ctx context.Context, r *identity.SignedRevocation) (RevokeReport, error)
+	// EndSeats applies a member's signed word that every seat it made
+	// before a moment is ended (RFC 0007) and sends it as Revoke sends a
+	// revocation. Revocations is how many revocations of this device's
+	// member the device keeps, and how many a device keeps at most.
+	EndSeats    func(ctx context.Context, r *identity.SignedSeatsEnded) (RevokeReport, error)
+	Revocations func() (ofMember, most int)
 	// PairDevice certifies a new device of the member from the recovery
 	// phrase and the code that device shows, and hands it its identity.
 	// The phrase is used for this and kept nowhere. A storage device is
@@ -412,6 +418,8 @@ func Start(ctx context.Context, cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /api/seats/lend-read-only", s.apiSeatsLendReadOnly)
 	mux.HandleFunc("POST /api/seats/end", s.apiSeatsEnd)
 	mux.HandleFunc("POST /api/seats/revoked", s.apiSeatsRevoked)
+	mux.HandleFunc("POST /api/seats/appoint", s.apiSeatsAppoint)
+	mux.HandleFunc("POST /api/seats/ended-before", s.apiSeatsEndedBefore)
 	s.srv = &http.Server{Handler: s.guard(keyed(mux)), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

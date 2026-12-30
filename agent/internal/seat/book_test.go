@@ -129,7 +129,7 @@ func (bt *bookTest) counts(free, lent, ended int) {
 // of a text is the same for every seat a device keeps.
 // isLent is Lent's first answer: whether the seat is lent with the bucket.
 func isLent(b *Book, k identity.Key, bucket string) bool {
-	lent, _ := b.Lent(k, bucket)
+	lent, _ := b.Lent(seatCert(k), bucket)
 	return lent
 }
 
@@ -943,21 +943,21 @@ func TestALendingThatOnlyReads(t *testing.T) {
 		t.Fatal("a book in which a lending only reads is not version 2, with the word on its two seats")
 	}
 	// The one answer says both.
-	if lent, ro := bt.b.Lent(seats[0].Device(), "velero"); !lent || ro {
+	if lent, ro := bt.b.Lent(seatCert(seats[0].Device()), "velero"); !lent || ro {
 		t.Fatalf("the seat lent to read, write and delete: lent %v, read only %v", lent, ro)
 	}
 	for _, k := range only.Seats {
 		for _, bk := range []string{"velero", "restic"} {
-			if lent, ro := bt.b.Lent(k, bk); !lent || !ro {
+			if lent, ro := bt.b.Lent(seatCert(k), bk); !lent || !ro {
 				t.Fatalf("a seat lent to read only, with %s: lent %v, read only %v", bk, lent, ro)
 			}
 		}
 		// A bucket it was not lent with: neither.
-		if lent, ro := bt.b.Lent(k, "other"); lent || ro {
+		if lent, ro := bt.b.Lent(seatCert(k), "other"); lent || ro {
 			t.Fatalf("a seat lent to read only, with a bucket it was not lent with: lent %v, read only %v", lent, ro)
 		}
 	}
-	if lent, ro := bt.b.Lent(seats[3].Device(), "velero"); lent || ro {
+	if lent, ro := bt.b.Lent(seatCert(seats[3].Device()), "velero"); lent || ro {
 		t.Fatal("a free seat is lent")
 	}
 	if ro := bt.b.ReadOnly(); len(ro) != 1 || !ro["restore"] {
@@ -981,7 +981,7 @@ func TestALendingThatOnlyReads(t *testing.T) {
 	if _, err := bt.b.LendReadOnly(ctx, "december", []string{"velero"}, 0); err == nil || !strings.Contains(err.Error(), "A lending is not changed") {
 		t.Fatalf("a name lent to change was lent again to read only: %v", err)
 	}
-	if lent, ro := bt.b.Lent(seats[0].Device(), "velero"); !lent || ro {
+	if lent, ro := bt.b.Lent(seatCert(seats[0].Device()), "velero"); !lent || ro {
 		t.Fatal("a refused lending changed what the first seat may do")
 	}
 	// The log says how many and to read only, and names neither.
@@ -996,11 +996,11 @@ func TestALendingThatOnlyReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range only.Seats {
-		if lent, ro := bt.b.Lent(k, "restic"); !lent || !ro {
+		if lent, ro := bt.b.Lent(seatCert(k), "restic"); !lent || !ro {
 			t.Fatal("the book read again lends the seat otherwise")
 		}
 	}
-	if lent, ro := bt.b.Lent(seats[0].Device(), "velero"); !lent || ro {
+	if lent, ro := bt.b.Lent(seatCert(seats[0].Device()), "velero"); !lent || ro {
 		t.Fatal("the book read again lends the first seat otherwise")
 	}
 
@@ -1050,7 +1050,7 @@ func TestALendingThatOnlyReads(t *testing.T) {
 			continue
 		}
 		for _, s := range seats {
-			if lent, ro := b.Lent(s.Device(), "velero"); lent || ro {
+			if lent, ro := b.Lent(seatCert(s.Device()), "velero"); lent || ro {
 				t.Errorf("%s: a seat of a book that does not read is lent", what)
 			}
 		}
@@ -1081,10 +1081,10 @@ func TestALendingThatOnlyReads(t *testing.T) {
 	if _, err := bt.b.Forget("velero"); err != nil {
 		t.Fatal(err)
 	}
-	if lent, ro := bt.b.Lent(only.Seats[0], "velero"); lent || ro {
+	if lent, ro := bt.b.Lent(seatCert(only.Seats[0]), "velero"); lent || ro {
 		t.Fatal("a deleted bucket is still lent to read")
 	}
-	if lent, ro := bt.b.Lent(only.Seats[0], "restic"); !lent || !ro {
+	if lent, ro := bt.b.Lent(seatCert(only.Seats[0]), "restic"); !lent || !ro {
 		t.Fatal("the other bucket of the lending is lent otherwise")
 	}
 
@@ -1096,7 +1096,7 @@ func TestALendingThatOnlyReads(t *testing.T) {
 		t.Fatalf("ending the lending that only reads: %v", err)
 	}
 	for _, k := range only.Seats {
-		if lent, ro := bt.b.Lent(k, "restic"); lent || ro {
+		if lent, ro := bt.b.Lent(seatCert(k), "restic"); lent || ro {
 			t.Fatal("an ended seat is lent")
 		}
 	}
@@ -1112,7 +1112,7 @@ func TestALendingThatOnlyReads(t *testing.T) {
 		t.Fatalf("the name again, for another seat: %v", err)
 	}
 	for _, k := range only.Seats {
-		if lent, _ := bt.b.Lent(k, "restic"); lent {
+		if lent, _ := bt.b.Lent(seatCert(k), "restic"); lent {
 			t.Fatal("an ended seat was lent again")
 		}
 	}
@@ -1135,4 +1135,11 @@ func TestALendingThatOnlyReads(t *testing.T) {
 	if raw := bt2.file(); bytes.Contains(raw, []byte("read_only")) || !bytes.Contains(raw, []byte(`"version": 1`)) {
 		t.Fatal("a lending taken back left its word in the book")
 	}
+}
+
+// seatCert is the certificate of a seat the member signed, as the mesh
+// hands it to the book once it verified it: the book goes by the key
+// and the role, and verifies nothing again.
+func seatCert(k identity.Key) *identity.SignedCertificate {
+	return &identity.SignedCertificate{Certificate: identity.Certificate{Device: k, Roles: []string{identity.RoleSeat}}}
 }

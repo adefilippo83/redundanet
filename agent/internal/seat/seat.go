@@ -136,6 +136,9 @@ func (s *Seat) Text() (string, error) {
 	if err := s.check(); err != nil {
 		return "", fmt.Errorf("seat: %w", err)
 	}
+	if s.Certificate.Ends() {
+		return "", errors.New("seat: " + endsNoText)
+	}
 	b, err := identity.Marshal(&text{V: textVersion, DeviceSeed: s.DeviceSeed, Certificate: s.Certificate, Keeper: s.Keeper})
 	if err != nil {
 		return "", err
@@ -186,6 +189,33 @@ func Parse(line string) (*Seat, error) {
 	s := &Seat{DeviceSeed: t.DeviceSeed, Certificate: t.Certificate, Keeper: t.Keeper}
 	if err := s.check(); err != nil {
 		return nil, fmt.Errorf("not a seat: %w", err)
+	}
+	if s.Certificate.Ends() {
+		return nil, errors.New("not a seat: " + endsNoText)
+	}
+	return s, nil
+}
+
+// endsNoText is why a seat that ends (RFC 0007) is no text: version 1 of
+// the text is a seat the member signed, and an agent from before reads
+// it as that. A seat that ends is asked of its issuer by the device that
+// runs on it, with a key that never leaves the device.
+const endsNoText = "a seat that ends is asked of its issuer, and is not a text to hand over"
+
+// Asked is the seat a device was given by an issuer (RFC 0007): the key
+// the device made and proved, the certificate the issuer signed for it,
+// and the device that keeps its buckets, as the issuer named it. It is
+// held to what a seat is, and to being one that ends.
+func Asked(dev *identity.DeviceKey, sc *identity.SignedCertificate, keeper identity.Key) (*Seat, error) {
+	if dev == nil || sc == nil {
+		return nil, errors.New("seat: no key or no certificate")
+	}
+	s := &Seat{DeviceSeed: dev.Seed(), Certificate: *sc, Keeper: keeper}
+	if err := s.check(); err != nil {
+		return nil, fmt.Errorf("seat: %w", err)
+	}
+	if !sc.Ends() {
+		return nil, errors.New("seat: an issuer gives a seat that ends, and this one does not")
 	}
 	return s, nil
 }

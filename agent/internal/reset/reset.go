@@ -79,7 +79,7 @@ func Clear(dir string, store bool) ([]string, error) {
 // new file in the data directory goes too, until this list names it.
 var keptWithoutKey = map[string]bool{
 	"identity":      true,
-	"manifest.yaml": true, "manifest.sig": true, "operators.yaml": true, "anchor.yaml": true, "revocations.cbor": true,
+	"manifest.yaml": true, "manifest.sig": true, "operators.yaml": true, "anchor.yaml": true, "revocations.cbor": true, "seats-ended.cbor": true,
 	"api.addr": true, "api.token": true,
 	"statements.json": true,
 	"devices.yaml":    true, "storage-server": true,

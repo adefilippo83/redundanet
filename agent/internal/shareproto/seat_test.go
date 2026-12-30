@@ -352,7 +352,7 @@ func TestTheRequestsOfASeatArePinned(t *testing.T) {
 	seats := map[string]bool{
 		"TypePut": true, "TypeGet": true, "TypeHas": true, "TypeBucket": true,
 		"TypePutRoot": false, "TypeGetRoots": false, "TypeDelete": false, "TypeUndelete": false, "TypeList": false,
-		"TypeRevoke": false, "TypeUsage": false, "TypeView": false, "TypeAct": false,
+		"TypeRevoke": false, "TypeSeatsEnded": false, "TypeUsage": false, "TypeView": false, "TypeAct": false,
 	}
 	src, err := os.ReadFile("proto.go")
 	if err != nil {

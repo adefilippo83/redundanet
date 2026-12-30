@@ -98,6 +98,12 @@ type Config struct {
 	// attach to and has not attached to yet (RFC 0005): the device makes
 	// no bucket of that name, and a request for it is told to ask again.
 	Awaited func(bucket string) bool
+	// SeatEnded, when set, says this device runs on a seat that has
+	// ended and has no other yet (RFC 0007): every request is then
+	// answered 503, and asks again.
+	SeatEnded func() bool
+	// InFlight, when set, counts the requests that are being answered.
+	InFlight *atomic.Int64
 	// Removing, when set, removes a bucket of this device: it forgets
 	// who the bucket was shared with and lent to, in memory and on the
 	// disk, and then calls remove, which takes the bucket away. When it
