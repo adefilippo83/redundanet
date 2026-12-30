@@ -213,6 +213,25 @@ pods Velero makes, each of which is handed a seat of a pool
 `redundanet seats show` says which device a seat is
 without taking it, which is how a pool is handed out.
 
+A pod can ask for its seat instead, where an issuer answers
+([docs/s3.md](../../../docs/s3.md#seats-that-end)):
+
+```yaml
+        args: ["--seat-from", "redundanet-issuer:4474", "--issuer", "KEY", "--seat-token", "/token/token",
+               "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", "my-backups"]
+```
+
+The pod has no identity when it starts and mounts nothing of the
+member's: it makes a key, asks the issuer at that address, which has to
+answer with the public key KEY, and is given a seat that ends by itself.
+It asks again at half of the seat's life. `/token/token` is a token of
+the pod's own that the cluster makes for that issuer (a projected
+volume with the audience `redundanet-issuer:KEY`), read at each asking.
+`--seat-from` is not given with `--phrase-file`, `--seats` or
+`--seat-file`. `../issuer` has the issuer and the policies that add all
+of this to a pod, and the chart does it with `identity.issuer`
+([docs/kubernetes.md](../../../docs/kubernetes.md#an-issuer-in-the-cluster)).
+
 ## Another network
 
 The image belongs to the network built into the binary. For another one,
@@ -292,6 +311,6 @@ sha256sum redundanet    # and the same of the file in the release's archive
 - Several pods on one bucket without a person, in general: a bucket is
   kept by one device, and the others attach to it with `redundanet s3
   attach` ([s3.md](../../../docs/s3.md#a-bucket-shared-by-your-devices))
-  or run on seats that something hands them, as `../velero` does for
-  Velero's pods and for no others.
+  or run on seats: handed to them from a pool (`../velero`, `../pods`)
+  or asked of an issuer (`../issuer`).
 - Windows containers.

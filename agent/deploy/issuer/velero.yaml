@@ -1,0 +1,157 @@
+# The cluster adds the agent to Velero's pods, and the agent asks the
+# issuer for its seat: to Velero's server, and to the pods Velero makes as
+# it goes, the ones that move a volume's files and the ones of its upkeep.
+#
+#   kubectl apply -f velero.yaml
+#
+# It needs Kubernetes 1.36, the issuer in Velero's namespace (issuer.yaml)
+# with its ConfigMap redundanet-issuer, and a Velero whose server and node
+# agent were given the place of the S3 key file (velero-server.yaml and
+# ../velero/node-agent.yaml). docs/kubernetes.md has the whole install.
+#
+# It is in the place of ../velero/policy.yaml, which has the pods handed
+# seats of a pool: a cluster has one or the other.
+#
+# To each such pod it adds the agent as a container that starts before
+# the program and stays, a volume for the device that ends with the pod, a
+# token of the pod's own that the cluster makes for the issuer and for ten
+# minutes at a time, in the agent's container alone, the label by which a
+# pod asks for a seat, and the label by which Velero leaves a pod out of
+# its backups: the folder of a device is no backup's. The agent has no
+# identity when it starts: it asks the issuer for its seat, and the
+# program starts when the agent has it and has attached to the bucket,
+# which is when `redundanet s3 ready` says so. Nothing is handed to the
+# pod and nothing is run in it.
+#
+# What is yours to change, in the agent's container below:
+# - "velero" after "--s3-attach": the bucket, as Velero was installed;
+# - the image, which is the agent's of the release these files are from;
+# - 1002 and 1001: the user and group of Velero's image (Velero 1.19);
+# - for a network that is not the one built into the agent, "--join" and
+#   its descriptor at the head of the arguments;
+# - the namespace in the two bindings of this file, when Velero's is
+#   another.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: redundanet-velero-issuer
+spec:
+  # A pod that cannot be given its agent is not made: Velero then says
+  # that the pod failed, and not that its S3 address does not answer.
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  # The issuer's public key, from the ConfigMap of Velero's namespace.
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods"]}
+  matchConditions:
+  # A pod Velero makes, by Velero's own labels, or Velero's server, by the
+  # label velero-server.yaml gives it.
+  - name: a-pod-of-veleros
+    expression: >-
+      has(object.metadata.labels) && object.metadata.labels.exists(k,
+        k == 'velero.io/pod-volume-backup' || k == 'velero.io/pod-volume-restore' ||
+        k == 'velero.io/data-upload' || k == 'velero.io/data-download' || k == 'velero.io/repo-name' ||
+        k == 'redundanet.com/seat')
+  - name: it-has-no-agent-yet
+    expression: "!has(object.spec.initContainers) || !object.spec.initContainers.exists(c, c.name == 'redundanet')"
+  # Velero copies the volumes of its node agent or of its server into the
+  # pod: this one is there when they were patched.
+  - name: its-program-is-given-the-key-files-place
+    expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'redundanet-s3')"
+  mutations:
+  - patchType: JSONPatch
+    jsonPatch:
+      expression: >-
+        (has(object.spec.initContainers) ? [] : [JSONPatch{op: "add", path: "/spec/initContainers", value: []}]) +
+        [
+          JSONPatch{op: "add", path: "/spec/initContainers/0", value:
+            Object.spec.initContainers{
+              name: "redundanet",
+              image: "ghcr.io/adefilippo83/redundanet:3.0.96",
+              restartPolicy: "Always",
+              args: ["--no-update", "--seat-from", "redundanet-issuer:4474", "--issuer", string(params.data.key), "--seat-token", "/token/token",
+                "--s3", "--s3-credentials", "/rn/credentials", "--s3-attach", "velero"],
+              startupProbe: Object.spec.initContainers.startupProbe{
+                exec: Object.spec.initContainers.startupProbe.exec{command: ["/usr/local/bin/redundanet", "s3", "ready"]},
+                periodSeconds: 1, timeoutSeconds: 5, failureThreshold: 900
+              },
+              securityContext: Object.spec.initContainers.securityContext{
+                runAsUser: 1002, runAsGroup: 1001, runAsNonRoot: true,
+                allowPrivilegeEscalation: false, readOnlyRootFilesystem: true,
+                capabilities: Object.spec.initContainers.securityContext.capabilities{drop: ["ALL"]},
+                seccompProfile: Object.spec.initContainers.securityContext.seccompProfile{type: "RuntimeDefault"}
+              },
+              volumeMounts: [
+                Object.spec.initContainers.volumeMounts{name: "redundanet-pod-device", mountPath: "/data"},
+                Object.spec.initContainers.volumeMounts{name: "redundanet-s3", mountPath: "/rn"},
+                Object.spec.initContainers.volumeMounts{name: "redundanet-pod-token", mountPath: "/token", readOnly: true},
+                Object.spec.initContainers.volumeMounts{name: "redundanet-pod-none", mountPath: "/var/run/secrets/kubernetes.io/serviceaccount", readOnly: true}
+              ]
+            }
+          },
+          JSONPatch{op: "add", path: "/spec/volumes/-", value: Object.spec.volumes{name: "redundanet-pod-device", emptyDir: Object.spec.volumes.emptyDir{}}},
+          JSONPatch{op: "add", path: "/spec/volumes/-", value: Object.spec.volumes{name: "redundanet-pod-none", emptyDir: Object.spec.volumes.emptyDir{}}},
+          JSONPatch{op: "add", path: "/spec/volumes/-", value: Object.spec.volumes{name: "redundanet-pod-token", projected: Object.spec.volumes.projected{sources: [
+            Object.spec.volumes.projected.sources{serviceAccountToken: Object.spec.volumes.projected.sources.serviceAccountToken{
+              audience: "redundanet-issuer:" + string(params.data.key), expirationSeconds: 600, path: "token"}}]}}},
+          JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("redundanet.com/seat"), value: "wanted"},
+          JSONPatch{op: "add", path: "/metadata/labels/" + jsonpatch.escapeKey("velero.io/exclude-from-backup"), value: "true"}
+        ]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: redundanet-velero-issuer
+spec:
+  policyName: redundanet-velero-issuer
+  # Without the ConfigMap this policy changes nothing, and the policy
+  # below refuses the pods it would have changed. (Deny here would refuse
+  # every pod of the namespace, the issuer's own too.)
+  paramRef:
+    name: redundanet-issuer
+    parameterNotFoundAction: Allow
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: velero
+---
+# A pod of Velero's that stores through the agent and was not given it is
+# not made: Velero then says that the pod failed, and not that its S3
+# address does not answer. That is so while the ConfigMap is not there.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: redundanet-velero-issuer
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods"]}
+  matchConditions:
+  - name: a-pod-of-veleros
+    expression: >-
+      has(object.metadata.labels) && object.metadata.labels.exists(k,
+        k == 'velero.io/pod-volume-backup' || k == 'velero.io/pod-volume-restore' ||
+        k == 'velero.io/data-upload' || k == 'velero.io/data-download' || k == 'velero.io/repo-name' ||
+        k == 'redundanet.com/seat')
+  - name: its-program-is-given-the-key-files-place
+    expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == 'redundanet-s3')"
+  validations:
+  - expression: "has(object.spec.initContainers) && object.spec.initContainers.exists(c, c.name == 'redundanet')"
+    message: "this pod of Velero's stores through the RedundaNet agent, and was not given it: is the ConfigMap redundanet-issuer in this namespace, with the issuer's key, and the policy redundanet-velero-issuer in the cluster, with its binding?"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: redundanet-velero-issuer
+spec:
+  policyName: redundanet-velero-issuer
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: velero

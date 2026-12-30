@@ -10,13 +10,15 @@ Any other pod that stores to S3, such as a database's own backup or a program th
 
 A cluster does not have to hold the twelve words. A pod can run on a **seat** that a device of yours outside the cluster lends it. The seat opens one bucket, which that device keeps, and nothing else of yours, and it is ended from that device at any time ([A seat in the phrase's place](#a-seat-in-the-phrases-place), [Velero with seats](#velero-with-seats)). A cluster that held seats comes back without the phrase being typed.
 
+Seats do not have to be lent ahead either. The device outside the cluster can appoint an **issuer**, whose one file the cluster holds, and each pod asks it for a seat as it starts. Such a seat ends by itself, a day later unless you say otherwise, and the pod asks for the next one before that. There is no pool of seats to size and nothing that hands them over ([An issuer in the cluster](#an-issuer-in-the-cluster), [Velero with an issuer](#velero-with-an-issuer)).
+
 | | The chart | Velero with the agent |
 | --- | --- | --- |
 | Backs up | one namespace: its objects and the files of the volumes you name | the whole cluster, or the namespaces you choose: the objects, and the files of volumes |
-| The files of volumes | yes, with restic | yes, with Velero's node agent and seats ([The files of volumes](#the-files-of-volumes)) |
+| The files of volumes | yes, with restic | yes, with Velero's node agent, and seats or an issuer ([The files of volumes](#the-files-of-volumes)) |
 | Runs as | a pod of its own in the namespace | a container beside Velero's server, and one in each pod Velero makes |
 | After a loss | [The namespace is gone](#the-namespace-is-gone) | [The cluster is gone](#the-cluster-is-gone) |
-| What you keep outside the cluster | the member's twelve words, or with a seat the device that keeps the bucket | the same |
+| What you keep outside the cluster | the member's twelve words, or with a seat or an issuer the device that keeps the bucket | the same |
 
 ## What is backed up
 
@@ -62,6 +64,7 @@ helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
 | `backup.keep` | empty | what restic keeps, as the flags of `restic forget`, for example `--keep-daily 14 --keep-weekly 8`. Empty keeps every backup |
 | `identity.phraseSecret` | empty | a Secret that holds the twelve words ([below](#the-identity)) |
 | `identity.seatSecret` | empty | a Secret that holds a seat, in the phrase's place ([A seat in the phrase's place](#a-seat-in-the-phrases-place)) |
+| `identity.issuer.secret`, `identity.issuer.key` | empty | a Secret that holds an issuer's file, and the issuer's public key, in the phrase's place: the pod asks for its seat ([An issuer in the cluster](#an-issuer-in-the-cluster)) |
 | `network.descriptor` | empty | for a network that is not the one built into the agent: its descriptor |
 | `restore` | `false` | `true` makes no backup and mounts the volumes writable ([The namespace is gone](#the-namespace-is-gone)) |
 
@@ -121,6 +124,39 @@ The file is the seat: whoever reads it, or the Secret, reads, writes and deletes
 - **A lock is taken off only when restic itself counts it as stale.** A pod that keeps its own bucket takes off every lock before a backup, since no other restic runs there; a bucket on a seat may be lent to more than this pod. A restic that was killed in the pod left a lock, and the next backup took it off. A lock that restic cannot tell is stale stays for half an hour, by restic's rule: `restic unlock --remove-all` in the pod takes it off by hand, when you know that no other restic runs in the bucket.
 - **The namespace comes back without the phrase**, and nothing is taken over: [The namespace is gone](#the-namespace-is-gone), with a seat in a Secret at step 1 (the one it had, or another lent with the same bucket), `identity.seatSecret` in the phrase's place at step 2, and no step 3. The snapshots are there when the pod runs.
 - **Another seat** is a new Secret and a restart of the pod: [Changing what a cluster holds](#changing-what-a-cluster-holds).
+
+## An issuer in the cluster
+
+A seat in a Secret is one seat, lent ahead, and it lasts until you end it. A cluster whose pods come and go needs one for every pod that may run at once, and something that hands them over. An **issuer** takes both away ([s3.md](s3.md#seats-that-end)). The device that keeps the bucket appoints it, with your phrase typed once, and from then on the issuer signs a seat for each pod that asks: a seat of a day unless you say otherwise, which the pod renews by asking again and which ends by itself when it does not. The cluster holds one file, the issuer's.
+
+On the device that keeps the bucket:
+
+```bash
+redundanet s3 make web
+redundanet seats appoint web --bucket web --out issuer.txt        # asks for the phrase
+```
+
+The command's last line names the issuer's public key, after `--issuer`, and `redundanet seats` shows it again. On the cluster:
+
+```bash
+kubectl create namespace web
+kubectl -n web create secret generic rn-issuer --from-file=issuer=issuer.txt
+rm issuer.txt
+helm install backup redundanet/agent/deploy/chart/redundanet-backup -n web \
+  --set identity.issuer.secret=rn-issuer --set identity.issuer.key=KEY \
+  --set backup.bucket=web --set 'backup.volumes={web-data,web-uploads}'
+```
+
+The pod is as [on a seat](#a-seat-in-the-phrases-place): it has no volume of its own, the bucket is the keeping device's, and that device has to be on. What is different:
+
+- **The release runs the issuer**: two copies of one small program that holds the file and nothing else of the network. It joins nothing and stores nothing. It is the one RedundaNet program that listens beyond its own machine, on a port inside the cluster, and nobody is given a seat for reaching that port.
+- **A pod proves which pod it is.** The cluster gives the agent's container a token that names the pod and is made for this issuer alone, good for ten minutes at a time. The issuer checks it against the cluster's public keys, reads the pod it names, and signs a seat only for a pod of its own namespace that carries the label `redundanet.com/seat` and has neither ended nor is being deleted. A pod is one device: the key a pod first asked with is the only one that copy of the issuer signs for it.
+- **The pod that backs up mounts no Secret of yours.** The issuer's file is mounted by the issuer's two pods and by no other. A Secret of that name is left out of the backup, and so are the issuer's objects, which are the release's own.
+- **What the issuer may do in the cluster** is read a pod of its namespace. It reads no Secret but its own file, runs nothing in a pod and deletes none. A network policy lets the pods that carry the label reach its port, and nothing else, on a cluster whose network enforces such policies. To tell whether yours does, ask the port from a pod without the label: `kubectl -n web run probe --rm -i --restart=Never --image=busybox -- nc -w 3 backup-issuer 4474` ends with an error where the policy holds, and without one where every pod reaches the port. A pod that reaches the port and has no token of a labelled pod is given nothing either way.
+- **A seat ends by itself.** The pod asks for another at half of its seat's life, and goes on asking while the issuer does not answer. So an issuer that is away stops no pod that has its seat until what is left of the seat is over, which is half of its life or more. A pod that starts while both copies are away waits, with restic not started, and goes on by itself when one is back.
+- **The file signs for as long as you let it.** Whoever reads the Secret signs seats for that bucket until `redundanet seats end web` on the keeping device, which ends every seat the issuer signed as well. `--hours` at the appointment gives the seats another life, from an hour to a week, and `--days` gives the issuer itself an end.
+- **The namespace comes back without the phrase**: [The namespace is gone](#the-namespace-is-gone), with the issuer's Secret at step 1 (the file you kept, or one appointed that day under another name), the two `identity.issuer` settings in the phrase's place at step 2, and no step 3.
+- **Another issuer** is the Secret made again from the new file, the new key in the settings and `helm upgrade`: [Changing what a cluster holds](#changing-what-a-cluster-holds).
 
 ## What the pod does
 
@@ -259,6 +295,8 @@ There are two ways, by where the device that keeps Velero's bucket is.
 - **Outside the cluster** ([Velero with seats](#velero-with-seats)). A device of yours that stays on keeps the bucket, and the cluster holds seats and nothing else: no word of the phrase and no key of yours. Whoever takes the cluster reads Velero's bucket and nothing else you stored, the seats are changed and ended from outside, and a lost cluster comes back without the phrase. What the cluster stores waits while that device is away.
 - **In Velero's pod** ([Velero with the phrase](#velero-with-the-phrase)). The pod is a whole device of the member, from the twelve words, and keeps the bucket itself. Nothing outside the cluster has to be on, which suits a cluster at home. Its volume holds the member's keys, so the cluster reads everything its member stored ([The member, and what the cluster can read](#the-member-and-what-the-cluster-can-read)).
 
+In both, the pods can ask an issuer for their seats, in place of a pool and of the one that hands seats over ([Velero with an issuer](#velero-with-an-issuer)). With the keeping device outside, the cluster then holds one Secret, the issuer's file.
+
 Both need the `velero` program and the files of the repository in [agent/deploy/velero](../agent/deploy/velero/README.md). The files of volumes need Kubernetes 1.36 or later as well, for the policy by which a cluster changes a pod as it is made and for volumes that are an image.
 
 ### Velero with seats
@@ -360,6 +398,62 @@ kubectl apply -f seats.yaml -f policy.yaml
 
 From there it is [The files of volumes](#the-files-of-volumes), above. One thing differs: Velero gives the pods of its upkeep the volumes of its own pod, so each names the claim of the device's volume, which no container of it mounts. On one node that changes nothing. On a cluster of several nodes such a pod has to run where Velero's server runs, which was not tried.
 
+### Velero with an issuer
+
+The pods of Velero ask an issuer for their seats ([An issuer in the cluster](#an-issuer-in-the-cluster)). No pool is lent, no pod waits for a seat to come free, and nothing runs a command in a pod. The files are in [agent/deploy/issuer](../agent/deploy/issuer/README.md), with `node-agent.yaml` of [agent/deploy/velero](../agent/deploy/velero/README.md).
+
+**With the keeping device outside the cluster**, Velero's server asks as the other pods do, and the cluster holds one Secret. On the device that keeps the bucket:
+
+```bash
+redundanet s3 make velero
+redundanet seats appoint velero --bucket velero --out issuer.txt      # asks for the phrase
+```
+
+On the cluster, with the file, and with the key that the command named after `--issuer`:
+
+```bash
+velero install --provider aws --plugins velero/velero-plugin-for-aws:v1.15.0 \
+  --bucket velero --no-secret --use-volume-snapshots=false --use-node-agent \
+  --backup-location-config region=redundanet,s3ForcePathStyle=true,s3Url=http://127.0.0.1:4471
+
+kubectl -n velero create secret generic redundanet-issuer --from-file=issuer=issuer.txt
+kubectl -n velero label secret redundanet-issuer velero.io/exclude-from-backup=true
+kubectl -n velero create configmap redundanet-issuer --from-literal=key=KEY
+rm issuer.txt
+
+cd redundanet/agent/deploy
+kubectl apply -f issuer/issuer.yaml -f issuer/velero.yaml
+kubectl -n velero patch deployment velero --patch-file issuer/velero-server.yaml
+kubectl -n velero patch daemonset node-agent --patch-file velero/node-agent.yaml
+kubectl -n velero rollout status deployment/velero
+```
+
+- **The Secret** is the issuer's file, and the one thing of yours the cluster holds. The issuer's two pods mount it and no other pod does. The label keeps it out of every backup.
+- **The ConfigMap** holds the issuer's public key, which is no secret: it tells a pod which issuer to ask, and the cluster which issuer the pod's token is for. While it is not there the policy changes no pod, and a pod of Velero's that should have been given the agent is refused with a reason that names the ConfigMap.
+- **`issuer.yaml`** is the issuer: its two copies, its account, which may read a pod of the namespace and nothing else, its address in the cluster, and the network policy of its port.
+- **`velero.yaml`** is in the place of `policy.yaml`: the cluster adds the agent to Velero's server, to the pods Velero makes for the files of volumes and to those of its upkeep, each started with the issuer's address and key and a token of its own. A cluster has one of the two files, not both.
+- **`velero-server.yaml`** is in the place of `seat.yaml`. It gives Velero's server the place of the key file and the label that asks for a seat. It adds no agent, which the policy does, and mounts no seat.
+- **`node-agent.yaml`** is as in [Velero with seats](#velero-with-seats).
+- **What is yours to change** is said at the head of each file, as with seats. For a network that is not the one built into the agent, `"--join", "DESCRIPTOR"` goes at the head of the agent's arguments in `velero.yaml`.
+
+From there it is [The files of volumes](#the-files-of-volumes), without a pool: every pod Velero makes is given a seat, however many it makes at once, and what is said there of the one that hands seats over does not apply, since there is none. A pod of a node that was stopped starts again on the seat it had, or asks for another.
+
+**With the keeping device in Velero's pod**, that pod appoints the issuer and the issuer runs beside it. Install as in [Velero with the phrase](#velero-with-the-phrase) up to `s3 make`, with `"--seats", "16",` taken out of `sidecar.yaml`: no seat is made ahead. Then, with the file of the twelve words still on your machine:
+
+```bash
+kubectl -n velero exec -i deploy/velero -c redundanet -- redundanet seats appoint velero-pods --bucket velero --yes < FILE |
+  kubectl -n velero create secret generic redundanet-issuer --from-file=issuer=/dev/stdin
+kubectl -n velero label secret redundanet-issuer velero.io/exclude-from-backup=true
+kubectl -n velero exec deploy/velero -c redundanet -- redundanet seats         # the key, after --issuer
+kubectl -n velero create configmap redundanet-issuer --from-literal=key=KEY
+
+cd redundanet/agent/deploy
+kubectl apply -f issuer/issuer.yaml -f issuer/velero.yaml
+kubectl -n velero patch daemonset node-agent --patch-file velero/node-agent.yaml
+```
+
+The phrase goes from your file to the command's input and is in no Secret for it, and the issuer's file goes from the pod into the Secret without touching a file. `--yes` is there because the command's input is the phrase, so it cannot ask: where storage devices run a version that refuses a seat that ends, it says which and goes on. Velero's server is the keeping device and asks nobody: the policy leaves a pod alone that has its agent. The pods Velero makes ask the issuer.
+
 ### Using it
 
 Velero's commands are unchanged: `velero backup create`, `velero schedule create`, `velero restore create`, `velero backup delete`. A backup that Velero calls `Completed` is on the storage servers, not on the cluster ([s3.md](s3.md#when-a-tool-is-told-ok)).
@@ -406,7 +500,27 @@ redundanet seats end velero-pods
 
 From that moment the old seats are answered nothing, whoever holds them: an agent started with one never says that it is ready. A pod of Velero's that still runs on one is refused there (`403`), which is why the change is made between two backups, and Velero's upkeep jobs count: `kubectl -n velero get jobs` shows one that runs. Once the old seats are revoked as well, such a pod's agent reaches nobody and its program is told `503`, which Velero's programs try again for a long time: an upkeep job on a revoked seat ran on for 45 minutes in a trial, and while Velero's server waited for it, it set up no repository for a namespace that was new, whose backup then failed in part. Deleting the job is not enough, since the server waits for it still: delete the job and restart Velero's server. The chart's pod is the same with its one Secret and `kubectl rollout restart` of its Deployment.
 
-Ending takes nothing back that was read, and an ended seat's certificate is still good ([s3.md](s3.md#seats-for-devices-that-hold-no-key-of-yours)). `redundanet seats revoke` on the keeping device asks for the phrase and has the storage servers and the hubs refuse the ended seats for good; `redundanet seats revoke --seat-file FILE` does it for the seats of a file, such as a copy of a Secret that got out. A revocation is for good and a device keeps at most 256 of one member: a server's seat and a pool of eight are nine. So change a cluster's seats when there is a reason to, end the old ones each time, and revoke the ones that someone else may have read.
+**With an issuer** there is one thing to change, and it is changed the same way: a new issuer under another name, its file and its key in the cluster, and the old one ended.
+
+```bash
+redundanet seats appoint velero-2 --bucket velero --out issuer.txt        # asks for the phrase
+```
+
+```bash
+kubectl -n velero create secret generic redundanet-issuer --from-file=issuer=issuer.txt --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n velero label secret redundanet-issuer velero.io/exclude-from-backup=true --overwrite
+kubectl -n velero create configmap redundanet-issuer --from-literal=key=KEY --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n velero rollout restart deployment/redundanet-issuer deployment/velero
+rm issuer.txt
+```
+
+```bash
+redundanet seats end velero
+```
+
+A pod made from then on asks the new issuer. A pod that was made before asks the old key and has the seat the old issuer signed, so it is made again: Velero's server by the restart, and the pods Velero makes are new for each piece of work. `seats end` has every seat the old issuer signed answered nothing from that moment, the ones it would sign later included. With the chart, the Secret is made again from the new file and `helm upgrade --reuse-values --set identity.issuer.key=KEY` makes the issuer's pods and the backup pod again: an issuer reads its file once, when it starts. An appointment takes the phrase, where lending a seat that was made ahead does not.
+
+Ending takes nothing back that was read, and an ended seat's certificate is still good ([s3.md](s3.md#seats-for-devices-that-hold-no-key-of-yours)). `redundanet seats revoke` on the keeping device asks for the phrase and has the storage servers and the hubs refuse the ended seats for good; `redundanet seats revoke --seat-file FILE` does it for the seats of a file, such as a copy of a Secret that got out. A revocation is for good and a device keeps at most 256 of one member: a server's seat and a pool of eight are nine. So change a cluster's seats when there is a reason to, end the old ones each time, and revoke the ones that someone else may have read. An issuer is one revocation, however many seats it signed, and a seat it signed that nobody revoked ends by itself.
 
 ### The cluster is gone
 
@@ -428,6 +542,8 @@ Velero's own namespace is left out: the new cluster has a Velero of its own, and
 
 **4. The lost cluster's seats** are ended on the keeping device, and revoked if the cluster was taken and not just lost ([Changing what a cluster holds](#changing-what-a-cluster-holds)).
 
+With an issuer it is the same four steps: at step 1 [Velero with an issuer](#velero-with-an-issuer), with an issuer appointed now under another name, or the file and the key the cluster had if you kept them, and at step 4 the lost cluster's issuer is ended. Appointing takes the phrase, on the keeping device; nothing is typed on the cluster.
+
 **With the keeping device in Velero's pod**, the device is lost with the cluster, and what you need is the twelve words, a cluster, the `velero` program and the files.
 
 **1. Velero and the agent**, as in [Velero with the phrase](#velero-with-the-phrase) up to the rollout. Not `s3 make`: the bucket is the lost one.
@@ -441,7 +557,7 @@ kubectl -n velero exec deploy/velero -c redundanet -- redundanet s3 copy velero 
 
 No bytes move, and what the lost pod had stored last is there too ([s3.md](s3.md#a-bucket-of-another-device)).
 
-**3. A new pool**, lent by the new device, and the rest of [Velero with the phrase](#velero-with-the-phrase), when the backup holds the files of volumes. The seats of the lost device are gone with its volume.
+**3. A new pool**, lent by the new device, and the rest of [Velero with the phrase](#velero-with-the-phrase), when the backup holds the files of volumes. The seats of the lost device are gone with its volume. With an issuer in the pool's place, the new device appoints one ([Velero with an issuer](#velero-with-an-issuer)): the lost device's issuer signed for the lost device, and a file of it that was kept is of no use.
 
 **4. Velero finds its backups, and the restore**, as in steps 2 and 3 above. Then `kubectl -n velero delete secret redundanet-phrase`.
 
@@ -512,6 +628,32 @@ The program is told the S3 address `http://127.0.0.1:4471` and the bucket, in wh
 With Velero on the same cluster, the pod's own volumes are in Velero's backups and the device's are not: the policy names the folder of the device and the place of the key file to Velero on the pod (`backup.velero.io/backup-volumes-excludes`), and keeps a note of that kind the pod already had. The pool's Secret is left out by its label, so after a namespace is restored the Secret is made again, from seats lent that day, and the pods that came back are handed their seats.
 
 For a network that is not the one built into the agent, `policy.yaml` says at its head where the descriptor goes.
+
+**With an issuer** the namespace needs no pool and nothing that hands seats over ([An issuer in the cluster](#an-issuer-in-the-cluster)); the files are in [agent/deploy/issuer](../agent/deploy/issuer/README.md). On the device that keeps the bucket:
+
+```bash
+redundanet s3 make app1
+redundanet seats appoint app1-pods --bucket app1 --out issuer.txt       # asks for the phrase
+```
+
+On the cluster, once:
+
+```bash
+kubectl apply -f redundanet/agent/deploy/issuer/pods.yaml
+```
+
+In each namespace whose pods may ask, the issuer's file, its public key, which the command named after `--issuer`, and the issuer:
+
+```bash
+kubectl label namespace app1 redundanet.com/seats=issuer
+kubectl -n app1 create secret generic redundanet-issuer --from-file=issuer=issuer.txt
+kubectl -n app1 label secret redundanet-issuer velero.io/exclude-from-backup=true
+kubectl -n app1 create configmap redundanet-issuer --from-literal=key=KEY
+sed 's/namespace: velero/namespace: app1/' redundanet/agent/deploy/issuer/issuer.yaml | kubectl apply -f -
+rm issuer.txt
+```
+
+The pod's own definition is the same, and so is what the cluster does, but for the seat: the pod asks the issuer of its namespace and is given one, however many pods ask at once. A namespace is labelled for one way or the other, `on` for a pool and `issuer` for an issuer, and a cluster can have namespaces of both kinds. In a namespace labelled for an issuer that has no ConfigMap `redundanet-issuer`, a pod that asks is refused, and the reason names the ConfigMap.
 
 ### A pod that only restores
 
@@ -649,13 +791,15 @@ redundanet s3 set-back velero --at 2026-12-24T11:57:30.943Z
 - **Seats that write can delete.** A cluster that only restores can hold seats that only read ([A pod that only restores](#a-pod-that-only-restores)), which were refused every one of these changes.
 - **With the keeping device in the cluster**, or with the twelve words in it, the attacker holds the member's keys, and none of the above stops them: that cluster is a member of its own ([below](#the-member-and-what-the-cluster-can-read)).
 
+**With an issuer**, what the cluster holds is the issuer's file in one Secret and, in each pod, a seat that ends. Somebody who copies a seat out of a pod holds it until it ends, a day or less after it was signed, or until the issuer is ended. Somebody who reads the Secret signs seats of their own for that bucket, as many as they like, until the issuer is ended. What such a seat can do to the bucket is what is said above, and so is the way back, with the issuer's name in the place of the two lendings: `redundanet seats end NAME` has every seat the issuer signed answered nothing from that moment, and `redundanet seats revoke` has the storage servers and the hubs refuse them, with one revocation however many there were. The drill itself was not run again with an issuer; ending one and revoking it were tried ([What was tried](#what-was-tried)).
+
 ## The member, and what the cluster can read
 
 The pod is a device of the member whose phrase or pairing it got, and a device reads everything its member stored ([security.md](security.md#what-a-lost-device-can-do)). Whoever controls the cluster controls the pod. So a cluster that should not be able to read your laptop's backups gets a member of its own, whose twelve words are then the cluster's own way back and are kept where the cluster's other recovery secrets are.
 
-A pod on a seat is not such a device ([A seat in the phrase's place](#a-seat-in-the-phrases-place), [Velero with seats](#velero-with-seats)). A seat holds no key of the member. Whoever controls the cluster then reads, writes and deletes in the bucket the seat was lent with, through the device that keeps it, and reads nothing else the member stored. The member's keys stay on the keeping device, outside the cluster, and a cluster that was taken is cut off from there: `redundanet seats end`, and `redundanet seats revoke` with the phrase ([Changing what a cluster holds](#changing-what-a-cluster-holds)). What was read while a seat was lent, was read.
+A pod on a seat is not such a device ([A seat in the phrase's place](#a-seat-in-the-phrases-place), [Velero with seats](#velero-with-seats)), whether the seat was lent ahead or signed by an issuer the pod asked ([An issuer in the cluster](#an-issuer-in-the-cluster)). A seat holds no key of the member, and neither does an issuer's file: it signs seats for the buckets it was appointed with, and for nothing else. Whoever controls the cluster then reads, writes and deletes in the bucket the seat was lent with, through the device that keeps it, and reads nothing else the member stored. The member's keys stay on the keeping device, outside the cluster, and a cluster that was taken is cut off from there: `redundanet seats end`, and `redundanet seats revoke` with the phrase ([Changing what a cluster holds](#changing-what-a-cluster-holds)). What was read while a seat was lent, was read.
 
-In the pod, each container has only what it needs: the device's key is on a volume only the agent's container mounts, a seat's Secret is mounted in that container alone, the service account's token is in the `kubectl` container alone and can change nothing, and the restic container reads files as root with one capability and writes to none of your volumes unless the release is in restore mode ([the chart's README](../agent/deploy/chart/redundanet-backup/README.md#the-pod)). The S3 interface is on the pod's loopback and nothing outside the pod reaches it by the network. `kubectl exec` and `kubectl port-forward` do reach a pod's containers and its loopback, in the backup pod as in Velero's: the right to use them in that namespace is the right to read the cluster's backups, and through the device everything its member stored.
+In the pod, each container has only what it needs: the device's key is on a volume only the agent's container mounts, a seat's Secret is mounted in that container alone, as is the token a pod shows an issuer, the service account's token is in the `kubectl` container alone and can change nothing, and the restic container reads files as root with one capability and writes to none of your volumes unless the release is in restore mode ([the chart's README](../agent/deploy/chart/redundanet-backup/README.md#the-pod)). The S3 interface is on the pod's loopback and nothing outside the pod reaches it by the network. `kubectl exec` and `kubectl port-forward` do reach a pod's containers and its loopback, in the backup pod as in Velero's: the right to use them in that namespace is the right to read the cluster's backups, and through the device everything its member stored.
 
 What the pod deletes, through restic's forget and prune or otherwise, is deleted as everything on the network is: the bucket keeps its earlier states for its history days ([s3.md](s3.md#history)), and after that the 7 days and the 30-day window apply ([backups.md](backups.md)). What someone who has taken a cluster on seats can do to its backups, and how they came back, was tried as a drill: [A cluster that was taken](#a-cluster-that-was-taken).
 
@@ -664,6 +808,8 @@ What the pod deletes, through restic's forget and prune or otherwise, is deleted
 The agent in the pod updates itself from the signed release index as on a laptop, on its own volume, and its container restarts with the new version ([agent/deploy/image](../agent/deploy/image/README.md#updates)): the image tag says where a device starts, not what it runs a month later. A backup that runs across that restart goes on: restic tries a request again. With `selfUpdate: false` the image decides, and a new version is a new `image.tag`.
 
 restic and `kubectl` are the images the values name, and change when you change them.
+
+An issuer does not update itself. It runs the image its file names, or with the chart the image the values name, and a new version is a new image there. The agents that a policy adds to a pod are started with `--no-update` and are the image the policy names, as with a pool.
 
 ## What was tried
 
@@ -741,6 +887,25 @@ With a build of 3.0.88 on the keeping device, the released 3.0.86 as the attacke
 - The drill of [A cluster that was taken](#a-cluster-that-was-taken) a third time, on a bucket of 1,126 keys. The attacker's seat was lent for the drill under a lending of its own and run outside the cluster; it was not copied out of the cluster's Secret this time. Velero backed a namespace of two volumes up in half a minute and deleted or wrote over keys of its own six times as it went: six states, each a wait of about 1.2 seconds for one request. Two seconds after Velero called the backup complete, the attacker's agent wrote over five keys, which took six seconds since each waited for a state, deleted all 1,148 keys with two requests in four seconds and stored three of its own. The seat was ended 36 seconds after it began and was refused with `403`. `set-back` took two seconds. It was to the state from before Velero's last write, two and a half seconds older than the one the attacker's first change made: copies of the bucket at the two had 1,148 keys each and differed in one key of Velero's. Velero listed the backup, the namespace was deleted and restored from it, `Completed`, and the 13 entries of its volume were the same as recorded before the backup in content, owners and modes, a file written just before the backup among them.
 - Two earlier builds failed that run, and are not what is released. One made such a state once a minute at most, the other five at once and then one a minute. Both times Velero's own removals during its backup had used that up, and what it stored in its last seconds was in no state when the bucket was emptied.
 
+With an issuer, with a build of 3.0.96 in every pod and on the keeping device, on the same kind of cluster, which enforces network policies by itself, and a test network of three storage servers. The keeping device was outside the cluster unless a line says otherwise, and the volumes were small, a few files each.
+
+- The issuer's two copies in a namespace, and a labelled pod: the cluster put the agent first, the pod had its seat a second after it first asked and was ready seven seconds after it was made, and restic stored a snapshot. Ten pods made at once were ten devices, each ready within 7 to 15 seconds, three given their seats by one copy and seven by the other.
+- Refused by the issuer, asked from the node, which reaches a pod's address whatever a policy says: a question with no token, a token made for the cluster's own server, the token of a pod without the label, of a pod of another namespace, of a pod that was gone, of a pod that was gone with another of its name in its place, and a second key with the token of a pod that had asked that copy. The other copy gave that second key a seat ([Limits](#limits)). No token was in the issuer's log.
+- The port: a labelled pod of the namespace reached it. A pod of the namespace without the label did not, nor did a labelled pod of another namespace.
+- One copy of the issuer killed: three pods made after it were given their seats within seven seconds. Both copies taken away for an hour: the pods that had their seats went on, and one stored a snapshot at the end of the hour; a pod made meanwhile waited with its program not started, and was ready twelve seconds after the issuer was asked for again.
+- A seat of one hour in a pod: signed again thirty minutes after it was made, for the same pod and the same key, with a token the cluster had made since. The agent was not started again, and the pod stored after it.
+- A namespace named for an issuer with no ConfigMap: a labelled pod was refused with a reason that names the ConfigMap, and a pod without the label was made as ever. The same in Velero's namespace, for a pod of Velero's.
+- The chart with `identity.issuer`: the first backup by itself, stored 14 seconds after the install, with no Secret of the member's mounted in the pod that backs up and none of the issuer's objects in the backup. The namespace deleted with its volume and brought back with the issuer's Secret and no phrase: the files the same in content, owners and modes, and the first backup of the new pod stored 47 seconds after the namespace was made again.
+- [Velero with an issuer](#velero-with-an-issuer): Velero's server given the agent by the policy and its seat by the issuer; a backup of a namespace with a volume, completed in 16 seconds, for which the pod Velero made asked and was given a seat; the namespace deleted and restored, the files the same.
+- Velero taken away with everything of its namespace, a new issuer appointed on the keeping device and the old one ended, and Velero installed again as above: it listed its backup about a minute later, and the restore with the location read-only was `Completed`, the files the same, 113 seconds after the first command.
+- With the keeping device in Velero's pod: the device made from the twelve words, the bucket made, the issuer appointed in the pod with the phrase on the command's input and put into the Secret by the same line. A backup with a volume, the namespace deleted and restored the same, and the two pods Velero made for it given their seats by the issuer. Velero's upkeep of its two repositories ran by itself in the two hours after: each of its three pods asked the issuer, was given a seat and ended well.
+- A labelled pod's namespace in Velero's backup with the files of volumes: the program's two volumes and none of the four the policy adds. The namespace deleted and restored: the ConfigMap and the namespace's label came back and the issuer's Secret did not, the issuer's pods and the program's waited, and 22 seconds after the Secret was made again the pod was ready, with one agent in it and its volume as recorded.
+- An issuer ended and revoked on the keeping device: two seconds after `seats end` a pod's program was answered `403`, and a pod made after that was given a seat by the issuer and was never ready, since the keeping device answered it nothing. In the second of `seats revoke` the hub and the storage servers closed the connections of the sixteen seats of that issuer that were connected, with one revocation.
+- The issuer changed for another, as [Changing what a cluster holds](#changing-what-a-cluster-holds) says. In a namespace set up from the files: the new Secret and ConfigMap, the issuer and the program started again, and the program's new pod asked the new key and was ready 35 seconds after the restart. With the chart: `helm upgrade` with the new key made the issuer's pods and the backup pod again, and the new pod stored a backup 8 seconds later. Each time the old issuer was ended after it, and the pod listed its snapshots.
+- The pool and the one that hands seats over, as the sections above have them, with the same build: a labelled pod in a namespace named for a pool was handed its seat and stored.
+
+Not tried with an issuer: a cluster of several nodes, and with it a node lost with one copy of the issuer and the network policy between nodes; a cluster whose network enforces no policy; an amd64 node; a seat of a day signed again in a pod; the drill of [A cluster that was taken](#a-cluster-that-was-taken); a database; released binaries.
+
 No log of an agent in a pod, nor the keeping device's, has a bucket's name, a key or the text of a seat.
 
 Not tried of a state before a removal: the day after which such states are thinned, and the first of a day that is kept from then on, which the tests hold and no cluster ran; a bucket of many more keys; restic, which makes one such state in a run by its lock; released binaries.
@@ -758,6 +923,11 @@ Not tried with seats: a cluster of several nodes; a volume of many gigabytes; of
 - The S3 interface is for the pod's own containers. Another pod cannot reach it, here as everywhere ([s3.md](s3.md#limits)).
 - On a seat: what the pod stores and reads waits while the device that keeps the bucket is away, and so does whatever of Velero's needs the bucket, such as deleting a backup or `velero uninstall`.
 - On a seat: whoever reads the Secret holds the seat until it is ended. Ending takes the phrase to be for good, and a device keeps at most 256 revocations of one member ([Changing what a cluster holds](#changing-what-a-cluster-holds)).
+- With an issuer: whoever reads its Secret signs seats until the issuer is ended, and appointing another takes the phrase. An issuer is one revocation of the 256, however many seats it signed.
+- With an issuer: each copy remembers by itself which key it gave a pod. A token copied out of a living pod within its ten minutes is given a second key by the other copy, and by a copy that started again since. What that key opens is what the pod's own opens, for as long as a seat lasts.
+- With an issuer: whoever may make a pod with the label in the issuer's namespace is given a seat. With `backup.objects` the chart's pod reads every Secret of its namespace to back it up, and the issuer's file is one of them, though it is left out of the backup. The namespace is the line, as it is for a Secret.
+- With an issuer: the policy of its port needs a cluster network that enforces network policies. Where none does, every pod of the cluster reaches the port, and one without a token of a labelled pod of the namespace is still given nothing.
+- With an issuer: one issuer answers the pods of one namespace.
 - With Velero: the files of volumes need Kubernetes 1.36 or later.
 - With Velero: the seats of a pool are a number, and a pod that finds none free waits ([The files of volumes](#the-files-of-volumes)). Whoever may make a pod with the label in Velero's namespace is handed a seat: the namespace is the line, as it is for a Secret.
 - With Velero: many small files are slow to bring back. Velero asks for each by itself, and each is a request through the keeping device: about four files a second on the test cluster, where 3,100 files of a few bytes took most of a restore's 19 minutes.

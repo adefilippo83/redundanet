@@ -17,7 +17,7 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/seat"
 )
 
-// ---- issuer --file FILE --listen ADDRESS --local ----
+// ---- issuer --file FILE --listen ADDRESS (--local | --kubernetes) ----
 //
 // The issuer (RFC 0007) is a process of its own and not an agent. It
 // holds the issuer's text, which `seats appoint` wrote, and nothing
@@ -27,8 +27,14 @@ import (
 //
 // The text comes from a file and never from the command line, and
 // nothing of it is printed or logged. Where the issuer runs says who may
-// ask: --local is one machine, where the address is a loopback one and
-// whoever reaches it is given a seat.
+// ask, and it is told one place and no more. --local is one machine,
+// where the address is a loopback one and whoever reaches it is given a
+// seat. --kubernetes is a pod of a cluster: a pod of the issuer's own
+// namespace that carries the label is given a seat, shown by the token
+// the cluster made for it and for this issuer (internal/issuer, kube.go).
+// There the issuer listens on the pod's address, which is the one thing
+// of this program that does: what the files beside it let reach that
+// port is theirs to say (agent/deploy/issuer).
 
 // issuerTextMax bounds what is read as an issuer's file.
 const issuerTextMax = 64 << 10
@@ -43,24 +49,31 @@ var issuerUntil = func() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 }
 
+// issuerCluster is the cluster of the pod this process runs in. A
+// test's is its own.
+var issuerCluster = func(key identity.Key, lg *slog.Logger) (*issuer.Cluster, error) {
+	return issuer.InCluster(key, issuer.AccountDir, os.Getenv, lg)
+}
+
 func runIssuer(args []string) error {
 	fs := flag.NewFlagSet("issuer", flag.ContinueOnError)
 	file := fs.String("file", "", "the `file` that holds the issuer, as redundanet seats appoint --out wrote it")
 	listen := fs.String("listen", "", "the `address` it answers on, such as 127.0.0.1:4474")
 	local := fs.Bool("local", false, "one machine: the address is a loopback one, and whoever reaches it is given a seat")
+	kube := fs.Bool("kubernetes", false, "a pod of a cluster: a pod of this namespace that carries the label "+issuer.SeatLabel+" and shows the token the cluster made for it and for this issuer is given a seat")
 	verbose := fs.Bool("v", false, "debug logging")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	const usage = "usage: issuer --file FILE --listen ADDRESS --local"
+	const usage = "usage: issuer --file FILE --listen ADDRESS (--local | --kubernetes)"
 	if fs.NArg() != 0 {
 		return errors.New("issuer: an issuer is read from --file, never from the command line: a command line is seen by others. " + usage)
 	}
 	if *file == "" || *listen == "" {
 		return errors.New(usage)
 	}
-	if !*local {
-		return errors.New("issuer: say where it runs. --local is one machine: the address is a loopback one, and whoever reaches it is given a seat")
+	if *local == *kube {
+		return errors.New("issuer: say where it runs, and say one place. --local is one machine: the address is a loopback one, and whoever reaches it is given a seat. --kubernetes is a pod of a cluster: a pod of its namespace that carries the label " + issuer.SeatLabel + " is given a seat")
 	}
 	is, err := issuerFromFile(*file)
 	if err != nil {
@@ -71,7 +84,25 @@ func runIssuer(args []string) error {
 		level = slog.LevelDebug
 	}
 	lg := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	srv, err := issuer.New(issuer.Config{Issuer: is, May: issuer.Local, Log: lg})
+	may, said := issuer.Local, "the issuer answers: whoever reaches this address is given a seat"
+	var where []any
+	if *kube {
+		cl, err := issuerCluster(is.Key(), lg)
+		if err != nil {
+			return err
+		}
+		// A cluster that gives the issuer no keys says so now, and not
+		// to the first pod that asks.
+		rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = cl.Ready(rctx)
+		cancel()
+		if err != nil {
+			return err
+		}
+		may, said = cl.May, "the issuer answers: a pod of its namespace that carries the label and shows the token the cluster made for it and for this issuer is given a seat"
+		where = []any{"namespace", cl.Namespace(), "label", issuer.SeatLabel}
+	}
+	srv, err := issuer.New(issuer.Config{Issuer: is, May: may, Log: lg})
 	if err != nil {
 		return err
 	}
@@ -86,7 +117,7 @@ func runIssuer(args []string) error {
 	if !a.EndsAt.IsZero() {
 		attrs = append(attrs, "signs_until", a.EndsAt.UTC().Format(time.RFC3339))
 	}
-	lg.Info("the issuer answers: whoever reaches this address is given a seat", attrs...)
+	lg.Info(said, append(attrs, where...)...)
 	if issuerStarted != nil {
 		issuerStarted(ln.Addr().String())
 	}

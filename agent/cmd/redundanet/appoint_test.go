@@ -511,9 +511,13 @@ func TestRoomIsLeftForADeviceThatIsLost(t *testing.T) {
 }
 
 // startIssuer runs `redundanet issuer --file FILE --listen ADDR --local`
-// until the test ends, and gives the address it answers on.
-func startIssuer(t *testing.T, file, listen string) string {
+// until the test ends, and gives the address it answers on. Another
+// place than one machine is said in its stead.
+func startIssuer(t *testing.T, file, listen string, where ...string) string {
 	t.Helper()
+	if len(where) == 0 {
+		where = []string{"--local"}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	oldUntil, oldStarted := issuerUntil, issuerStarted
 	started, done := make(chan string, 1), make(chan struct{})
@@ -522,7 +526,7 @@ func startIssuer(t *testing.T, file, listen string) string {
 	issuerStarted = func(a string) { started <- a }
 	go func() {
 		defer close(done)
-		runErr = runIssuer([]string{"--file", file, "--listen", listen, "--local"})
+		runErr = runIssuer(append([]string{"--file", file, "--listen", listen}, where...))
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -589,6 +593,7 @@ func TestTheIssuerCommand(t *testing.T) {
 		"no address":                   {"--file", file, "--local"},
 		"no file":                      {"--listen", "127.0.0.1:0", "--local"},
 		"nothing that says where":      {"--file", file, "--listen", "127.0.0.1:0"},
+		"two places":                   {"--file", file, "--listen", "127.0.0.1:0", "--local", "--kubernetes"},
 		"an address of the LAN":        {"--file", file, "--listen", "0.0.0.0:0", "--local"},
 		"an address that is a name":    {"--file", file, "--listen", "localhost:0", "--local"},
 		"the text on the command line": {text, "--listen", "127.0.0.1:0", "--local"},

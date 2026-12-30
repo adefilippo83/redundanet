@@ -60,7 +60,7 @@ while read -r gv; do
     case "$name" in events|endpoints|endpointslices|leases|pods|podmetrics) continue ;; esac
     file=$name${group:+.$group}.json
     if get "/$gv/namespaces/$ns/$name" "$tmp/list.json" &&
-      jq -c --arg phrase "$PHRASE_SECRET" --arg seat "$SEAT_SECRET" -f /scripts/own.jq \
+      jq -c --arg phrase "$PHRASE_SECRET" --arg seat "$SEAT_SECRET" --arg issuer "$ISSUER_SECRET" -f /scripts/own.jq \
         "$tmp/list.json" > "$new/raw/$file"; then
       :
     elif [ -f "$out/raw/$file" ]; then

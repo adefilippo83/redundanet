@@ -42,7 +42,7 @@ The Go module is `agent/`; the table in [../agent/README.md](../agent/README.md)
 | `internal/release`, `internal/update` | The signed release index and the two-stage self-update with probation and rollback |
 | `internal/pairing`, `internal/enrol` | Adding a device of the member without moving the phrase, with a one-time code; a device's side of joining a network by invite |
 | `internal/seat` | Seats: identities made ahead for devices that come and go and hold no key of the member, the issuer that signs seats that end, and the book the device that made them keeps |
-| `internal/issuer` | The one question an issuer answers, and its two ends: a device that proves a key is given a seat for it |
+| `internal/issuer` | The one question an issuer answers, and its two ends: a device that proves a key is given a seat for it. Who may ask is this machine's programs, or in a cluster a pod that shows its own token |
 | `internal/service`, `internal/logfile` | The per-user service: launchd, a systemd user unit, a Windows logon task; the bound on the service log where it is a file |
 | `internal/node`, `internal/reset`, `internal/migrate` | The layout of a Linux storage node; a device taken back to before it had an identity; retiring the RedundaNet 2 stack on a node |
 | `internal/api`, `internal/logbuf` | The local HTTP API and page, with the browser guards; the last 500 log records |

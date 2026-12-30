@@ -6,7 +6,7 @@ has to be there. This document changes the three: a seat ends by itself
 after a day, a pod asks for its own, and more than one device can keep
 the bucket.
 
-- Status: Draft. Step 1 (the network knows a seat that ends) is built and was tried with a build on a test network on 29 December 2026 ("Step 1 as built"); it is not released. Steps 2 and 3 are not built. The design was tried in one process before that ("What was tried").
+- Status: Draft. Step 1 (the network knows a seat that ends) and step 2 (a pod asks) are built and were tried with a build, on a test network and on a test cluster, on 29 December 2026 ("Step 1 as built", "Step 2 as built"); they are not released. Step 3 is not built. The design was tried in one process before that ("What was tried").
 - Version: 2
 - Date: 2026-12-29
 - Author: Alessandro De Filippo
@@ -62,8 +62,10 @@ Step 1 is built: the appointment, the seat that ends and the record
 that ends seats, on a storage server, a hub and a device, with the
 commands that make and end them and an issuer for one machine. "Step 1
 as built" says what it is, where it differs from the design below and
-what its trial on a test network showed. It is in no release: the
-release that has it has steps 2 and 3 too, which are not built.
+what its trial on a test network showed. Step 2 is built too: the
+issuer in a cluster, which a pod asks with a token of its own, and the
+files that put it there ("Step 2 as built"). Neither is in a release:
+the release that has them has step 3 too, which is not built.
 
 Before anything was built, the records and the two rules that carry the
 risk were written as a trial that runs in one process, against the
@@ -76,8 +78,9 @@ this change. It has three parts:
   scheduler that delays, cuts off and kills;
 - a device that asks an issuer for its seat over a connection.
 
-What a cluster does, which is step 2, was not tried: the token of a pod
-and the cluster's answer about it are made up in the trial.
+What a cluster does, which is step 2, was not tried there: the token of
+a pod and the cluster's answer about it are made up in that trial. Step
+2's own trial ran on a cluster.
 
 ## Who it is for, and what it is not
 
@@ -360,8 +363,9 @@ answers one question: a device that proves a key asks for a seat for it.
 whoever reaches it is given a seat. It is what step 1 is tried with, and
 what a machine that runs several short programs uses.
 
-`--kubernetes` is the cluster: the question has to carry a token, and
-the issuer has the cluster say whose it is ("What a pod asks").
+`--kubernetes` is the cluster: the question has to carry a token, which
+says whose it is, and the issuer holds it to the cluster's keys and to
+the pod it names ("What a pod asks").
 
 Who may ask is one function with those two answers. Another place a
 device runs in is another answer, later.
@@ -399,12 +403,13 @@ At a start with no identity it makes a device key. Then:
    sign: the question has no field for a key.
 2. It sends the token. The question and the answer have a version and
    are read strictly.
-3. The issuer has the cluster check the token, for an audience that
-   names the issuer's key, so that a token made for anything else is
-   none. The cluster says which pod it was made for. The issuer reads
-   that pod: it is in the issuer's own namespace, it is the same pod and
+3. The issuer checks the token against the cluster's public keys, for
+   an audience that names the issuer's key, so that a token made for
+   anything else is none, the cluster's own server included. The token
+   says which pod it was made for. The issuer reads that pod from the
+   cluster: it is in the issuer's own namespace, it is the same pod and
    not a later one of its name, it carries the label that asks for a
-   seat, and it is not being deleted.
+   seat, it is not being deleted and it has not ended.
 4. The answer is the certificate, with its appointment, and the keys of
    the devices that keep the bucket. Nothing in it is a secret.
 
@@ -413,22 +418,27 @@ its seat's life it asks again, with the same key, and presents the new
 certificate on the connections it makes from then on: it closes the ones
 it has at a moment when no request of its program is being answered, or
 after ten minutes of waiting for one. The identity file keeps the seat
-of the first start, and an agent that starts again asks before it
-connects. While the issuer does not answer it goes on asking; at the
-seat's end the S3 interface answers `503` until it has another.
+of the first start, and an agent that starts again with that seat past
+half of its life asks before it connects, for ten seconds at most. While
+the issuer does not answer it goes on asking; at the seat's end the S3
+interface answers `503` until it has another.
 
-The issuer's account in the cluster may check a token and read the pods
-of its namespace. It reads no Secret but its own file, runs nothing in a
-pod and deletes none.
+The issuer's account in the cluster may read a pod of its namespace, and
+nothing else: the cluster's public keys are for every account to read.
+It reads no Secret but its own file, runs nothing in a pod and deletes
+none.
 
 ### In a cluster
 
 One Secret, the issuer's text, mounted by the issuer's pods and by no
-other. The policy that adds the agent to a pod (`agent/deploy/pods`,
-`agent/deploy/velero`) adds the three flags above and a token of the
-pod's own, made for the issuer's audience, in the agent's container
-alone, asked for with the shortest life the cluster gives, ten minutes.
-The label that asks for a seat stays, and is what the issuer reads.
+other. The policy that adds the agent to a pod adds the three flags
+above and a token of the pod's own, made for the issuer's audience, in
+the agent's container alone, asked for with the shortest life the
+cluster gives, ten minutes. The label that asks for a seat stays, and is
+what the issuer reads. The policies of this way are files of their own
+(`agent/deploy/issuer`), beside the ones of a pool, which stay as they
+are: they read the issuer's public key from a ConfigMap of the pod's
+namespace, so one policy serves every namespace.
 
 The files run two copies of the issuer, so that a node that is lost
 holds no new pod up. They hold a network policy too: the issuer's port
@@ -445,8 +455,11 @@ which it deletes a pod that will not start again, and the wait of a pod
 for a free seat.
 
 With the keeping device inside the cluster, from the phrase (`pod
---phrase-file`), that device appoints an issuer at its start and the
-issuer runs beside it. That is the way for a cluster at home, as today.
+--phrase-file`), that device appoints an issuer and the issuer runs
+beside it: a person runs `seats appoint` in the pod once, with the
+phrase on its input, and the text goes from the pod into the Secret
+("Step 2 as built" says why it is not done at the pod's start). That is
+the way for a cluster at home, as today.
 
 ### Lending to an issuer
 
@@ -646,11 +659,11 @@ lend` and the files that hand such seats over are unchanged.
 - **One key for a pod is each copy's memory.** With two copies a pod can
   be given two keys, one by each, and a copy that starts again has
   forgotten. Whoever can copy a pod's token can copy its seat too.
-- **Where the cluster checks a token for the issuer, the issuer's
-  account has a right for the whole cluster**, where today's script has
-  rights in one namespace only. It learns whose a token is that it is
-  shown, and nothing else. Where the issuer checks the token itself, it
-  has none (question 7).
+- **The issuer checks a token itself**, with the cluster's public keys,
+  so its account has no right for the whole cluster (question 7). What
+  the cluster's own check would add is the pod's account, deleted and
+  made again under a pod that lives: the issuer goes by the pod, which
+  it reads each time.
 - **Code about a cluster is in the binary** for the first time: the
   check of a token and the reading of a pod.
 - **An end is judged on each storage server's clock.** A server whose
@@ -895,6 +908,198 @@ the last release, 3.0.95. Nothing of it is released.
   listed the device on 3.0.95 with the fields the question reads.
 - A `--days` that passes.
 
+## Step 2 as built
+
+Built on 29 December 2026 and tried the same day, with a build, on a
+test cluster: k3s 1.37 on one arm64 node, with the network policies k3s
+enforces by itself, Velero 1.19.0 and restic 0.20.0. The test network
+ran beside the cluster on the same machine: a hub, three storage devices
+under 2-of-3 and a device of a member that keeps the buckets, outside
+the cluster. Nothing of it is released.
+
+### What it is
+
+- **Who may ask in a cluster.** `Cluster` in `internal/issuer` is the
+  second answer to who may ask, beside `Local`. It checks a pod's token
+  itself: the signature against the cluster's public keys, which it
+  reads from the cluster's own server and reads again when a token
+  names a key it does not know; the time; one audience, the issuer's
+  own; the issuer's own namespace. Then it reads the pod the token
+  names, as its own account, and refuses a pod that is gone, that is a
+  later pod of that name, that carries no label, that is being deleted
+  or that has ended.
+- **`issuer --kubernetes`** listens on the pod's address. The command
+  takes exactly one of `--local` and `--kubernetes`, and does not start
+  where it cannot read the cluster's keys.
+- **The files.** `agent/deploy/issuer` has the issuer (two copies, an
+  account with one right, an address, a network policy), a policy for
+  any pod with a label, a policy for Velero's pods and a patch for
+  Velero's server. The chart runs an issuer of its own with
+  `identity.issuer`. Each has a check that runs without a cluster.
+- **A pod asks again sooner.** A pod that was given no seat asks again
+  after a second, then after two and four, then every five.
+
+### Where it differs from the design
+
+- **The issuer checks a token itself**, which was question 7. Its
+  account reads a pod of its namespace and has no other right. The
+  cluster's own check was run on the same tokens beside it: it took
+  the tokens the issuer took, and refused the two the issuer refused
+  as tokens, the one of a pod that was gone and the one made for
+  another audience.
+- **A pod that has ended is refused**, as one that is being deleted is.
+- **The names an issuer remembers are bounded**, at 65,536. When it
+  holds that many it forgets those whose last seat has ended, and a
+  name that then finds no room is given no seat: the rule of one key
+  is not left out for a count.
+- **The policies are files of their own**, beside the ones of a pool,
+  and read the issuer's public key from a ConfigMap of the pod's
+  namespace. A namespace is named for one way or the other
+  (`redundanet.com/seats=issuer` or `=on`), the pool's files stay as
+  they are, and the policy that refuses a labelled pod is one policy
+  in both folders.
+- **The chart runs its own issuer.** A release with `identity.issuer`
+  has the issuer's six objects in it, which the backup leaves out as
+  it leaves out the rest of the release.
+- **The issuer's pods set a group for their file.** The Secret is
+  mounted for a group, since the image runs as a user that is not
+  root. The chart's backup pod still sets none.
+- **A keeping device in the cluster does not appoint an issuer at its
+  start**, which was question 8. A person runs `seats appoint` in the
+  pod once, with the phrase on its input, and the text goes from the
+  pod into the Secret without touching a file. A device that did it by
+  itself would have to write a Secret, and no pod of these files has
+  that right.
+- **`issuer --standby`** is step 3's.
+
+### What the trial showed
+
+- **A pod asks and is given a seat.** The cluster put the agent first
+  in a labelled pod, with the issuer's key from the ConfigMap and a
+  token of the pod's own in the agent's container alone. The pod had
+  its seat a second after its first question and was ready seven
+  seconds after it was made, and restic stored a snapshot through it.
+- **Ten pods at once** were each given a seat, ten different devices,
+  three by one copy of the issuer and seven by the other. All ten were
+  ready 7 to 15 seconds after they were asked for.
+- **What is refused.** Asked from the node, which reaches a pod's
+  address whatever the network policy says: a question without a
+  token; a token made for the cluster's own server; the token of a pod
+  without the label; of a pod of another namespace; of a pod that was
+  gone; of a pod that was gone with another of its name in its place;
+  and a second key shown with a token whose pod had asked that copy.
+  A labelled pod's own first key was given a seat. No token was in a
+  log of the issuer.
+- **Who reaches the port.** A labelled pod of the namespace did. A pod
+  of the namespace without the label did not, and neither did a
+  labelled pod of another namespace, by the issuer's name or by a
+  copy's own address.
+- **One copy killed.** Three pods made afterwards were given their
+  seats by the other, within seven seconds.
+- **Both copies away for an hour.** The pods that had their seats went
+  on, and one stored a snapshot at the end of the hour. A pod made
+  meanwhile waited with its program not started, and was ready twelve
+  seconds after the issuer was asked for again.
+- **Signed again at half of its life, in a pod.** A seat of one hour
+  was signed again thirty minutes after it was made, to the second,
+  for the same pod and the same key, with a token the cluster had made
+  since: a token lasts ten minutes. The agent was not started again,
+  and the pod stored after it.
+- **A namespace is backed up and brought back with one Secret in the
+  cluster.** The chart with an issuer stored its first backup 14
+  seconds after `helm install`. The pod that backs up mounted no
+  Secret of the member's, and the backup held the namespace's objects
+  and none of the issuer's. The namespace was deleted with its volume and brought back
+  by the page's steps, with the issuer's Secret, the two settings and
+  no phrase: the files were the same in content, owners and modes, and
+  the new pod stored its first backup 47 seconds after the namespace
+  was made again.
+- **Velero with an issuer.** Velero's server was given the agent by
+  the policy and a seat by the issuer, and called its location
+  `Available`. A backup of a namespace with a volume completed in 16
+  seconds: the pod Velero made for the volume asked and was given a
+  seat. The namespace was deleted and restored, the files the same.
+- **The cluster is gone.** Velero was taken away with everything of
+  its namespace, a new issuer was appointed on the keeping device and
+  the old one ended. Velero listed its backup about a minute after it
+  was installed again, and restored the namespace with the location
+  read-only, the files the same: 113 seconds from the first command
+  to the restored namespace.
+- **The keeping device in Velero's pod.** The pod made a device from
+  the phrase, the bucket was made, and the issuer was appointed in the
+  pod and put into a Secret by one command. A backup with a volume
+  completed, the namespace was deleted and restored the same, and the
+  two pods Velero made for it asked the issuer. Velero's upkeep of its
+  two repositories ran by itself in the two hours after: each of its
+  three pods asked the issuer, was given a seat and ended well.
+- **A labelled pod in Velero's backup.** Velero took the program's two
+  volumes and none of the four the policy adds. The namespace was
+  deleted and restored: the ConfigMap and the namespace's label came
+  back, the issuer's Secret did not, and the issuer's pods and the
+  program's waited. 22 seconds after the Secret was made again the pod
+  was ready, with one agent in it and its volume as recorded.
+- **An issuer is ended, then revoked.** Two seconds after `seats end`
+  on the keeping device a pod's program was answered `403`. A pod made
+  after that was given a seat by the issuer, which still had its file,
+  and the keeping device answered it that no bucket is shared with it:
+  the pod was never ready. In the second of `seats revoke` the hub and
+  the storage servers closed the connections of the sixteen seats of
+  that issuer that were connected, and named the issuer as revoked:
+  one revocation.
+- **An issuer is changed for another.** In a namespace set up from
+  the files, the Secret and the ConfigMap were made again from a new
+  appointment and the issuer and the program were started again: the
+  program's new pod asked the new key and was ready 35 seconds later.
+  With the chart, `helm upgrade` with the new key made the issuer's
+  pods and the backup pod again, and the new pod stored a backup 8
+  seconds later. The old issuer was ended after each.
+- **The way of before, with this build.** A pool of two seats, the one
+  that hands them over and a labelled pod in a namespace named for a
+  pool: the pod was handed its seat and stored, as before.
+
+### What the trial found, and what was changed
+
+- **Without the ConfigMap, every pod of the namespace was refused.**
+  The two policies first refused a pod where their parameter was
+  missing. That is the whole namespace: Velero's server and node agent
+  and the issuer's own pods were not made, with a reason that named no
+  ConfigMap. Now a policy without its parameter changes nothing, and a
+  second policy refuses the pods that should have been given the agent
+  and were not, with a reason that names the ConfigMap. A pod that
+  does not ask is made as ever.
+- **The chart's issuer went on with the file it had read.** An issuer
+  reads its file once, and nothing in its pods changed with a new key
+  in the settings. Its pods carry the key as a note now, so that
+  another key makes them again.
+- **A pod's first question was refused by the network.** For a moment
+  after a pod starts, the cluster's network has not yet let its
+  address through the policy of the issuer's port, and the connection
+  was refused in three starts. The pod asked again five seconds later,
+  which was most of its start. It asks again after a second now, and a
+  pod started that way had its seat a second after the refusal.
+
+### What was left as it is
+
+- **A second key from the other copy.** A token copied out of a living
+  pod was given a second key by the copy the pod had not asked, as
+  "Limits" says. It was given none by the copy the pod had asked.
+- **The chart's pod reads the issuer's Secret where it backs up
+  objects.** Its `kubectl` container reads every Secret of the
+  namespace, to back them up, and leaves this one out of the backup.
+  The pod mounts none.
+- **After Velero's restore of a namespace, the issuer's Secret is made
+  again by a person**, as the pool's is. It is in no backup.
+
+### What was not tried
+
+- A cluster of several nodes: a node lost with a copy of the issuer on
+  it, and the network policy across nodes.
+- A cluster whose network enforces no network policy.
+- An amd64 node.
+- The cluster's keys changed while the issuer runs. A test holds it.
+- A seat of a day signed again in a pod: a seat of an hour was.
+- Released binaries, which is step 4.
+
 ## The steps, in order
 
 One release. Each step is a pull request, and ends with something that
@@ -919,7 +1124,7 @@ runs.
    that is gone are refused; a token shown with a second key is refused;
    a pod without the label does not reach the port; one copy of the
    issuer is killed and new pods are given their seats; both are killed
-   for an hour and the pods go on.
+   for an hour and the pods go on. Built and tried: "Step 2 as built".
 3. **Several devices that keep.** `s3 standby`, `s3 take`, the two
    records in the tail, the reading before OK, the lendings in the root,
    the seat that follows. *Tried with a build on a test network:* the
@@ -983,8 +1188,10 @@ Each with what this document assumes.
    right for nothing?** Both are tried on the test cluster in step 2,
    and the issuer checks the token itself if that holds: a token names
    its pod, and the issuer reads that pod in its own namespace either
-   way, so the cluster's own check adds little. The design above is
-   written with the cluster's own.
+   way, so the cluster's own check adds little. Tried in step 2, and it
+   holds: the issuer checks the token itself, and the design above is
+   written that way.
 8. **Does a keeping device in the cluster appoint an issuer by itself?**
-   Yes, at a start where the phrase file is there, as it makes seats
-   today.
+   No, as built: a person runs one command in the pod. A device that
+   handed the issuer's text to the cluster by itself would need the
+   right to write a Secret, and no pod of these files has one.

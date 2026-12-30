@@ -1,4 +1,4 @@
-{{- if and (not .Values.device.existingClaim) (not .Values.identity.seatSecret) }}
+{{- if and (not .Values.device.existingClaim) (not .Values.identity.seatSecret) (not .Values.identity.issuer.secret) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

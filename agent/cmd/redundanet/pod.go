@@ -607,6 +607,13 @@ func podEnv(d string, env []string, lg *slog.Logger) []string {
 // issuer again.
 var podAskEvery = 5 * time.Second
 
+// podAskFirst is how soon it asks the second time, and twice as long
+// each time after that, up to podAskEvery. Where a network policy says
+// which pods reach the issuer's port, the cluster lets a new pod through
+// a moment after it starts, and the first question is the one that comes
+// too early.
+var podAskFirst = time.Second
+
 // podSeatFrom has a device ask an issuer for its seat (RFC 0007), at a
 // start where it has no identity, and holds it to that issuer at every
 // other. The device makes its key, keeps it beside the identity it does
@@ -636,7 +643,7 @@ func podSeatFrom(d, network string, from *seatFrom, lg *slog.Logger) error {
 		return fmt.Errorf("pod: the key of this device: %w", err)
 	}
 	var said time.Time
-	for ; ; time.Sleep(podAskEvery) {
+	for wait := min(podAskFirst, podAskEvery); ; wait = min(2*wait, podAskEvery) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		got, err := from.ask(ctx, dev, time.Now())
 		cancel()
@@ -647,6 +654,7 @@ func podSeatFrom(d, network string, from *seatFrom, lg *slog.Logger) error {
 				said = time.Now()
 				lg.Warn("this device has no identity, and its issuer gave it no seat: the container asks again until it does", "device", dev.ID().Short(), "issuer", from.issuer.Short(), "err", err)
 			}
+			time.Sleep(wait)
 			continue
 		}
 		s, err := seat.Asked(dev, got.Certificate, got.Keepers[0])

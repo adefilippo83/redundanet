@@ -35,7 +35,7 @@ var commands = []command{
 	{"backup", "backup sets of the running agent: add, remove, list, run, verify, limit, schedule, retention, exclude", runBackup},
 	{"restore", "restore from the running agent: list, browse, start, status", runRestore},
 	{"seats", "identities for devices that come and go, such as the pods of a cluster, which hold no key of yours: make, lend, appoint, end, revoke, show; and none, for the list", runSeats},
-	{"issuer", "answer the devices that ask for a seat that ends, with the key redundanet seats appoint made: --file FILE --listen ADDRESS --local", runIssuer},
+	{"issuer", "answer the devices that ask for a seat that ends, with the key redundanet seats appoint made: --file FILE --listen ADDRESS (--local | --kubernetes)", runIssuer},
 	{"s3", "the S3 interface of the running agent, for tools such as restic and rclone: on, off, status, key, make, history, copy, set-back, share, unshare, attach, detach", runS3},
 	{"status", "what the running agent sees", runStatus},
 	{"join-request", "open the join form filled in from this device and the nodes it paired", runJoinRequest},

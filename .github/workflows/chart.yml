@@ -1,7 +1,8 @@
 # The Helm chart that backs up a namespace, agent/deploy/chart, the files
-# that put the agent beside Velero, agent/deploy/velero, and the policy
-# that adds it to any pod with a label, agent/deploy/pods: what can be
-# checked of them without a cluster. helm and jq are the runner image's
+# that put the agent beside Velero, agent/deploy/velero, the policy that
+# adds it to any pod with a label, agent/deploy/pods, and the files of an
+# issuer that the pods ask for their seats, agent/deploy/issuer: what can
+# be checked of them without a cluster. helm and jq are the runner image's
 # own, so nothing is downloaded; a runner without them fails at the first
 # line that calls one. What was tried on a cluster is in
 # docs/kubernetes.md.
@@ -14,6 +15,10 @@ on:
       - "agent/deploy/chart/**"
       - "agent/deploy/velero/**"
       - "agent/deploy/pods/**"
+      - "agent/deploy/issuer/**"
+      # The label and the audience the issuer's files write are the ones
+      # this file reads: the issuer's check holds the two together.
+      - "agent/internal/issuer/kube.go"
       - ".github/workflows/chart.yml"
   pull_request:
     branches: [main]
@@ -21,6 +26,10 @@ on:
       - "agent/deploy/chart/**"
       - "agent/deploy/velero/**"
       - "agent/deploy/pods/**"
+      - "agent/deploy/issuer/**"
+      # The label and the audience the issuer's files write are the ones
+      # this file reads: the issuer's check holds the two together.
+      - "agent/internal/issuer/kube.go"
       - ".github/workflows/chart.yml"
 
 permissions:
@@ -40,6 +49,8 @@ jobs:
         run: bash agent/deploy/chart/check.sh
       - name: The policy for any pod with a label holds its lines
         run: bash agent/deploy/pods/check.sh
+      - name: The issuer's files hold their lines
+        run: bash agent/deploy/issuer/check.sh
       # seats.sh is run by the runner's sh. A pod runs it with busybox's
       # shell, which the runner image does not promise: where it is there,
       # the check runs with it too, and the step says which it was.
