@@ -6,9 +6,9 @@ has to be there. This document changes the three: a seat ends by itself
 after a day, a pod asks for its own, and more than one device can keep
 the bucket.
 
-- Status: Implemented. Its three steps are built and released together in 3.0.96, on 30 December 2026: step 1 (the network knows a seat that ends), step 2 (a pod asks) and step 3 (several devices that keep). Each was tried with a build, on a test network and on a test cluster, on 29 and 30 December 2026 ("Step 1 as built", "Step 2 as built", "Step 3 as built"), and their exits ran on 30 December 2026 with the released binaries ("The exits"). The design was tried in one process before that ("What was tried").
-- Version: 3
-- Date: 2026-12-30; the release in 3.0.96 and the exits with the released binaries added the same day
+- Status: Implemented. Its three steps are built and released together in 3.0.96, on 30 December 2026: step 1 (the network knows a seat that ends), step 2 (a pod asks) and step 3 (several devices that keep). Each was tried with a build, on a test network and on a test cluster, on 29 and 30 December 2026 ("Step 1 as built", "Step 2 as built", "Step 3 as built"), and their exits ran on 30 December 2026 with the released binaries ("The exits"). The design was tried in one process before that ("What was tried"). A fifth step, which holds what a root says of a bucket to the devices the bucket is shared with, is designed and not built ("Whose word about a bucket counts").
+- Version: 4
+- Date: 2026-12-30; the release in 3.0.96 and the exits with the released binaries added the same day; step 5 designed on 2026-12-31
 - Author: Alessandro De Filippo
 - Discussion: to be opened with the pull request that adds this document
 
@@ -70,6 +70,9 @@ keeps it is lost, with whom it was shared with and lent to, and the
 attached devices and the pods that follow it there ("Step 3 as built").
 The three are released together, in 3.0.96 of 30 December 2026, and
 their exits ran that day with the released binaries ("The exits").
+A fifth step is designed and not built: it holds what a root says of a
+bucket to the devices the bucket is shared with ("Whose word about a
+bucket counts").
 
 Before anything was built, the records and the two rules that carry the
 risk were written as a trial that runs in one process, against the
@@ -587,6 +590,158 @@ names a serial ends a certificate and changes nothing here.
 
 **An upload in parts** that was open on the old keeper is not taken, as
 with `s3 copy` today. The tool starts it again.
+
+### Whose word about a bucket counts
+
+*Step 5. Designed on 31 December 2026, not built.*
+
+The switch as built reads `keeps` and `claims` in the root of every
+device of the member. Until a device is revoked its root counts as any
+other, whether the bucket was ever shared with it or not. This step
+holds what a root says of a bucket to the devices the bucket can be
+with.
+
+**The rule.** A device goes by what a root says of a bucket only when
+the root is of its circle for that bucket:
+
+- on the device that keeps the bucket, the circle is the devices it
+  shares the bucket with by its own list, and the ones that wait
+  (below);
+- on a device that is attached to the bucket, or stands by for it, the
+  circle is the device it is attached to and the devices which that
+  one's root names as shared with (`lnd`), and then the same from every
+  device of the circle whose root says that it keeps the bucket or kept
+  it;
+- a bucket shared with every device of the member has every device in
+  its circle, as today.
+
+Outside the circle a `keeps`, a `claims` and a `stands by` count for
+nothing: the keeping device does not give the bucket up for it, a
+device that stands by does not wait for it, and an attached device does
+not follow it. A device attached to a bucket that has no number has a
+circle of one, the device it is attached to, so a root moves it
+nowhere.
+
+**A device that takes the bucket** goes on only when the root of the
+device it takes the bucket from names it, and not as a device that
+waits (below). It looks before it writes its claim, and writes none
+when that root does not name it; it looks again once the claim is
+confirmed, and gives the claim up when the root it reads then does not.
+
+**A device that waits.** Whom a bucket is shared with changes while
+other devices read, so a root names a device in one of two ways: the
+bucket is shared with it, or it waits. A device that waits is counted,
+by the device that keeps the bucket and by every device that reads its
+root, and takes nothing: it is in the circle, and no root that says it
+waits lets it take the bucket. Every change of whom a bucket that has a
+number is shared with passes through it.
+
+- *Sharing.* The keeping device writes that the device waits, and has
+  that root confirmed. Then it reads the roots, as it does before it
+  answers OK for a change, and only when no device of the circle claims
+  the bucket does it write that the bucket is shared with the device.
+  Otherwise the bucket is not shared, and the command says so.
+- *Taking back.* The keeping device answers the device no longer, at
+  once, and writes that the device waits. Once that root is confirmed
+  it reads the roots. A device that claims nothing there is named no
+  longer. A device whose claim is there may have read the root before:
+  it waits, and is counted, for as long as it claims, and the keeping
+  device gives the bucket up to it as it does today.
+
+The devices that wait because the bucket was taken back from them are
+in a file of their own, `s3-unsharing.json`, so that a restart does not
+forget them. A device that takes the bucket takes them along as they
+are, waiting, and ends their waiting itself. A device that waited to be
+shared with, on a keeping device that stopped before it was, is one of
+them.
+
+**Why nothing told OK is lost, still.** The argument of "The switch"
+needs one thing more: a device that goes on with a taking is counted by
+the device that keeps the bucket and by every other device that takes
+it. A device goes on only when a root names it as shared with, in a
+reading that began after its claim was confirmed.
+
+- That root was written after a reading showed no claim, and that
+  reading began after the root in which the device waits was confirmed.
+  So a device whose claim was confirmed before the reading began was
+  seen in it, and the bucket was not shared. A device whose claim was
+  confirmed later reads later still: it finds the new device named, as
+  one that waits at the least, counts it, and takes it along with the
+  bucket.
+- A device that is named no longer claimed nothing in a reading that
+  began after the root in which it waits was confirmed. A claim it
+  writes later is followed by a reading that shows it as waiting, or
+  not at all, and it gives the claim up.
+- What the keeping device counts is what its root names, in one way or
+  the other, from before the root says so until after it says so no
+  longer. So a device that reads its root counts the devices it counts.
+
+A device of an earlier release goes on with a taking whatever a root
+says of it. So a device whose root says that it stands by for the
+bucket in the form of an earlier release, a `sby` that names no device,
+waits for as long as the root says so.
+
+**Where the bucket went.** A device that let a bucket go keeps nothing
+of it, and its root no longer says whom it was shared with. So that a
+device still attached to it finds the bucket, `stands by` carries the
+key of the device its writer is attached to, and a reader takes that
+device into the circle. A device that let a bucket go and does not
+stand by for it says nothing: a device still attached to it stays where
+it is until a person attaches it again.
+
+**A bucket that was given up and not taken** goes on saying whom it is
+shared with, which its root does not say today, so that a device named
+there can take it.
+
+**The records.** There is no new record. A `lnd` has one new flag, for
+the device that waits. `sby` gains the key of a device, in the field
+every record of the tail has, and `lnd` is written beside a `kps` that
+was given up. A device of an earlier release reads the last two as it
+reads them today. It does not read a `lnd` with a flag it does not
+know, and a device that does not read a lending does not take the
+bucket: so an earlier device takes no bucket while the root of the
+device that keeps it says that a device waits.
+
+**Older agents.** No guard is needed, since a device that counts more
+devices than it has to is as safe as it is today:
+
+- an earlier device counts every device, and is held to the circle once
+  it has updated itself;
+- a new device beside an earlier keeping device reads the same `kps`
+  and `lnd` and goes by them. Such a keeping device shares a bucket in
+  one step, so the rule holds there for what its confirmed roots say;
+- a new device does not take a bucket from an earlier keeping device
+  that gave it up and has not let it go, since that root names nobody:
+  the earlier device takes it back after a minute and a half, as today;
+- an earlier device that let a bucket go says nothing of where it
+  went;
+- `s3 take` on an earlier device that the bucket is not shared with
+  makes a bucket of that device's own, which no device follows: the
+  keeping device goes on, and the two are two buckets.
+
+**What changes for a person.**
+
+- `s3 take` is refused on a device that is not attached to the bucket
+  and never kept it: it attaches first, which says whose bucket it is.
+- A bucket shared with every device of the member can be taken by
+  every device. A bucket that devices stand by for is shared with those
+  devices by name, and the docs say so.
+- An attached device that slept through a switch, and whose device
+  said nothing of where the bucket went, is attached again by hand.
+- `s3 share` of a bucket that has a number is answered once the
+  storage servers hold it, a second or two later. It is refused while
+  they cannot be reached, and while a device claims the bucket.
+- `s3 unshare` of a bucket that has a number says so when a device
+  waits still, and why: it claims the bucket, or it stands by for it on
+  an earlier release. `s3 standby --off` there, or revoking the device,
+  ends that.
+
+**What it does not do.** A device the bucket is shared with is trusted
+with it as before: it can take it, and what its root then says of the
+bucket counts, until the device is revoked. The first attachment is a
+person's word, or the one device that answers for the name
+(`--s3-attach`), and nothing here checks it. A seat reads no root and
+is held to the devices its issuer named, as before.
 
 ### Ending
 
@@ -1882,6 +2037,19 @@ runs.
    binaries, on the test network and the test cluster. Their record is a
    change of this document and of `docs/`. Released in 3.0.96 on 30
    December 2026 and run that day: "The exits".
+5. **Whose word about a bucket counts.** The circle on the device that
+   keeps a bucket and on a device attached to it, the taker that is
+   named, the device that waits while a bucket is shared or taken back,
+   and `sby` with the device ("Whose word about a bucket counts"). A
+   release of its own, after the three. *To try with a build on a test network:* a device the
+   bucket is not shared with says that it keeps the bucket and claims
+   it, and the keeping device, the one that stands by and an attached
+   one go on as they were; the switches of step 3 pass as they did; a
+   bucket is shared with a device and taken back from it while that
+   device and another take it, many times, and every object a tool was
+   told OK for is read back from the one device that has the bucket; an attached device that slept
+   through a switch finds the bucket; the same beside a device of the
+   release before. Designed, not built.
 
 ## What this changes
 
