@@ -243,7 +243,7 @@ func (w *Worker) run(ctx context.Context, t *wire.RepairTask) (done []uint8, err
 				continue
 			}
 			if sd == nil {
-				if err := w.checkDescriptor(info, m.Network.Name, si, dhash, t.Owner); err != nil {
+				if err := w.checkDescriptor(info, m, si, dhash, t.Owner); err != nil {
 					closer()
 					lastErr = err
 					continue
@@ -272,8 +272,9 @@ func (w *Worker) run(ctx context.Context, t *wire.RepairTask) (done []uint8, err
 	// holds the share is done at once.
 	streams := map[uint8]putStream{}
 	failed := map[uint8]string{}
+	most := m.PerServer(int(sd.Descriptor.K), int(sd.Descriptor.N))
 	for _, s := range t.Shares {
-		ps, complete, err := w.beginPut(ctx, s.Server, sd, s.Number, t)
+		ps, complete, err := w.beginPut(ctx, s.Server, sd, s.Number, t, most)
 		switch {
 		case err != nil:
 			failed[s.Number] = s.Server.Short() + ": " + err.Error()
@@ -332,11 +333,17 @@ func (w *Worker) run(ctx context.Context, t *wire.RepairTask) (done []uint8, err
 	return done, nil
 }
 
-func (w *Worker) checkDescriptor(sd *object.SignedDescriptor, network string, si object.StorageIndex, dhash object.Hash, owner identity.Key) error {
+// checkDescriptor holds a holder's descriptor to the task and to the
+// network. A task names an object and says nothing of its encoding, so
+// the worker asks the manifest before it rebuilds anything: repair is
+// for an object under an encoding the network repairs (Repairs), with
+// segments no larger than every writer makes them. What a worker holds
+// in memory for a segment follows from those three numbers.
+func (w *Worker) checkDescriptor(sd *object.SignedDescriptor, m *manifest.Manifest, si object.StorageIndex, dhash object.Hash, owner identity.Key) error {
 	if sd == nil {
 		return errors.New("a holder served a share without a descriptor")
 	}
-	if err := sd.Verify(network); err != nil {
+	if err := sd.Verify(m.Network.Name); err != nil {
 		return err
 	}
 	h, err := sd.Descriptor.Hash()
@@ -345,6 +352,12 @@ func (w *Worker) checkDescriptor(sd *object.SignedDescriptor, network string, si
 	}
 	if h != dhash || sd.Descriptor.StorageIndex != si || sd.Descriptor.Owner != owner {
 		return errors.New("a holder's descriptor is not the task's")
+	}
+	if k, n := int(sd.Descriptor.K), int(sd.Descriptor.N); !m.Repairs(k, n) {
+		return fmt.Errorf("the object is encoded %d-of-%d, which this network does not repair", k, n)
+	}
+	if sd.Descriptor.SegmentSize > object.DefaultSegmentSize {
+		return fmt.Errorf("the object has segments of %d bytes, and this network stores none above %d", sd.Descriptor.SegmentSize, object.DefaultSegmentSize)
 	}
 	return nil
 }
@@ -395,10 +408,12 @@ func (w *Worker) source(ctx context.Context, dev identity.Key, owner identity.Ke
 	return object.Source{Share: int(n), Hashes: hashes, Read: read}, sd, func() {}, nil
 }
 
-// beginPut opens the put of a share on its target, or on this node.
-func (w *Worker) beginPut(ctx context.Context, dev identity.Key, sd *object.SignedDescriptor, n uint8, t *wire.RepairTask) (putStream, bool, error) {
+// beginPut opens the put of a share on its target, or on this node. On
+// this node the worker is the one that holds the share to what
+// placement gives a server (most), as another server does for itself.
+func (w *Worker) beginPut(ctx context.Context, dev identity.Key, sd *object.SignedDescriptor, n uint8, t *wire.RepairTask, most int) (putStream, bool, error) {
 	if dev == w.cfg.Device {
-		p, err := w.cfg.Store.BeginRepair(sd, n)
+		p, err := w.cfg.Store.BeginRepair(sd, n, most)
 		if errors.Is(err, store.ErrAlreadyComplete) {
 			return nil, true, nil
 		}

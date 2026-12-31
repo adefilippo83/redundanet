@@ -23,7 +23,7 @@ func copyShare(t *testing.T, from, to *store.Store, owner identity.Key, si objec
 		t.Fatal(err)
 	}
 	defer sh.Close()
-	p, err := to.BeginRepair(sh.Header.Descriptor, n)
+	p, err := to.BeginRepair(sh.Header.Descriptor, n, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

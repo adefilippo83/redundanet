@@ -296,6 +296,18 @@ that chain.
   (`fitsTaken`), and where that is not enough the bucket is not taken
   (`TestWhatStandsInARootIsBounded`). A new record that stands is
   asked there too.
+- **The root of a device the member revoked says nothing of who keeps
+  a bucket.** `see` in `internal/s3` leaves it out, read or not: its
+  `kps` and `clm` count for nothing, it makes no reading unsure, and no
+  device takes a bucket from it or attaches to it by itself
+  (`candidates`, `keepers`; `ErrKeeperRevoked` says the way, which is
+  `s3 copy --device` at a person's word). Revoked is every certificate
+  of the device, serial 0, by the device's own member (`revokedDevice`
+  in `cmd/redundanet`): a revocation that names a serial changes
+  nothing here. A device's own root is always in its reading. Until a
+  device is revoked its root counts as any of the member's: who may
+  keep a bucket is not a record of its own
+  (`TestTheRootOfARevokedDeviceSaysNothingOfABucket`).
 - **Standing by and taking are the command line's alone**
   (`needS3Switch` in `internal/api`,
   `TestStandingByAndTakingAreTheCommandLines`): no session of the page
@@ -754,6 +766,43 @@ that chain.
   in memory and ends with the release that set it
   (`TestTwoNodesThatGiveUpTheSameShareTogether`,
   `TestANodeGivesUpOneShareAtATime`).
+- **A storage server holds what it is given to the manifest in force.**
+  The rules are the manifest's own and are in one place, `Stores`,
+  `Repairs` and `PerServer` in `internal/manifest`: an owner's device
+  stores under the network's encoding, or under the one a transition
+  retires for as long as the manifest carries it; a repair is for those
+  and for an encoding that asks no more of the network, no more shares
+  and no more bytes for each byte; and a repair leaves a server with no
+  more share numbers of an object than placement gives one when as many
+  listed servers are gone as the encoding survives. A server asks them
+  through its policy (`Encoder` in `internal/shareproto`, in `put`), and
+  the agent's policy is held to that interface in source
+  (`manifestPolicy` in `cmd/redundanet`): a policy that is no `Encoder`
+  is a test's. No object has segments above `object.DefaultSegmentSize`.
+  The store counts the shares it holds whole, and holds the number where
+  a put begins and again where it completes (`BeginRepair`,
+  `Put.Complete`; `TestRepairsThatComeTogetherDoNotBothEnd`), so a share
+  that was begun and left stands in no repair's way. The worker asks the
+  same before it rebuilds anything (`checkDescriptor` in
+  `internal/repair`), and the hub plans within it (`planSome` in
+  `internal/collector`). What a server holds under another encoding is
+  read, checked and deleted as before
+  (`TestAServerHoldsWhatItStoresToTheNetwork`). A new way to store a
+  share goes through it.
+- **What a hub takes an object to be is the servers' word by a
+  majority, never one row's.** `read` in `internal/collector`
+  (`placement.go`) is the one place: the descriptor most of the servers
+  that hold the object report, and under it the k and the n most of them
+  say, a vote a server and none for one whose own rows say two pairs. A
+  row that says another pair, or a share number the pair has no room
+  for, is left out and counted as a conflict, and without a majority
+  the object is not counted as placed
+  (`TestTheServersSayAnObjectsEncoding`). The size of a share is the
+  middle one of each server's largest. `computeReference` in the tests
+  is the same rule written the long way: a change to one is a change to
+  both. An object whose tasks failed waits longer each time and is
+  planned after the others (`retryWait`, `planSome`), and none of this
+  is a new field on the page.
 - **A retention lock only lengthens.** Where a manifest sets
   `network.retention_lock`, every wait a storage server keeps data for is
   the lock's days when those are more, and a weaker lock waits the days of

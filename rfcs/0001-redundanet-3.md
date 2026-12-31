@@ -1312,18 +1312,30 @@ from a meter each member runs.
 **Who may store what.** A `PutShare` arrives on a stream authenticated by a
 device certificate. The server checks, in order: the device chains to an
 active member; the descriptor's signature is valid and its owner is an active
-or leaving member; the share root matches
+or leaving member; the descriptor's k and n are the manifest's encoding, or
+the one its transition retires while the manifest carries the transition, and
+its segments are no larger than the 1 MiB every writer makes them; the share
+root matches
 the descriptor; the owner is under the per-server cap on this server; the
 server holds no share with that number for that owner's object, holds it
 partial and this request resumes it, or holds it complete and answers success
 without moving a byte. A share whose
 descriptor hash differs from the one the server already holds for that owner
-under that storage index is refused. A server holds at most one share number of an object, except
-in a network that lists fewer than n storage servers (see Small networks under
-Health). A device may store shares owned by another member only as a repair
+under that storage index is refused. A device may store shares owned by
+another member only as a repair
 worker, carrying a repair task signed by the scheduling hub that names the
 storage index, the share number and this server, and is unexpired; a server
-refuses any repair write for a storage index it holds a tombstone for. The
+refuses any repair write for a storage index it holds a tombstone for. A
+repair is for an object under an encoding a device may store under, or under
+one that asks no more of the network than its own: no more shares than n and
+no more bytes stored for each byte of the object. And a repair leaves a server
+with no more share numbers of an object than placement gives one server when
+as many of the listed servers are gone as the encoding survives,
+ceil(n / max(S - (n - k), k)) for S listed servers: one wherever the manifest
+lists 2n - k or more, never more than ceil(n / k). The server counts the
+shares of the object it holds whole, whoever stored them, and refuses the one
+that would be one more, when the put begins and again when it completes. An
+owner's own device is held to the cap and to no such number. The
 bytes are always accounted to the owner named in the descriptor, never to the
 uploader.
 
@@ -1725,7 +1737,13 @@ each hub a heartbeat every minute with its version, free space and storage
 state. The hub keeps the grid-wide placement table and computes per-object
 copies against each object's own n, under-placed objects, the objects whose
 encoding differs from the manifest's, usage per member and per server. The
-status page's usage column comes from servers.
+status page's usage column comes from servers. No single server's row decides
+what an object is: its descriptor, and the k and n it is counted by, are the
+ones most of the servers that hold it report, a vote a server. A row that says
+another pair, or a share number that pair has no room for, is left out and the
+object is counted with the conflicts, and where no majority says one pair the
+object is not counted as placed. Where the servers report different sizes for
+an object's shares the hub plans with the middle one.
 
 **Check.** For one object, `HasShares` across servers against n, plus the
 integrity state servers report. In the background every server re-reads its
@@ -1766,7 +1784,12 @@ server accounts the bytes to the owner, and repair writes may exceed the
 owner's budget and the per-server cap, using the reserve, but never a server's
 free-space floor. When no live server has room above its floor, repair waits
 and the status page says that it is waiting for a storage device, which tells
-the community to add disk. The owner is never involved, so a member away for six
+the community to add disk. The hub plans within what a server takes: an
+object under an encoding the network does not repair gets no task, and no
+task gives a server more share numbers of an object than the server would
+keep. An object whose task failed is tried again after ten minutes, twice as
+long after each further failure in six hours and up to three hours, and after
+the objects none of whose tasks failed. The owner is never involved, so a member away for six
 months stays fully placed. If no hub is up, repair pauses and durability is
 unchanged in the short term.
 
@@ -1785,7 +1808,9 @@ have been listed for the lock's days.
 
 **Small networks.** A network with fewer storage servers than n places shares
 on every server and doubles up the remaining share numbers, at most
-ceil(n / S) per server, never on fewer than k distinct servers. `redundanet
+ceil(n / S) per server, never on fewer than k distinct servers, and in a
+repair never more on one server than that server takes (see "Who may store
+what"). `redundanet
 validate` refuses k greater than the number of storage servers and warns when n
 is greater. The collector's target for an object is min(n, servers not dead),
 so a two-member fork is not shown in permanent repair on its first afternoon.
@@ -2055,7 +2080,7 @@ learns who talks to whom and how much.
 | --- | --- | --- | --- |
 | A storage host, curious or malicious | See ciphertext, sizes, owners and timing; delete or corrupt the shares it holds | Read a byte of content, alter a share undetected, forge a share's owner, inflate another member's usage | Per-object keys never leave the owner's devices; hash trees are verified on read; the descriptor is signed by a device certified for the owner |
 | A malicious member | Fill their own quota with garbage, hammer servers with requests, as a storage member register a descriptor of its own under a storage index it saw announced, which costs it budget and holds up nobody's upload (see "Shares keyed by owner and storage index"), volunteer as a repair worker and do repair badly, which the receiving server catches before it marks the share complete | Read, delete or overwrite anyone else's objects; store shares of another member's objects without a signed repair task; store past `quota_headroom` times their budget; exceed their budget without the status page showing it; store under another name | Capabilities are the only access; delete tokens and roots are signed by a device certified for the owner; the per-device rate limit and the social process handle abuse |
-| A compromised hub | See the metadata the collector sees, drop or delay relayed traffic, publish a false status page, hand out wrong address candidates, after which connections fail rather than being misdirected, issue repair tasks that place surplus copies of real objects, at most one share per server and charged to their owners, which the census shows and the surplus rule removes | Admit a member or forge a manifest, revocation or release; read a share; impersonate a device; delete anything, including through a surplus release, which each holder confirms itself; withhold for good a revocation that the member's agent also sends to every storage server and the operator adds to the manifest | Manifests, revocations and releases carry signatures by keys the hub does not hold; revision numbers stop rollback; devices authenticate each other end to end. The hub holds no key but its own |
+| A compromised hub | See the metadata the collector sees, drop or delay relayed traffic, publish a false status page, hand out wrong address candidates, after which connections fail rather than being misdirected, issue repair tasks that place surplus copies of real objects, under an encoding the network repairs, no more share numbers on a server than placement gives one (one where the network lists 2n - k servers or more) and charged to their owners, which the census shows and the surplus rule removes | Admit a member or forge a manifest, revocation or release; read a share; impersonate a device; delete anything, including through a surplus release, which each holder confirms itself; withhold for good a revocation that the member's agent also sends to every storage server and the operator adds to the manifest | Manifests, revocations and releases carry signatures by keys the hub does not hold; revision numbers stop rollback; devices authenticate each other end to end. The hub holds no key but its own |
 | An anonymous poster | Open a join request, which is a public issue anyone with a GitHub account can open, and have the workflow open a pull request for it | Be admitted: nothing takes effect until an operator has read the request, signed and merged | The jobs that run for a stranger's issue hold a read-only token; the job that opens the pull request takes only the manifest from them |
 | A compromised repository account | Change the files on main; stop signed manifests from being published, which only delays changes; hand a first install through the one-line installer a binary of its choosing, since the script checks the archive against the index as served and not the index's signature | Change what any node runs: admit a member, change k-of-n, mark a member leaving; install a binary; read data; impersonate a device | Agents apply only manifests signed by an operator key pinned at join; release keys rotate only through their own chain; branch protection, review and 2FA stay as the first line |
 | A stolen operator key | Sign a manifest: admit a member or a device, change k-of-n or allocations, mark members leaving, replace the operator keys | Install a binary; read data; delete anything inside the grace period, which servers measure on their own clocks | Release keys are separate; deletion waits for the grace on every server, time enough to notice a signed manifest nobody merged; a quorum of operators, where a manifest sets one, takes that many keys ([RFC 0002](0002-maintainer-quorum.md)), and the live network sets none yet: there, recovery is a new network descriptor sent out of band |

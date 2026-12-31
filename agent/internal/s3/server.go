@@ -127,6 +127,11 @@ type ServiceConfig struct {
 	// NoRemote says the agent answers none of the member's other
 	// devices (--no-remote): it then shares no bucket with them.
 	NoRemote bool
+	// Revoked, when set, says the member revoked a device, every
+	// certificate of it. The root of such a device says nothing of who
+	// keeps a bucket, and the device is none a bucket is attached to by
+	// itself.
+	Revoked func(device identity.Key) bool
 	// Seats, when set, is the book of the seats this device lends (RFC
 	// 0005). Without it no seat is answered for a bucket.
 	Seats Seats
@@ -336,7 +341,7 @@ func (s *Service) gateway() (*Gateway, error) {
 		DataDir: s.cfg.DataDir, History: s.days, Budget: s.cfg.Budget, Log: s.cfg.Log, Now: s.cfg.Now,
 		Pages:    s.cfg.Pages != nil && s.cfg.Pages(),
 		Attached: s.keeperOf, AttachedList: s.attachedList, Removing: s.removing, Awaited: s.awaits,
-		Carried: s.carried, Adopt: s.adopt, Took: s.took, Left: s.left, Stand: s.stand, Dropped: s.dropped,
+		Carried: s.carried, Adopt: s.adopt, Took: s.took, Left: s.left, Stand: s.stand, Dropped: s.dropped, Revoked: s.cfg.Revoked,
 		SeatEnded: s.cfg.SeatEnded, InFlight: &s.inFlight}
 	if s.cfg.Tune != nil {
 		s.cfg.Tune(&cfg)

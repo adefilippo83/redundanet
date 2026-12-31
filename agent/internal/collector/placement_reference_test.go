@@ -141,21 +141,84 @@ func (p *placement) computeReference(now time.Time, alive map[identity.Key]bool,
 				best, bestN = h, n
 			}
 		}
-		o := Object{StorageIndex: si, Hash: best, Holders: map[identity.Key][]uint8{}, Conflict: len(votes) > 1}
-		distinct := map[uint8]bool{}
-		total := 0
+		o := Object{StorageIndex: si, Owner: key.Owner, Hash: best, Holders: map[identity.Key][]uint8{}, Conflict: len(votes) > 1}
+		// The k and the n: what most servers say, one vote a server, and
+		// none for a server that says two. Written here the long way,
+		// for every object, with no path for the ones whose rows agree.
+		says := map[identity.Key]map[encoded]bool{}
+		tally := map[encoded]int{}
 		for _, r := range rs {
 			if r.dhash != best {
 				continue
 			}
-			o.Owner, o.K, o.N = r.owner, r.k, r.nn
-			if r.size > o.Size {
-				o.Size = r.size
+			if says[r.device] == nil {
+				says[r.device] = map[encoded]bool{}
 			}
+			says[r.device][encoded{r.k, r.nn}] = true
+			tally[encoded{r.k, r.nn}] += 0
+		}
+		for _, pairs := range says {
+			if len(pairs) == 1 {
+				for p := range pairs {
+					tally[p]++
+				}
+			}
+		}
+		var pairs []encoded
+		for p := range tally {
+			pairs = append(pairs, p)
+		}
+		kind := func(p encoded) int {
+			switch {
+			case p.k == enc.K && p.n == enc.N:
+				return 0
+			case conv != nil && p.k == conv.From.K && p.n == conv.From.N:
+				return 1
+			case p.k >= 1 && p.n > p.k && p.n <= 255:
+				return 2
+			}
+			return 3
+		}
+		sort.Slice(pairs, func(i, j int) bool {
+			p, q := pairs[i], pairs[j]
+			switch {
+			case tally[p] != tally[q]:
+				return tally[p] > tally[q]
+			case kind(p) != kind(q):
+				return kind(p) < kind(q)
+			case p.n != q.n:
+				return p.n > q.n
+			}
+			return p.k < q.k
+		})
+		o.K, o.N = pairs[0].k, pairs[0].n
+		sure := 2*tally[pairs[0]] > len(says)
+		distinct := map[uint8]bool{}
+		total := 0
+		largest := map[identity.Key]int64{}
+		for _, r := range rs {
+			if r.dhash != best {
+				continue
+			}
+			if r.k != o.K || r.nn != o.N || int(r.n) >= o.N {
+				o.Conflict = true
+				continue
+			}
+			largest[r.device] = max(largest[r.device], r.size)
 			o.Holders[r.device] = append(o.Holders[r.device], r.n)
 			distinct[r.n] = true
 			total++
 			g.Bytes += r.size
+		}
+		// The size of a share: the middle one of each server's largest,
+		// the lower of two.
+		var sizes []int64
+		for _, s := range largest {
+			sizes = append(sizes, s)
+		}
+		sort.Slice(sizes, func(i, j int) bool { return sizes[i] < sizes[j] })
+		if len(sizes) > 0 {
+			o.Size = sizes[(len(sizes)-1)/2]
 		}
 		for n := range distinct {
 			o.Shares = append(o.Shares, n)
@@ -187,7 +250,7 @@ func (p *placement) computeReference(now time.Time, alive map[identity.Key]bool,
 		o.Tombstoned = 2*len(reporting) > len(concerned)
 		o.Spread = len(o.Holders)
 		o.Target = min(o.N, servers)
-		o.Placed = len(o.Shares) == o.N && o.Spread >= o.Target
+		o.Placed = sure && len(o.Shares) == o.N && o.Spread >= o.Target
 		o.Readable = len(o.Shares) >= o.K
 		if total > o.N {
 			o.Surplus = total - o.N

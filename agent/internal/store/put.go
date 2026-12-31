@@ -25,6 +25,7 @@ type Put struct {
 	hdrLen   int
 	f        *os.File
 	received int // segments on disk
+	most     int // of a repair: the share numbers of the object this store is to hold, 0 for no bound
 }
 
 // Resume is the segment the sender should continue from.
@@ -39,14 +40,25 @@ func (p *Put) Segments() int { return p.geom.Segments() }
 // nothing needs moving. An upload from the owner clears a tombstone the
 // owner issued.
 func (s *Store) BeginPut(sd *object.SignedDescriptor, n uint8) (*Put, error) {
-	return s.beginPut(sd, n, false)
+	return s.beginPut(sd, n, false, 0)
 }
 
 // BeginRepair is BeginPut for a repair worker that is not the owner: a
 // tombstone is never cleared, the write is refused instead, so a deleted
 // object never comes back through repair.
-func (s *Store) BeginRepair(sd *object.SignedDescriptor, n uint8) (*Put, error) {
-	return s.beginPut(sd, n, true)
+//
+// most is the share numbers of the object this store holds at most once
+// the share is here, whoever stored the others: what placement gives
+// one server (manifest.PerServer). A share that would be one more is
+// refused with ErrPerServer, here and again where it is completed
+// (Put.Complete), so that of repairs that come together no more end
+// than the bound says; one that is here already is answered as before.
+// What counts is the shares the store holds whole: one that was begun
+// and left, by an owner's device that went to sleep or a worker that
+// stopped, stands in no repair's way for the days it is kept. Below 1
+// there is no bound: a caller that knows no manifest, which is a test.
+func (s *Store) BeginRepair(sd *object.SignedDescriptor, n uint8, most int) (*Put, error) {
+	return s.beginPut(sd, n, true, most)
 }
 
 // The object is the owner's under the storage index: what another member
@@ -54,7 +66,7 @@ func (s *Store) BeginRepair(sd *object.SignedDescriptor, n uint8) (*Put, error) 
 // reads nor touches. Until AcceptSecondOwners, a put under an index another
 // member already uses is refused with ErrDescriptor, as it was when a
 // server kept one descriptor per index.
-func (s *Store) beginPut(sd *object.SignedDescriptor, n uint8, repair bool) (*Put, error) {
+func (s *Store) beginPut(sd *object.SignedDescriptor, n uint8, repair bool, most int) (*Put, error) {
 	if err := s.Available(); err != nil {
 		return nil, err
 	}
@@ -92,6 +104,9 @@ func (s *Store) beginPut(sd *object.SignedDescriptor, n uint8, repair bool) (*Pu
 				return nil, ErrAlreadyComplete
 			}
 		}
+		if most > 0 && len(pres.Complete) >= most {
+			return nil, ErrPerServer
+		}
 	}
 	place := -1
 	if pres != nil {
@@ -124,7 +139,7 @@ func (s *Store) beginPut(sd *object.SignedDescriptor, n uint8, repair bool) (*Pu
 	}
 	geom := d.Geometry()
 	path := s.sharePath(owner, si, n, place)
-	p := &Put{s: s, sd: sd, si: si, owner: owner, n: n, geom: geom}
+	p := &Put{s: s, sd: sd, si: si, owner: owner, n: n, geom: geom, most: most}
 	if received, ok := pres.partial(n); ok {
 		// Resume: the header is on disk; trust the index's count.
 		f, err := os.OpenFile(path, os.O_RDWR, 0o644)
@@ -230,6 +245,23 @@ func (p *Put) Complete() error {
 	}
 	if err := p.f.Sync(); err != nil {
 		return err
+	}
+	if p.most > 0 {
+		// The bound is held where the share becomes one the store
+		// holds: of repairs that began together, each for another
+		// number, as many end here as the bound says. What was begun
+		// and left does not count, so it stands in no repair's way.
+		p.s.begin.Lock()
+		defer p.s.begin.Unlock()
+		var held int
+		if err := p.s.db.QueryRow(`SELECT COUNT(*) FROM shares WHERE owner = ? AND si = ? AND state = 'complete' AND n <> ?`, p.owner[:], p.si[:], p.n).Scan(&held); err != nil {
+			return err
+		}
+		if held >= p.most {
+			_ = p.f.Close()
+			_ = p.s.Remove(p.owner, p.si, p.n, "the store holds as many share numbers of the object as placement gives one server")
+			return ErrPerServer
+		}
 	}
 	tx, err := p.s.db.Begin()
 	if err != nil {

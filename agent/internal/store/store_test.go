@@ -256,7 +256,7 @@ func TestTombstones(t *testing.T) {
 	if err := s.Tombstone(si, o.member, dh, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BeginRepair(ob.sd, 2); !errors.Is(err, ErrTombstoned) {
+	if _, err := s.BeginRepair(ob.sd, 2, 0); !errors.Is(err, ErrTombstoned) {
 		t.Fatalf("repair of a tombstoned object: %v", err)
 	}
 }
@@ -486,7 +486,7 @@ func TestDeleteTokensAndTheWindow(t *testing.T) {
 	if err := s.Undelete(si, o.member); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("undelete after the purge: %v", err)
 	}
-	if _, err := s.BeginRepair(ob.sd, 0); !errors.Is(err, ErrTombstoned) {
+	if _, err := s.BeginRepair(ob.sd, 0, 0); !errors.Is(err, ErrTombstoned) {
 		t.Fatalf("repair after the purge: %v", err)
 	}
 	putAll(t, s, ob, 0)
