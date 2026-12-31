@@ -50,15 +50,28 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			}
 		}
 	}
-	if len(numbers) < int(p.K) {
-		err := fmt.Errorf("%w: %d of %d shares on %d of %d servers", ErrNotReadable, len(numbers), p.K, hl.Answered, hl.Asked)
+	// short is the answer for an object that fewer than k share numbers
+	// were found of, with what the question to the servers says about
+	// asking again.
+	short := func(k uint8) error {
+		err := fmt.Errorf("%w: %d of %d shares on %d of %d servers", ErrNotReadable, len(numbers), k, hl.Answered, hl.Asked)
 		if pres.Lost > 0 {
 			err = fmt.Errorf("%w: %w", err, ErrUnreachable)
 		}
 		if pres.Asked > pres.Answered+pres.Lost {
 			err = fmt.Errorf("%w: %w", err, ErrOutOfReach)
 		}
-		return nil, hl, nil, err
+		return err
+	}
+	// How many shares an object is read from, its descriptor says and
+	// nothing else does. The network's number is the object's own only
+	// while the encoding is the one it was stored under: after a change
+	// to a larger k, an object under the earlier encoding that is short
+	// of one share was given up here though it reads. So an object is
+	// given up before its descriptor only when no share of it was found,
+	// and is held to its own k once the descriptor is here.
+	if len(numbers) == 0 {
+		return nil, hl, nil, short(p.K)
 	}
 	var all []uint8
 	for s := range numbers {
@@ -186,6 +199,16 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 			}
 		}
 	}
+	if desc == nil && len(all) < int(p.K) {
+		// Without the descriptor the network's number is all there is to
+		// go by, as before.
+		release()
+		return nil, hl, nil, short(p.K)
+	}
+	if desc != nil && len(all) < int(desc.K) {
+		release()
+		return nil, hl, nil, short(desc.K)
+	}
 	if desc == nil {
 		release()
 		// The servers said what they hold and the way to one of them
@@ -197,6 +220,10 @@ func (e *Native) locate(ctx context.Context, rc object.ReadCap, whole bool) (*ob
 		}
 		return nil, hl, nil, errNoDescriptor
 	}
+	// The health was counted by the network's encoding, for want of the
+	// object's: it is the object's own from here.
+	hl.K, hl.N = int(desc.K), int(desc.N)
+	hl.Readable, hl.Placed = len(hl.Shares) >= hl.K, len(hl.Shares) >= hl.N
 	var sources []shareproto.Source
 	var lost []error
 	for i, s := range all {
