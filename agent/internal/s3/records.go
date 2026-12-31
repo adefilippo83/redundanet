@@ -62,7 +62,38 @@ const (
 	flagReadOnly
 	flagEvery
 	flagIssuer
+	// flagWaits, on a lnd of a device or of every device: the one it
+	// names is counted and takes nothing (RFC 0007, "Whose word about a
+	// bucket counts"). A bucket is being shared with it, or was taken
+	// back from it and it is not read yet that it claims nothing.
+	flagWaits
+	// flagCircle, on a lnd that names nobody, beside the kps of the
+	// bucket: the bucket is held to its circle, which is in force when
+	// Part is 1 and is not yet when it is 0 (mark). An agent from before
+	// the rule does not read a lnd with a flag it does not know, and a
+	// device that does not read a lending takes no bucket: so it takes
+	// none from a root that carries this. On a clm: the claim is of a
+	// device that knows the rule, and where the rule is in force no
+	// other claim counts (counted, in switch.go).
+	flagCircle
 )
+
+// mark is the record that says a bucket is held to its circle: in force
+// or, until a reading after it showed nobody ahead, not yet.
+func mark(bucket string, inForce bool) record {
+	rec := record{Op: opLent, Bucket: bucket, Flags: flagCircle}
+	if inForce {
+		rec.Part = 1
+	}
+	return rec
+}
+
+// isMark says a record is that one, and no lending. It has the one
+// form: a record with the flag that says more is no mark, and is a
+// lending this version does not read (adopt).
+func isMark(rec *record) bool {
+	return rec.Op == opLent && rec.Flags == flagCircle && rec.Key == "" && rec.Entry == nil && (rec.Part == 0 || rec.Part == 1)
+}
 
 // What stands in the tail (RFC 0007, "The switch"): who keeps a bucket
 // that has a number, who claims it, who stands by for it and with which

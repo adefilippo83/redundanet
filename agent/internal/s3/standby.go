@@ -127,15 +127,46 @@ func (s *Service) mayKeep(k identity.Key) bool {
 func (s *Service) carried(bucket string) []record {
 	var out []record
 	s.smu.Lock()
+	// The devices it is shared with, and then the ones that wait: a
+	// bucket is being shared with them, or was taken back from them and
+	// it is not read yet that they claim nothing (counted.go).
+	shared := map[string]bool{}
+	every := false
 	if w := s.shr.Shared[bucket]; w != nil {
-		if w.All {
+		if every = w.All; every {
 			out = append(out, record{Op: opLent, Bucket: bucket, Flags: flagEvery})
 		}
 		devices := append([]string(nil), w.Devices...)
 		sort.Strings(devices)
 		for _, d := range devices {
+			shared[d] = true
 			out = append(out, record{Op: opLent, Bucket: bucket, Key: d})
 		}
+	}
+	var waiting []string
+	all := false
+	for _, u := range []*unsharedFrom{s.uns[bucket], s.arr[bucket]} {
+		if u == nil {
+			continue
+		}
+		all = all || u.All
+		for _, d := range u.Devices {
+			if !shared[d] {
+				shared[d] = true
+				waiting = append(waiting, d)
+			}
+		}
+	}
+	if all && !every {
+		out = append(out, record{Op: opLent, Bucket: bucket, Flags: flagEvery | flagWaits})
+	}
+	sort.Strings(waiting)
+	for _, d := range waiting {
+		if every {
+			// Shared with every device, and so with this one.
+			break
+		}
+		out = append(out, record{Op: opLent, Bucket: bucket, Key: d, Flags: flagWaits})
 	}
 	s.smu.Unlock()
 	if s.cfg.Seats != nil {
@@ -160,10 +191,14 @@ func (s *Service) carried(bucket string) []record {
 func (s *Service) adopt(bucket string, from identity.Key, recs []record) error {
 	var issued []Carried
 	w, self := &sharedWith{}, s.cfg.Device.String()
+	// The devices that wait in that root wait here too: counted, and
+	// taking nothing, until this device has read that they claim
+	// nothing (settle).
+	waits := &unsharedFrom{}
 	for i := range recs {
 		rec := &recs[i]
 		switch {
-		case rec.Flags&^(flagIssuer|flagReadOnly|flagEvery) != 0:
+		case rec.Flags&^(flagIssuer|flagReadOnly|flagEvery|flagWaits) != 0, rec.Flags&flagIssuer != 0 && rec.Flags&flagWaits != 0:
 			return errors.New("the root of the device that kept the bucket says whom it is lent to in a form this version does not read")
 		case rec.Flags&flagIssuer != 0:
 			c, err := carriedOf(rec)
@@ -172,13 +207,23 @@ func (s *Service) adopt(bucket string, from identity.Key, recs []record) error {
 			}
 			issued = append(issued, c)
 		case rec.Flags&flagEvery != 0:
-			w.All = true
+			if rec.Flags&flagWaits != 0 {
+				waits.All = true
+			} else {
+				w.All = true
+			}
 		default:
 			k, err := identity.ParseKey(rec.Key)
 			if err != nil || k.IsZero() {
 				return errors.New("the root of the device that kept the bucket names a device it is shared with that is none")
 			}
-			if rec.Key != self && !w.with(k) {
+			switch {
+			case rec.Key == self:
+			case rec.Flags&flagWaits != 0:
+				if !waits.with(k) {
+					waits.Devices = append(waits.Devices, rec.Key)
+				}
+			case !w.with(k):
 				w.Devices = append(w.Devices, rec.Key)
 			}
 		}
@@ -201,6 +246,33 @@ func (s *Service) adopt(bucket string, from identity.Key, recs []record) error {
 	}
 	s.smu.Lock()
 	defer s.smu.Unlock()
+	// The ones that wait first: a device is on one of the two lists at
+	// every moment.
+	var still []string
+	for _, d := range waits.Devices {
+		if k, err := identity.ParseKey(d); err == nil && !w.with(k) {
+			still = append(still, d)
+		}
+	}
+	sort.Strings(still)
+	waits.Devices = still
+	if waits.All = waits.All && !w.All; waits.All {
+		waits.Devices = nil
+	}
+	if w.All {
+		waits.Devices = nil
+	}
+	if waits.All || len(waits.Devices) > 0 {
+		if s.unsErr != "" {
+			return errors.New(s.unsErr)
+		}
+		uns := cloneUnsharing(s.uns)
+		uns[bucket] = waits
+		if err := s.setUnsharing(uns); err != nil {
+			return err
+		}
+		s.unsSeq[bucket]++
+	}
 	sh := s.shr.clone()
 	sh.Shared[bucket] = w
 	if err := s.setSharing(sh); err != nil {
@@ -447,7 +519,9 @@ func (s *Service) Standby(ctx context.Context, bucket string, on bool, after tim
 	}
 	s.fmu.Lock()
 	f := s.followOf(bucket)
-	f.silent, f.unheard, f.told = time.Time{}, false, false
+	// And a look that found the bucket with no device put off no look
+	// of this standing by: the device that keeps it has just answered.
+	f.silent, f.wait, f.unheard, f.told = time.Time{}, time.Time{}, false, false
 	s.fmu.Unlock()
 	s.log.Info("this device stands by for a bucket another device of the member keeps", "peer", a.device.Short(), "number", n, "after_s", out.After)
 	return out, nil
@@ -675,6 +749,7 @@ func (s *Service) look(ctx context.Context, g *Gateway) {
 	var stands map[string]int
 	if !s.seat() {
 		g.tick(ctx)
+		s.settle(ctx, g)
 		stands = g.standsFor()
 		for _, bucket := range sortedNames(stands) {
 			// A wait under a second is the device's own, not the root's.
@@ -781,8 +856,11 @@ func (s *Service) standRound(ctx context.Context, g *Gateway, bucket string, aft
 		// that is cut off.
 		return
 	}
+	// By the device the bucket is attached to, and the devices its root
+	// names: what any other root says of the bucket counts for nothing.
 	self := s.cfg.Device
-	to, kn, given, ok := see.keeper(bucket, self)
+	of := see.circle(bucket, a.device)
+	to, kn, given, ok := see.keeper(bucket, self, of)
 	if ok && !given && to != a.device {
 		if err := s.attachTo(bucket, to); err == nil {
 			s.log.Info("the bucket this device stands by for is kept by another device now: the attachment moved", "from", a.device.Short(), "peer", to.Short(), "number", kn)
@@ -799,13 +877,29 @@ func (s *Service) standRound(ctx context.Context, g *Gateway, bucket string, aft
 		s.fmu.Unlock()
 		return
 	}
+	if ok && !see.names(bucket, to, self) {
+		// The root of the device that keeps the bucket does not say
+		// that it is shared with this device: it is not this device's
+		// to take, and no claim is written (ErrNotNamed). The roots are
+		// read again after a few looks: the device that keeps the
+		// bucket may be back, and share it with this one.
+		s.fmu.Lock()
+		told := f.told
+		f.told = true
+		f.wait = now.Add(3 * s.swt.Every)
+		s.fmu.Unlock()
+		if !told {
+			s.log.Warn("the device that keeps a bucket this device stands by for gives no answer, and its root does not say that the bucket is shared with this device: this device does not take it. Share the bucket with this device on the one that keeps it, or take it over with redundanet s3 copy", "peer", to.Short())
+		}
+		return
+	}
 	need := after
-	if top, _ := see.most(bucket, self); ok && top > kn {
+	if top, _ := see.most(bucket, self, of); ok && top > kn {
 		// Another device claims it: that one is given its time. A claim
 		// whose device went away with it is passed by a later number.
 		need += s.swt.Each
 	}
-	for _, d := range see.standers(bucket) {
+	for _, d := range see.standers(bucket, of) {
 		if d == self {
 			break
 		}
@@ -949,10 +1043,14 @@ func (s *Service) followIn(ctx context.Context, g *Gateway, stands map[string]in
 					return
 				}
 			}
-			if k, kn, given, ok := see.keeper(name, s.cfg.Device); ok && !given {
+			// By the device the bucket is attached to and the devices
+			// its root names, and from there by each device the bucket
+			// went to: a root of another device moves no attachment.
+			of := see.circle(name, a.device)
+			if k, kn, given, ok := see.keeper(name, s.cfg.Device, of); ok && !given {
 				to, top = k, kn
 			}
-			_, switches = see.most(name, s.cfg.Device)
+			_, switches = see.most(name, s.cfg.Device, of)
 		}
 		if to.IsZero() || to == a.device {
 			// Nobody else keeps it that this device can tell: it stays

@@ -94,6 +94,10 @@ func (n *shareNet) stood(key identity.Key) string {
 	return strings.Join(out, "|")
 }
 
+// markInForce is how stood prints the mark of the bucket "kept" once
+// the rule is in force for it.
+const markInForce = "lnd kept 1 f128"
+
 // of is the bucket's line in a device's status of the switch.
 func (d *sharer) of(bucket string) SwitchStatus {
 	d.t.Helper()
@@ -168,10 +172,10 @@ func TestABucketHasANumberOnceADeviceStandsBy(t *testing.T) {
 	if err != nil || !st.On || st.Number != 1 || st.After != 90 || st.Device != own.String() || st.Warning != "" {
 		t.Fatalf("standby: %+v %v", st, err)
 	}
-	if got := n.stood(own); got != fmt.Sprintf("kps kept 1|lnd kept 0 f%d", flagEvery) {
+	if got := n.stood(own); got != fmt.Sprintf("kps kept 1|%s|lnd kept 0 f%d", markInForce, flagEvery) {
 		t.Fatalf("the keeping device's root says: %s", got)
 	}
-	if got := n.stood(a.key); got != "sby kept 90" {
+	if got := n.stood(a.key); got != "sby kept 90 "+own.Short() {
 		t.Fatalf("the root of the device that stands by says: %s", got)
 	}
 	if s := k.of("kept"); !s.Keeps || s.Number != 1 || s.Given || s.StandsBy {
@@ -211,7 +215,7 @@ func TestABucketHasANumberOnceADeviceStandsBy(t *testing.T) {
 	if _, err := k.s.Share(ctx, "kept", []identity.Key{a.key, deviceKey(9)}); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.stood(own); got != "kps kept 1|lnd kept 0 "+a.key.Short()+"|lnd kept 0 "+deviceKey(9).Short() {
+	if got := n.stood(own); got != "kps kept 1|"+markInForce+"|lnd kept 0 "+a.key.Short()+"|lnd kept 0 "+deviceKey(9).Short() {
 		t.Fatalf("after the sharing changed, the keeping device's root says: %s", got)
 	}
 
@@ -284,7 +288,7 @@ func TestADeviceThatStandsByTakesTheBucket(t *testing.T) {
 	}
 	// The lending was made before the bucket had a number: the root
 	// says it once it has one.
-	if got := n.stood(own); got != fmt.Sprintf("kps kept 1|lnd kept 0 f%d|lnd kept 0 f%d %s", flagEvery, flagIssuer, is.Key().Short()) {
+	if got := n.stood(own); got != fmt.Sprintf("kps kept 1|%s|lnd kept 0 f%d|lnd kept 0 f%d %s", markInForce, flagEvery, flagIssuer, is.Key().Short()) {
 		t.Fatalf("the keeping device's root says: %s", got)
 	}
 	// A lending made afterwards is in the root when the command that
@@ -348,7 +352,7 @@ func TestADeviceThatStandsByTakesTheBucket(t *testing.T) {
 	// it is shared with and lent to; its claim and its standing by are
 	// over.
 	soon(t, "the root of the device that took the bucket", func() bool {
-		return n.stood(a.key) == fmt.Sprintf("kps kept 2|lnd kept 0 f%d|lnd kept 0 f%d %s", flagEvery, flagIssuer, is.Key().Short())
+		return n.stood(a.key) == fmt.Sprintf("kps kept 2|%s|lnd kept 0 f%d|lnd kept 0 f%d %s", markInForce, flagEvery, flagIssuer, is.Key().Short())
 	}, func() string { return n.stood(a.key) })
 	// The lending came with it, under its name, and the list of the
 	// shared buckets says the bucket is its own.
@@ -381,7 +385,7 @@ func TestADeviceThatStandsByTakesTheBucket(t *testing.T) {
 	k.up()
 	k.book.SetBuckets(k.s)
 	soon(t, "the first device is attached to the one that took the bucket", func() bool { return !k.owns("kept") && k.keptBy("kept") == a.key }, func() string { return n.stood(own) })
-	soon(t, "the root of the device that gave the bucket up says that it stands by, and nothing else", func() bool { return n.stood(own) == "sby kept 3600" }, func() string { return n.stood(own) })
+	soon(t, "the root of the device that gave the bucket up says that it stands by, and nothing else", func() bool { return n.stood(own) == "sby kept 3600 "+a.key.Short() }, func() string { return n.stood(own) })
 	if s := k.of("kept"); !s.StandsBy || s.After != 3600 || s.Keeps || s.Given || s.Number != 0 {
 		t.Fatalf("the status of the device that gave the bucket up: %+v", s)
 	}
@@ -579,7 +583,7 @@ func TestTwoDevicesThatClaimTogether(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !s.notBelow("kept", 2, d.key) {
+		if !s.notBelow("kept", 2, d.key, counted{}) {
 			t.Fatalf("%s read no claim of the other", d.key.Short())
 		}
 	}
@@ -590,7 +594,7 @@ func TestTwoDevicesThatClaimTogether(t *testing.T) {
 	if !errors.Is(err, ErrOutrun) || a.owns("kept") {
 		t.Fatalf("a device that read another's claim at its number: %v", err)
 	}
-	if got := n.stood(a.key); got != "sby kept 3600" {
+	if got := n.stood(a.key); got != "sby kept 3600 "+own.Short() {
 		t.Fatalf("the root of the device that gave way says: %s", got)
 	}
 	// The other's claim stood while its agent was stopped: it is decided
@@ -737,8 +741,25 @@ func TestTheRecordsOfASwitchArePinned(t *testing.T) {
 	if got := strings.Join([]string{opKeeps, opClaims, opStands, opLent, opWaited, opGiven, askWho, askNumber}, " "); got != "kps clm sby lnd wtd gvn who num" {
 		t.Fatalf("the names: %s", got)
 	}
-	if flagGiven != 4 || flagReadOnly != 8 || flagEvery != 16 || flagIssuer != 32 {
-		t.Fatalf("the flags: %d %d %d %d", flagGiven, flagReadOnly, flagEvery, flagIssuer)
+	if flagGiven != 4 || flagReadOnly != 8 || flagEvery != 16 || flagIssuer != 32 || flagWaits != 64 || flagCircle != 128 {
+		t.Fatalf("the flags: %d %d %d %d %d %d", flagGiven, flagReadOnly, flagEvery, flagIssuer, flagWaits, flagCircle)
+	}
+	// The mark of a bucket that is held to its circle is a lending that
+	// names nobody. An agent from before the rule reads a lending with
+	// the flags of an issuer, of one that only reads and of every
+	// device, and takes no bucket whose root has a lending with
+	// another: that is what keeps it from a bucket with the mark, in
+	// force or not yet, so the mark's flag is none of those.
+	m, not := mark("kept", true), mark("kept", false)
+	if m.Op != "lnd" || m.Bucket != "kept" || m.Key != "" || m.Part != 1 || m.Flags != 128 || m.At != 0 || m.Entry != nil || not.Part != 0 || not.Flags != 128 {
+		t.Fatalf("the mark: %+v %+v", m, not)
+	}
+	if flagCircle&(flagIssuer|flagReadOnly|flagEvery) != 0 || !isMark(&m) || !isMark(&not) || isMark(&rec) || isMark(&record{Op: opClaims, Bucket: "kept", Flags: flagCircle}) {
+		t.Fatal("the mark is read as a lending an agent from before takes, or a lending as the mark")
+	}
+	// And a claim as a device that knows the rule writes it.
+	if c := claimOf("kept", 3); c.Op != "clm" || c.Part != 3 || c.Flags != 128 || c.Key != "" {
+		t.Fatalf("the claim: %+v", c)
 	}
 	var stand []string
 	for _, op := range []string{opPut, opDelete, opMake, opRemove, opPoint, opUpload, opPart, opAbort, opGiven, opKeeps, opClaims, opStands, opLent, opWaited} {
@@ -2170,6 +2191,25 @@ func TestWhatStandsInARootIsBounded(t *testing.T) {
 	if got := string(k.get("kept", "one")); got != "one" {
 		t.Fatalf("the bucket reads %q", got)
 	}
+	// Taken back from the devices it is shared with, each record says
+	// that its device waits, which is a little longer: that has half as
+	// much room again, and a full root has none for more devices that
+	// wait. (A few of them: how long a note is depends a little on the
+	// keys in it, and the root was full by a few bytes.)
+	if !k.g.fitsWaiting("kept", nil, true) {
+		t.Fatal("a bucket of a full root cannot be taken back from the devices it is shared with")
+	}
+	var more []record
+	for range 4 {
+		one, err := identity.NewDeviceKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		more = append(more, record{Op: opLent, Bucket: "kept", Key: one.ID().String(), Flags: flagWaits})
+	}
+	if k.g.fitsWaiting("kept", nil, false, more...) {
+		t.Fatal("a full root has room for more devices that wait")
+	}
 	// Shared with fewer, there is room again.
 	if _, err := k.s.Unshare("kept", with[:8]); err != nil {
 		t.Fatal(err)
@@ -2254,7 +2294,7 @@ func TestADeviceThatLetABucketGoStandsByForIt(t *testing.T) {
 	if took, err := a.s.Take(ctx, "kept"); err != nil || took.Number != 2 || took.Warning != "" {
 		t.Fatalf("take: %+v %v", took, err)
 	}
-	if got := n.stood(a.key); got != "kps kept 2|wtd kept 90|"+lent {
+	if got := n.stood(a.key); got != "kps kept 2|wtd kept 90|"+markInForce+"|"+lent {
 		t.Fatalf("the root of the device that took the bucket says: %s", got)
 	}
 	// Until the first device has let the bucket go, a person who asks it
@@ -2268,7 +2308,7 @@ func TestADeviceThatLetABucketGoStandsByForIt(t *testing.T) {
 	// It lets it go, and the one root says both: the bucket is here no
 	// longer, and this device stands by for it with the other's wait.
 	letsGo(k, a)
-	if got := n.stood(own); got != "sby kept 90" {
+	if got := n.stood(own); got != "sby kept 90 "+a.key.Short() {
 		t.Fatalf("the root of the device that let the bucket go says: %s", got)
 	}
 	if s := k.of("kept"); !s.StandsBy || s.After != 90 || s.Keeps || s.Given {
@@ -2284,18 +2324,18 @@ func TestADeviceThatLetABucketGoStandsByForIt(t *testing.T) {
 	if back, err := k.s.Take(ctx, "kept"); err != nil || back.Number != 3 {
 		t.Fatalf("taking the bucket back: %+v %v", back, err)
 	}
-	if got := n.stood(own); got != "kps kept 3|wtd kept 90|"+lent {
+	if got := n.stood(own); got != "kps kept 3|wtd kept 90|"+markInForce+"|"+lent {
 		t.Fatalf("the root of the device that took the bucket back says: %s", got)
 	}
 	k.end()
 	k.up()
 	k.s.look(ctx, k.g)
 	k.put("kept", "two", []byte("two"))
-	if got := n.stood(own); got != "kps kept 3|wtd kept 90|"+lent {
+	if got := n.stood(own); got != "kps kept 3|wtd kept 90|"+markInForce+"|"+lent {
 		t.Fatalf("after a start, the root of the device that keeps the bucket says: %s", got)
 	}
 	letsGo(a, k)
-	if got := n.stood(a.key); got != "sby kept 90" {
+	if got := n.stood(a.key); got != "sby kept 90 "+own.Short() {
 		t.Fatalf("the root of the second device, which let the bucket go in its turn, says: %s", got)
 	}
 
@@ -2305,14 +2345,14 @@ func TestADeviceThatLetABucketGoStandsByForIt(t *testing.T) {
 	if took, err := c.s.Take(ctx, "kept"); err != nil || took.Number != 4 {
 		t.Fatalf("a take by a device that did not stand by: %+v %v", took, err)
 	}
-	if got := n.stood(c.key); got != "kps kept 4|"+lent {
+	if got := n.stood(c.key); got != "kps kept 4|"+markInForce+"|"+lent {
 		t.Fatalf("the root of a device that took the bucket by hand says: %s", got)
 	}
 	if r := k.do("PUT", "/kept/late", nil, nil, []byte("late")); r.Status != 503 {
 		t.Fatalf("a change on the device the bucket was taken from: %d %s", r.Status, r.Body)
 	}
 	letsGo(k, c)
-	if got := n.stood(own); got != "sby kept 3600" {
+	if got := n.stood(own); got != "sby kept 3600 "+c.key.Short() {
 		t.Fatalf("the root of a device whose bucket was taken by hand says: %s", got)
 	}
 	// The second device stands by still, and follows the bucket.
@@ -2320,9 +2360,11 @@ func TestADeviceThatLetABucketGoStandsByForIt(t *testing.T) {
 		a.s.look(ctx, a.g)
 		return a.keptBy("kept") == c.key
 	}, func() string { return a.keptBy("kept").Short() })
-	if got := n.stood(a.key); got != "sby kept 90" {
-		t.Fatalf("the root of the second device says: %s", got)
-	}
+	// Its root says where it stands by now, once it has looked again.
+	soon(t, "the root of the second device says which device it stands by for", func() bool {
+		a.s.look(ctx, a.g)
+		return n.stood(a.key) == "sby kept 90 "+c.key.Short()
+	}, func() string { return n.stood(a.key) })
 	if s := c.of("kept"); len(s.Standbys) != 2 {
 		c.put("kept", "three", []byte("three"))
 		if s = c.of("kept"); len(s.Standbys) != 2 {
@@ -2395,7 +2437,7 @@ func TestADeviceTakesABucketBackOnlyFromOneItHeard(t *testing.T) {
 	n.set(a.key, true, false)
 	soon(t, "the device that stands by takes the bucket", func() bool { s := a.of("kept"); return s.Keeps && s.Number == 2 }, func() string { return n.stood(a.key) })
 	soon(t, "the first device lets the bucket go and stands by", func() bool {
-		return !k.owns("kept") && k.keptBy("kept") == a.key && n.stood(own) == "sby kept 0"
+		return !k.owns("kept") && k.keptBy("kept") == a.key && n.stood(own) == "sby kept 0 "+a.key.Short()
 	}, func() string { return n.stood(own) })
 	if unheard, _ := heard(k); !unheard {
 		t.Fatal("the first device counts the device that took its bucket as one it heard")
@@ -2411,7 +2453,7 @@ func TestADeviceTakesABucketBackOnlyFromOneItHeard(t *testing.T) {
 	if s := a.of("kept"); !s.Keeps || s.Number != 2 {
 		t.Fatalf("the device that took the bucket: %+v", s)
 	}
-	if got := n.stood(own); got != "sby kept 0" {
+	if got := n.stood(own); got != "sby kept 0 "+a.key.Short() {
 		t.Fatalf("the root of the first device says: %s", got)
 	}
 
@@ -2448,7 +2490,7 @@ func TestADeviceTakesABucketBackOnlyFromOneItHeard(t *testing.T) {
 	n.set(a.key, false, false)
 	a.up()
 	soon(t, "the second device lets the bucket go and stands by", func() bool {
-		return !a.owns("kept") && a.keptBy("kept") == own && n.stood(a.key) == "sby kept 0"
+		return !a.owns("kept") && a.keptBy("kept") == own && n.stood(a.key) == "sby kept 0 "+own.Short()
 	}, func() string { return n.stood(a.key) })
 }
 
@@ -2475,7 +2517,7 @@ func TestTheWaitADeviceTookABucketWith(t *testing.T) {
 	for _, r := range stand {
 		lines = append(lines, fmt.Sprintf("%s %s %d f%d", r.Op, r.Bucket, r.Part, r.Flags))
 	}
-	if got := strings.Join(lines, "|"); got != "kps given 2 f4|kps mine 3 f0|wtd mine 20 f0|kps plain 1 f0|sby theirs 50 f0" {
+	if got := strings.Join(lines, "|"); got != "kps given 2 f4|lnd given 0 f128|kps mine 3 f0|wtd mine 20 f0|lnd mine 0 f128|kps plain 1 f0|lnd plain 0 f128|sby theirs 50 f0" {
 		t.Fatalf("what stands: %s", got)
 	}
 	// What another device's root says of it.

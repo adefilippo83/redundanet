@@ -71,6 +71,24 @@ func (d *s3Devices) show(key string) string {
 	return short
 }
 
+// everyCounts is the line about a bucket that is not held to the devices
+// it is shared with yet.
+const everyCounts = "every device of yours counts for this bucket, as on an earlier release: the device that keeps it has not said yet that only the devices it is shared with do. It says so once it runs this release and has read the roots of your devices"
+
+// countedStill is the line about the devices a bucket was taken back
+// from whose claim to it this device still goes by, and empty when
+// there is none.
+func countedStill(known *s3Devices, counted []string, every bool) string {
+	const why = "a device that waits is answered nothing and begins no taking, and this device still gives the bucket up to it if it claims it, until it has read in the roots that it does not. It is one that claims the bucket just now"
+	switch {
+	case every:
+		return "taken back from every device of yours, and waiting still: " + why
+	case len(counted) > 0:
+		return "taken back from " + known.showAll(counted) + ", and waiting still: " + why
+	}
+	return ""
+}
+
 func (d *s3Devices) showAll(keys []string) string {
 	out := make([]string, len(keys))
 	for i, k := range keys {
@@ -310,6 +328,18 @@ func runS3(args []string) error {
 			if len(others) > 0 {
 				fmt.Printf("    standing by, when the roots were last read (%s): %s\n", when(sw.Read), known.showAll(others))
 			}
+			if line := countedStill(known, sw.Counted, sw.CountedEvery); line != "" {
+				fmt.Println("    " + line)
+			}
+			switch {
+			case sw.EveryCounts && sw.Number > 0:
+				fmt.Println("    " + everyCounts)
+			case sw.EveryCounts:
+				// A bucket of another device: by the roots as they
+				// were last read, which a device that stands by does
+				// when the one that keeps the bucket gives no answer.
+				fmt.Printf("    %s (by the roots as they were last read, %s)\n", everyCounts, when(sw.Read))
+			}
 		}
 		return nil
 	case "history":
@@ -405,9 +435,18 @@ func runS3(args []string) error {
 				return err
 			}
 			if len(left.Devices) == 0 {
-				fmt.Printf("Bucket %s is shared with no device any more. A request that was being answered ended, and the next is refused. Nothing on the network changed.\n", pos[0])
+				fmt.Printf("Bucket %s is shared with no device any more. A request that was being answered ended, and the next is refused. Nothing of the bucket changed.\n", pos[0])
 			} else {
 				fmt.Printf("Bucket %s is still shared with: %s. For the others, a request that was being answered ended, and the next is refused.\n", pos[0], known.showAll(left.Devices))
+			}
+			// A bucket that several devices can keep: whether a device
+			// it was taken back from can still take it.
+			if st, err := c.S3Status(ctx); err == nil {
+				for _, sw := range st.Switch {
+					if line := countedStill(known, sw.Counted, sw.CountedEvery); sw.Bucket == pos[0] && line != "" {
+						fmt.Println(line)
+					}
+				}
 			}
 			return nil
 		}

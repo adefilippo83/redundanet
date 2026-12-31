@@ -127,6 +127,15 @@ type Config struct {
 	// with how many seconds, where waited is the seconds the device
 	// that took the bucket stood by with and 0 when it says none.
 	Carried func(bucket string) []record
+	// Counts and AttachedTo say whose word about a bucket this device goes
+	// by (RFC 0007, "Whose word about a bucket counts"). Counts is the
+	// devices a bucket of this device is shared with by its own list,
+	// with those it was shared with and that are counted still; a nil
+	// answer is every device. AttachedTo is the device this one is
+	// attached to for a bucket another keeps. A gateway that is given
+	// neither has no lists, and goes by every device of the member.
+	Counts     func(bucket string) func(identity.Key) bool
+	AttachedTo func(bucket string) (identity.Key, bool)
 	// Revoked says the member revoked a device: every certificate of
 	// it, which is a revocation with serial 0. The root of such a device
 	// is no part of a reading of the roots (see). Nil is no device.
@@ -266,6 +275,9 @@ type Gateway struct {
 	sureAt  time.Time
 	saw     *seen
 	resumed bool
+	// strangersSaid is when the log last said that a device outside a
+	// bucket's circle claims it (checked): once an hour.
+	strangersSaid time.Time
 	// looking is held by a reading for the rule, and taking by a device
 	// that takes a bucket: one of each at a time.
 	looking sync.Mutex
