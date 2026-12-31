@@ -777,7 +777,8 @@ func (s *Service) detach(bucket string) error {
 }
 
 // keepers is the member's other devices whose root names a bucket: in
-// its index, or among the changes it carries.
+// its index, or among the changes it carries. A device the member
+// revoked is none: it answers no device any more.
 func (s *Service) keepers(ctx context.Context, bucket string) ([]identity.Key, error) {
 	roots, err := s.cfg.Engine.GetRoots(ctx, s.cfg.Member)
 	if err != nil {
@@ -788,7 +789,7 @@ func (s *Service) keepers(ctx context.Context, bucket string) ([]identity.Key, e
 	}
 	var out []identity.Key
 	for _, v := range roots.Views {
-		if v.Device == s.cfg.Device || v.Root == nil {
+		if v.Device == s.cfg.Device || v.Root == nil || s.revoked(v.Device) {
 			continue
 		}
 		has, err := rootNames(ctx, s.cfg.Engine, v.Root.IndexCap, v.Root.Note, bucket)

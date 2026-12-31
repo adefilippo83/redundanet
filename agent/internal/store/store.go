@@ -44,6 +44,7 @@ var (
 	ErrRecent          = errors.New("store: the object was touched by its owner in the last 7 days")
 	ErrStale           = errors.New("store: the delete token was issued before the object was last touched")
 	ErrDay             = errors.New("store: a store does not open with a shorter day than it has counted by")
+	ErrPerServer       = errors.New("store: this server holds as many share numbers of the object as placement gives one server")
 )
 
 // Windows of RFC 0001's "Deletion": an object touched by its owner within

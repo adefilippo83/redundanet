@@ -402,9 +402,15 @@ func (s *Service) attachRound(ctx context.Context, a *autoAttach) bool {
 	return false
 }
 
+// revoked says the member revoked a device, every certificate of it:
+// one whose root says nothing of who keeps a bucket.
+func (s *Service) revoked(device identity.Key) bool {
+	return s.cfg.Revoked != nil && s.cfg.Revoked(device)
+}
+
 // candidates is the member's other devices that may keep a bucket: those
 // whose root names it, and those whose root did not read, which are
-// asked rather than left out.
+// asked rather than left out. A device the member revoked is none.
 func (s *Service) candidates(ctx context.Context, bucket string) ([]identity.Key, error) {
 	roots, err := s.cfg.Engine.GetRoots(ctx, s.cfg.Member)
 	if err == nil {
@@ -415,7 +421,7 @@ func (s *Service) candidates(ctx context.Context, bucket string) ([]identity.Key
 	}
 	var out []identity.Key
 	for _, v := range roots.Views {
-		if v.Device == s.cfg.Device || v.Root == nil {
+		if v.Device == s.cfg.Device || v.Root == nil || s.revoked(v.Device) {
 			continue
 		}
 		if has, err := rootNames(ctx, s.cfg.Engine, v.Root.IndexCap, v.Root.Note, bucket); has || err != nil {

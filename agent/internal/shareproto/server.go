@@ -33,6 +33,20 @@ type Policy interface {
 	Converting() (k, n int, ok bool)
 }
 
+// Encoder is a policy that knows the network's encoding; the agent's
+// does, the tests' may not. With it a server holds what it stores to the
+// network (put): an owner's device stores under an encoding the network
+// stores under, a repair under one the network repairs, no object has
+// segments larger than every writer makes them, and a repair leaves one
+// server with no more share numbers of an object than placement gives
+// it. The three are the manifest's own (Stores, Repairs, PerServer), so
+// the hub that plans and the server that stores go by one rule.
+type Encoder interface {
+	Stores(k, n int) bool
+	Repairs(k, n int) bool
+	PerServer(k, n int) int
+}
+
 // Revoker is a policy that applies and keeps device revocations; the
 // agent's does, the tests' may not.
 type Revoker interface {
@@ -245,6 +259,8 @@ func statusOf(err error) (string, string) {
 		return StatusRecent, err.Error()
 	case errors.Is(err, store.ErrStale):
 		return StatusStale, err.Error()
+	case errors.Is(err, store.ErrPerServer):
+		return StatusRefused, err.Error()
 	case errors.Is(err, store.ErrRoot), errors.Is(err, object.ErrCorrupt):
 		return StatusBad, err.Error()
 	}
@@ -379,13 +395,33 @@ func (s *Server) put(peer identity.Peer, st wire.Stream, req *Request) error {
 	if active, leaving := s.pol.MemberStatus(owner); !active && !(repair && leaving) {
 		return refuse(st, StatusRefused, "the owner is not an active member")
 	}
+	// What an object costs is its k, its n and its segment size, and
+	// they are the network's, not whatever its descriptor says: an
+	// owner's device stores under an encoding the network stores under,
+	// and repair, which is outside the owner's cap, is for an object
+	// that asks no more of the network than its own encoding does, and
+	// gives this server no more share numbers of it than placement
+	// would. What is held already is read and answered as before.
+	most := 0
+	if enc, ok := s.pol.(Encoder); ok {
+		k, n := int(sd.Descriptor.K), int(sd.Descriptor.N)
+		switch {
+		case sd.Descriptor.SegmentSize > object.DefaultSegmentSize:
+			return refuse(st, StatusRefused, fmt.Sprintf("the object has segments of %d bytes, and this network stores none above %d", sd.Descriptor.SegmentSize, object.DefaultSegmentSize))
+		case repair && !enc.Repairs(k, n):
+			return refuse(st, StatusRefused, fmt.Sprintf("the object is encoded %d-of-%d, which this network does not repair", k, n))
+		case !repair && !enc.Stores(k, n):
+			return refuse(st, StatusRefused, fmt.Sprintf("the object is encoded %d-of-%d, and this network does not store under that: a device stores under the encoding of the manifest in force", k, n))
+		}
+		most = enc.PerServer(k, n)
+	}
 	geom := sd.Descriptor.Geometry()
 	var p *store.Put
 	var err error
 	if repair {
 		// Repair writes may exceed the owner's cap, using the reserve, but
 		// never the free-space floor, which the store applies.
-		p, err = s.st.BeginRepair(sd, req.Number)
+		p, err = s.st.BeginRepair(sd, req.Number, most)
 	} else {
 		var usage int64
 		var uerr error

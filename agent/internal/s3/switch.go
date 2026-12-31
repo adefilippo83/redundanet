@@ -66,6 +66,12 @@ var (
 // answers, and nothing can take the bucket from it safely.
 var ErrNoNumber = errors.New("the bucket has no number: no device has stood by for it while the device that keeps it answered (redundanet s3 standby). A bucket of a device that is lost for good is taken over with redundanet s3 copy --device")
 
+// ErrKeeperRevoked says the only device whose root says it keeps the
+// bucket is one the member revoked. No device builds on the root of a
+// revoked device by itself, so the bucket is taken by nobody: a person
+// takes it over, naming the device.
+var ErrKeeperRevoked = errors.New("the device that kept the bucket was revoked, and no device takes a bucket from the root of a revoked device by itself: redundanet s3 copy BUCKET BUCKET --device DEVICE takes it over as that root has it, at your word")
+
 // ErrOutrun says another device claims the bucket or keeps it at a
 // number that is not below this device's claim. This device gave way.
 var ErrOutrun = errors.New("another device of yours claims the bucket or has taken it, and this one gave way")
@@ -322,6 +328,9 @@ type seen struct {
 	views map[identity.Key]engine.RootView
 	stand map[identity.Key][]record
 	waits map[identity.Key][]record
+	// gone is the buckets that the root of a revoked device says it
+	// keeps: for the words of a refusal, and for nothing else.
+	gone map[string]bool
 }
 
 // see reads the member's roots, and answers only a reading that is
@@ -329,6 +338,15 @@ type seen struct {
 // than the one it confirmed, and every root of the member opened and
 // carried a tail this version reads. A root that does not read may hold
 // a claim.
+//
+// The root of a device the member revoked is no part of a reading,
+// whether it reads or not: what it keeps and what it claims count for
+// nothing, no bucket is taken from it, and it does not make a reading
+// unsure. The storage servers take no root from such a device any more,
+// so what its last one says is all it will ever say: a root that nobody
+// can write again decides nothing. Until it is revoked a device of the
+// member is the member's, and its root counts as any other. A bucket whose keeping device was revoked before
+// another took it is taken over by a person (ErrKeeperRevoked).
 func (g *Gateway) see(ctx context.Context) (*seen, error) {
 	began := g.cfg.Now()
 	roots, err := g.cfg.Engine.GetRoots(ctx, g.cfg.Member)
@@ -349,8 +367,21 @@ func (g *Gateway) see(ctx context.Context) (*seen, error) {
 	if err := roots.Trusted(); err != nil {
 		return nil, err
 	}
-	s := &seen{began: began, views: map[identity.Key]engine.RootView{}, stand: map[identity.Key][]record{}, waits: map[identity.Key][]record{}}
+	s := &seen{began: began, views: map[identity.Key]engine.RootView{}, stand: map[identity.Key][]record{}, waits: map[identity.Key][]record{}, gone: map[string]bool{}}
 	for _, v := range roots.Views {
+		if v.Device != g.cfg.Device && g.cfg.Revoked != nil && g.cfg.Revoked(v.Device) {
+			if v.Root == nil {
+				continue
+			}
+			if recs, err := tail.Decode(v.Root.Note); err == nil {
+				for i := range recs {
+					if recs[i].Op == opKeeps && recs[i].Flags&flagGiven == 0 {
+						s.gone[recs[i].Bucket] = true
+					}
+				}
+			}
+			continue
+		}
 		if v.Root == nil {
 			return nil, fmt.Errorf("%w: the root of the device %s does not open with the member's key", engine.ErrRootsUnsure, v.Device.Short())
 		}
@@ -787,6 +818,9 @@ func (g *Gateway) Take(ctx context.Context, bucket string) (int, error) {
 		}
 		top, numbered := s.most(bucket, g.cfg.Device)
 		if !numbered && k == nil {
+			if s.gone[bucket] {
+				return 0, ErrKeeperRevoked
+			}
 			return 0, ErrNoNumber
 		}
 		e := max(top, mine) + 1
@@ -833,6 +867,9 @@ func (g *Gateway) decide(ctx context.Context, bucket string) (int, error) {
 	from, n, _, ok := s.keeper(bucket, g.cfg.Device)
 	if !ok && mine == nil {
 		g.withdraw(ctx, bucket)
+		if s.gone[bucket] {
+			return 0, ErrKeeperRevoked
+		}
 		return 0, ErrNoNumber
 	}
 	if !ok || (mine != nil && mine.n >= n) {

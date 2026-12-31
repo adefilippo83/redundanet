@@ -280,6 +280,13 @@ func newGridOf(t *testing.T, roles ...string) (*grid, []*member) {
 
 // laptop is an owner's client device with a native engine.
 func (g *grid) laptop(m *member) *engine.Native {
+	g.t.Helper()
+	return g.laptopOn(m, g.m)
+}
+
+// laptopOn is laptop for a device that goes by a manifest of its own:
+// one that stores under another encoding than the grid's.
+func (g *grid) laptopOn(m *member, by *manifest.Manifest) *engine.Native {
 	t := g.t
 	t.Helper()
 	d := deviceOf(t, m.seed, identity.RoleClient)
@@ -299,7 +306,7 @@ func (g *grid) laptop(m *member) *engine.Native {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	e, err := engine.New(engine.Config{Network: "testnet", Member: m.key, Secret: m.seed.Secret(), Device: d.dev, Cert: d.cert,
-		Manifest: func() *manifest.Manifest { return g.m }, Client: shareproto.NewClient(ep.OpenStream), DB: db, SpoolDir: t.TempDir(), Timeout: 5 * time.Second, Log: g.log})
+		Manifest: func() *manifest.Manifest { return by }, Client: shareproto.NewClient(ep.OpenStream), DB: db, SpoolDir: t.TempDir(), Timeout: 5 * time.Second, Log: g.log})
 	if err != nil {
 		t.Fatal(err)
 	}

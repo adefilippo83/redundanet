@@ -368,9 +368,12 @@ whose status page is fresh; the others take over when it has been gone
 ten minutes) turns each object due into a task signed by its device key:
 the missing share numbers, where each goes (a live server with room above
 its floor that does not hold it, servers holding nothing of the object
-first, at most ceil(n / servers not dead) per server, never a plan that
+first, at most ceil(n / servers not dead) per server and never more than
+the server itself takes from a repair, never a plan that
 leaves the object on fewer than k servers), the holders to fetch from,
-and an expiry. A storage node volunteers as a worker in its heartbeat;
+and an expiry. An object under an encoding the network does not repair
+(`Repairs` in `internal/manifest`) is planned nothing, and the log says
+how many there are when that number changes. A storage node volunteers as a worker in its heartbeat;
 the task goes to one that is not a target when there is one, at most two
 tasks at a time each. The worker fetches the descriptor and k shares,
 regenerates the missing numbers without the key, checks them against the
@@ -381,7 +384,35 @@ crosses a tombstone. The task closes when the share census shows the
 object placed, when the worker reports, at its expiry, or at the next tick
 when its worker has no channel or one that began after the task was
 issued, since the task was handed over on a channel that is gone; after
-any of the last three the object waits ten minutes before another task. When no live server has
+any of the last three the object waits ten minutes before another task,
+twice as long for each task of its own that ended so in the last six
+hours and up to three hours (`retryWait`), and it is planned after the
+objects none of whose tasks did, so that one object that cannot be
+repaired does not keep the workers from the others.
+
+What the hub takes an object to be is the servers' word by a majority
+and never one row's (`read` in `placement.go`): the descriptor most of
+the servers that hold it report, and under it the k and the n most of
+them say, a vote a server and none for a server whose own rows say two
+pairs. A row that says another pair, or a share number the pair has no
+room for, is left out and the object is counted with the conflicts;
+where no majority says one pair the object is not counted as placed.
+Where the servers say different sizes for its shares, the size is the
+middle one of each server's largest, the lower of two.
+
+A storage server holds what it is given to the manifest in force, in
+three rules that are the manifest's own (`Stores`, `Repairs` and
+`PerServer` in `internal/manifest`) and that the server asks through its
+policy (`Encoder` in `internal/shareproto`, in `put`): an owner's device
+stores under the network's encoding or the one a transition retires; a
+repair is for those and for an encoding that asks no more of the
+network; no object has segments above `object.DefaultSegmentSize`; and a
+repair leaves a store with no more share numbers of an object than
+placement gives one server (`BeginRepair` in `internal/store`, held
+again in `Put.Complete`, so that of repairs that come together no more
+end than that). The worker asks the same of a descriptor before it
+rebuilds anything (`checkDescriptor` in `internal/repair`), and of its
+own store. When no live server has
 room for a share the page says "blocked: X short above the floors", which
 tells the community to add disk. When a server returns from the dead and
 an object has more complete shares than n, the hub hints at the holder

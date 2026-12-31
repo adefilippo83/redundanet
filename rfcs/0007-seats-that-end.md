@@ -576,6 +576,15 @@ it read the roots within the last thirty seconds and saw no claim. So a
 device that still asks an old keeper reads what the bucket held then,
 for half a minute at most.
 
+**A device the member revoked** is in no reading. From the moment a
+device has the revocation of every certificate of another, it leaves
+that device's root out, whether the root reads or not: what it says of
+who keeps or claims a bucket counts for nothing, and it makes no
+reading unsure. No device takes a bucket from it by itself or attaches
+to it by itself; a bucket that only such a device kept is taken over by
+hand, with `s3 copy --device`, at a person's word. A revocation that
+names a serial ends a certificate and changes nothing here.
+
 **An upload in parts** that was open on the old keeper is not taken, as
 with `s3 copy` today. The tool starts it again.
 

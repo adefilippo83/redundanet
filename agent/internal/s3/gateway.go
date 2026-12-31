@@ -127,6 +127,10 @@ type Config struct {
 	// with how many seconds, where waited is the seconds the device
 	// that took the bucket stood by with and 0 when it says none.
 	Carried func(bucket string) []record
+	// Revoked says the member revoked a device: every certificate of
+	// it, which is a revocation with serial 0. The root of such a device
+	// is no part of a reading of the roots (see). Nil is no device.
+	Revoked func(device identity.Key) bool
 	Adopt   func(bucket string, from identity.Key, carried []record) error
 	Took    func(bucket string, from identity.Key)
 	Left    func(bucket string, to identity.Key) error

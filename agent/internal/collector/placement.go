@@ -552,6 +552,9 @@ func (o Object) key() objectKey {
 	return objectKey{Owner: o.Owner, StorageIndex: o.StorageIndex}
 }
 
+// encoded is a k and an n as a census row says them.
+type encoded struct{ k, n int }
+
 // Grid is the public projection of the placement table: counts, never a
 // storage index or an owner.
 //
@@ -948,6 +951,66 @@ func (p *placement) read(q querier, want *computed, now time.Time, alive map[ide
 	}
 	var reachedNow []objectKey
 	var until time.Time
+	// first puts one encoding before another where as many servers say
+	// each: the network's own, then the one a transition retires, then
+	// any that is an encoding at all, the one with more shares and then
+	// the one that reads from fewer, so that what is still to repair is
+	// not left out.
+	rank := func(p encoded) int {
+		switch {
+		case p.k == enc.K && p.n == enc.N:
+			return 0
+		case conv != nil && p.k == conv.From.K && p.n == conv.From.N:
+			return 1
+		case p.k >= 1 && p.n > p.k && p.n <= 255: // share numbers fit a byte
+			return 2
+		}
+		return 3
+	}
+	first := func(p, q encoded) bool {
+		if a, b := rank(p), rank(q); a != b {
+			return a < b
+		}
+		if p.n != q.n {
+			return p.n > q.n
+		}
+		return p.k < q.k
+	}
+	// agree is the k and the n of an object whose rows under its
+	// descriptor do not all say the same, and whether most of the
+	// servers that hold it say that pair. A server has one vote, as it
+	// has for the descriptor, and one whose own rows say two pairs has
+	// none.
+	agree := func(rs []row, best [32]byte) (encoded, bool) {
+		said := map[identity.Key]encoded{}
+		mixed := map[identity.Key]bool{}
+		count := map[encoded]int{}
+		for _, r := range rs {
+			if !r.counts || r.dhash != best {
+				continue
+			}
+			p := encoded{r.k, r.nn}
+			count[p] += 0
+			if q, ok := said[r.device]; ok && q != p {
+				mixed[r.device] = true
+				continue
+			}
+			said[r.device] = p
+		}
+		for dev, p := range said {
+			if !mixed[dev] {
+				count[p]++
+			}
+		}
+		var kn encoded
+		top := -1
+		for p, c := range count {
+			if c > top || (c == top && first(p, kn)) {
+				kn, top = p, c
+			}
+		}
+		return kn, 2*top > len(said)
+	}
 	for _, key := range order {
 		rs := bySI[key]
 		si := key.StorageIndex
@@ -971,21 +1034,73 @@ func (p *placement) read(q querier, want *computed, now time.Time, alive map[ide
 				best, bestN = h, n
 			}
 		}
-		o := Object{StorageIndex: si, Hash: best, Holders: map[identity.Key][]uint8{}, Conflict: len(votes) > 1}
-		distinct := map[uint8]bool{}
-		total := 0
+		o := Object{StorageIndex: si, Owner: key.Owner, Hash: best, Holders: map[identity.Key][]uint8{}, Conflict: len(votes) > 1}
+		// A descriptor's hash covers its k and its n, so the rows of one
+		// descriptor that are true say one pair. Which pair it is, the
+		// hub takes from the servers as it takes the descriptor, and
+		// never from one row: a row that says another, or a share number
+		// the pair has no room for, is one server's word against the
+		// rest. It is left out and the object is counted with the
+		// conflicts. Where the servers that hold the object do not say
+		// one pair by a majority, the object is not counted as placed,
+		// whatever its rows add up to: it stays under-placed, where a
+		// person sees it, and is repaired by the pair as well as that
+		// can be.
+		var kn encoded
+		same, any := true, false
 		for _, r := range rs {
 			if !r.counts || r.dhash != best {
 				continue
 			}
-			o.Owner, o.K, o.N = r.owner, r.k, r.nn
-			if r.size > o.Size {
-				o.Size = r.size
+			if p := (encoded{r.k, r.nn}); !any {
+				kn, any = p, true
+			} else if p != kn {
+				same = false
+				break
 			}
+		}
+		sure := true
+		if !same {
+			kn, sure = agree(rs, best)
+		}
+		o.K, o.N = kn.k, kn.n
+		distinct := map[uint8]bool{}
+		total := 0
+		// The size of one share is what the servers that hold the object
+		// say, and where they say different sizes it is the middle one
+		// of each server's largest, the lower of two: one server does
+		// not make an object too large to place.
+		least, most := int64(-1), int64(0)
+		for _, r := range rs {
+			if !r.counts || r.dhash != best {
+				continue
+			}
+			if r.k != o.K || r.nn != o.N || int(r.n) >= o.N {
+				o.Conflict = true
+				continue
+			}
+			if least < 0 || r.size < least {
+				least = r.size
+			}
+			most = max(most, r.size)
 			o.Holders[r.device] = append(o.Holders[r.device], r.n)
 			distinct[r.n] = true
 			total++
 			g.Bytes += r.size
+		}
+		if o.Size = most; least >= 0 && least != most {
+			largest := map[identity.Key]int64{}
+			for _, r := range rs {
+				if r.counts && r.dhash == best && r.k == o.K && r.nn == o.N && int(r.n) < o.N {
+					largest[r.device] = max(largest[r.device], r.size)
+				}
+			}
+			sizes := make([]int64, 0, len(largest))
+			for _, s := range largest {
+				sizes = append(sizes, s)
+			}
+			sort.Slice(sizes, func(i, j int) bool { return sizes[i] < sizes[j] })
+			o.Size = sizes[(len(sizes)-1)/2]
 		}
 		for n := range distinct {
 			o.Shares = append(o.Shares, n)
@@ -1017,7 +1132,7 @@ func (p *placement) read(q querier, want *computed, now time.Time, alive map[ide
 		o.Tombstoned = 2*len(reporting) > len(concerned)
 		o.Spread = len(o.Holders)
 		o.Target = min(o.N, servers)
-		o.Placed = len(o.Shares) == o.N && o.Spread >= o.Target
+		o.Placed = sure && len(o.Shares) == o.N && o.Spread >= o.Target
 		o.Readable = len(o.Shares) >= o.K
 		if total > o.N {
 			o.Surplus = total - o.N

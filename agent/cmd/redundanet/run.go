@@ -1276,6 +1276,9 @@ func runAgent(args []string) error {
 			// asks the one that keeps a bucket, and whether it answers
 			// the others at all.
 			Ask: askKeeper(client), NoRemote: *noRemote,
+			// The root of a device the member revoked says nothing of
+			// who keeps a bucket.
+			Revoked: revokedDevice(rc.state.Member, revocations),
 			// A seat is answered for the buckets the book says it was
 			// lent with, and for no other.
 			Seats:       seats,
@@ -2033,6 +2036,49 @@ func (p *manifestPolicy) Converting() (int, int, bool) {
 	}
 	e, ok := m.Converting(time.Now())
 	return e.K, e.N, ok
+}
+
+// revokedDevice says whether a member revoked a device: every
+// certificate of it, which is a revocation with serial 0. One that names
+// a serial ends a certificate, and the device goes on with another.
+func revokedDevice(member identity.Key, revocations func() []*identity.SignedRevocation) func(identity.Key) bool {
+	return func(device identity.Key) bool {
+		if revocations == nil {
+			return false
+		}
+		for _, r := range revocations() {
+			if r.Revocation.Member == member && r.Revocation.Device == device && r.Revocation.Serial == 0 {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// A storage server asks a policy that is a shareproto.Encoder and no
+// other what it stores under: this line keeps the agent's policy one
+// that is asked.
+var _ shareproto.Encoder = (*manifestPolicy)(nil)
+
+// Stores, Repairs and PerServer are shareproto.Encoder: the manifest's
+// own rules for the encoding of what this server stores. With no
+// manifest in hand nothing is stored, as no member is active then.
+func (p *manifestPolicy) Stores(k, n int) bool {
+	m := p.rc.current()
+	return m != nil && m.Stores(k, n)
+}
+
+func (p *manifestPolicy) Repairs(k, n int) bool {
+	m := p.rc.current()
+	return m != nil && m.Repairs(k, n)
+}
+
+func (p *manifestPolicy) PerServer(k, n int) int {
+	m := p.rc.current()
+	if m == nil {
+		return 1
+	}
+	return m.PerServer(k, n)
 }
 
 // memberActive says whether a member is listed and active: what starts

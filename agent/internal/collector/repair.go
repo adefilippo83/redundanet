@@ -30,7 +30,14 @@ const (
 	tasksPerTick      = 20
 	tasksPerWorker    = 2
 	retryAfterFailure = 10 * time.Minute
-	hintEvery         = time.Hour
+	// An object whose tasks keep failing waits twice as long after each
+	// failure of the last failuresCounted, up to retryAtMost, and is
+	// planned after every object none of whose tasks failed in that
+	// time (plan): what cannot be repaired does not take the workers
+	// from what can.
+	failuresCounted = 6 * time.Hour
+	retryAtMost     = 3 * time.Hour
+	hintEvery       = time.Hour
 	// hintsPerHolder is how many surplus hints one holder is sent in a
 	// tick; the rest wait for the next. The hub keeps a short queue of
 	// control frames for each device and closes the channel of one whose
@@ -43,6 +50,7 @@ const (
 // repairState is what the scheduler keeps between ticks.
 type repairState struct {
 	scheduler string // the hub scheduling repair as this hub sees it; "" before the first election
+	apart     int    // objects due under an encoding the network does not repair, as the last plan found them
 	hinted    map[objectKey]time.Time
 }
 
@@ -155,6 +163,11 @@ func (c *Collector) Schedule(ctx context.Context) {
 		}
 	}
 	out := plan(in)
+	if out.apart != c.rep.apart {
+		// Said when it changes, and not at every tick.
+		c.log.Info("objects are due for repair under an encoding this network does not repair: they are read as before and repaired by nobody", "objects", out.apart, "before", c.rep.apart)
+		c.rep.apart = out.apart
+	}
 	c.issue(now, m, out)
 	c.hintSurplus(now, objects, in)
 }
@@ -401,6 +414,13 @@ type planInput struct {
 	objects []Object
 	servers int // storage servers not dead, the doubling rule's denominator
 	listed  int // storage servers the manifest lists: a holder's own denominator when it weighs a surplus hint
+	// repairs says the network repairs an object under k-of-n
+	// (manifest.Repairs); nil is every encoding. perServer is the most
+	// share numbers of such an object that the server that stores takes
+	// from a repair (manifest.PerServer); nil is no bound but the
+	// doubling rule's.
+	repairs   func(k, n int) bool
+	perServer func(k, n int) int
 	// settled is the storage servers this hub has seen on the list for
 	// surplus.Settled: the ones a holder takes the word of. Nil is none.
 	settled   map[identity.Key]bool
@@ -409,6 +429,7 @@ type planInput struct {
 	running   map[objectKey]bool
 	perWorker map[identity.Key]int
 	notBefore map[objectKey]time.Time // objects whose last task failed recently
+	failed    map[objectKey]int       // the tasks of an object that failed in the last failuresCounted
 }
 
 type plannedTask struct {
@@ -422,12 +443,13 @@ type planOutput struct {
 	tasks   []plannedTask
 	blocked int   // objects due with no server to place on
 	short   int64 // bytes the servers lack above their floors for them
+	apart   int   // objects due under an encoding the network does not repair
 }
 
 // planInput gathers what the planner needs from the collector's state;
 // called with the lock.
 func (c *Collector) planInput(now time.Time, m *manifest.Manifest, objects []Object, servers int) planInput {
-	in := planInput{now: now, objects: objects, servers: servers, listed: len(m.Storage), targets: map[identity.Key]*target{}, running: map[objectKey]bool{}, perWorker: map[identity.Key]int{}, notBefore: map[objectKey]time.Time{}}
+	in := planInput{now: now, objects: objects, servers: servers, listed: len(m.Storage), repairs: m.Repairs, perServer: m.PerServer, failed: map[objectKey]int{}, targets: map[identity.Key]*target{}, running: map[objectKey]bool{}, perWorker: map[identity.Key]int{}, notBefore: map[objectKey]time.Time{}}
 	live := map[identity.Key]bool{}
 	if c.cfg.Live != nil {
 		for _, cl := range c.cfg.Live().Clients {
@@ -461,10 +483,12 @@ func (c *Collector) planInput(now time.Time, m *manifest.Manifest, objects []Obj
 			}
 		}
 	}
-	// The few tasks that ended badly in the last minutes; whose object
-	// each was for is in the signed task the row keeps.
-	rows, err := c.pl.db.Query(`SELECT si, task, ended FROM tasks WHERE state IN ('failed', 'expired') AND ended >= ?`, now.Add(-retryAfterFailure).Unix())
+	// The tasks that ended badly in the last hours; whose object each
+	// was for is in the signed task the row keeps. An object waits
+	// after the last of them, twice as long for each one before it.
+	rows, err := c.pl.db.Query(`SELECT si, task, ended FROM tasks WHERE state IN ('failed', 'expired') AND ended >= ?`, now.Add(-failuresCounted).Unix())
 	if err == nil {
+		last := map[objectKey]time.Time{}
 		for rows.Next() {
 			var si, blob []byte
 			var ended int64
@@ -477,28 +501,66 @@ func (c *Collector) planInput(now time.Time, m *manifest.Manifest, objects []Obj
 			if len(blob) > 0 && identity.UnmarshalLenient(blob, &task) == nil {
 				key.Owner = task.Owner
 			}
-			if nb := time.Unix(ended, 0).Add(retryAfterFailure); nb.After(in.notBefore[key]) {
-				in.notBefore[key] = nb
+			in.failed[key]++
+			if at := time.Unix(ended, 0); at.After(last[key]) {
+				last[key] = at
 			}
 		}
 		rows.Close()
+		for key, at := range last {
+			in.notBefore[key] = at.Add(retryWait(in.failed[key]))
+		}
 	}
 	return in
+}
+
+// retryWait is how long an object waits after the last of so many tasks
+// of its own that failed.
+func retryWait(failed int) time.Duration {
+	wait := retryAfterFailure
+	for i := 1; i < failed && wait < retryAtMost; i++ {
+		wait *= 2
+	}
+	return min(wait, retryAtMost)
 }
 
 // plan decides, for every object due, which share numbers go where and
 // who does the work. Rules: a missing number lands on a live server with
 // room that does not hold it, servers holding nothing of the object
-// first, at most ceil(n / servers not dead) per server; then the spread
-// is raised to the target by copying a number from the fullest holder to
-// an empty server, and the surplus rule retires the copy later; never a
-// plan that leaves the object on fewer than k servers. The worker is a
-// volunteering live node, one not among the targets when there is one,
-// with fewer than tasksPerWorker tasks running.
+// first, at most ceil(n / servers not dead) per server and never more
+// than the server that stores takes from a repair (manifest.PerServer),
+// which is what that comes to when as many servers are dead as the
+// encoding survives; then the spread is raised to the target by copying
+// a number from the fullest holder to an empty server, and the surplus
+// rule retires the copy later; never a plan that leaves the object on
+// fewer than k servers. The worker is a volunteering live node, one not
+// among the targets when there is one, with fewer than tasksPerWorker
+// tasks running.
+//
+// An object under an encoding the network does not repair is planned
+// nothing. The objects none of whose tasks failed lately are planned
+// first, and the others after them, so that a worker is free for what
+// can be repaired.
 func plan(in planInput) planOutput {
 	var out planOutput
+	for _, again := range []bool{false, true} {
+		out = planSome(in, out, again)
+	}
+	return out
+}
+
+// planSome plans the objects whose tasks failed lately (again) or the
+// ones whose tasks did not.
+func planSome(in planInput, out planOutput, again bool) planOutput {
 	for _, o := range in.objects {
-		if o.Need != "repair" || o.Tombstoned || !o.Readable || in.running[o.key()] {
+		if o.Need != "repair" || o.Tombstoned || !o.Readable {
+			continue
+		}
+		if (in.failed[o.key()] > 0) != again || in.running[o.key()] {
+			continue
+		}
+		if in.repairs != nil && !in.repairs(o.K, o.N) {
+			out.apart++
 			continue
 		}
 		if nb, ok := in.notBefore[o.key()]; ok && in.now.Before(nb) {
@@ -518,6 +580,9 @@ func plan(in planInput) planOutput {
 			}
 		}
 		maxPer := (o.N + max(in.servers, 1) - 1) / max(in.servers, 1)
+		if in.perServer != nil {
+			maxPer = min(maxPer, in.perServer(o.K, o.N))
+		}
 		var shares []wire.RepairShare
 		blocked, short := false, int64(0)
 		// pick chooses the server for a number; lackRoom says a server

@@ -157,6 +157,51 @@ func (m *Manifest) Converting(now time.Time) (Encoding, bool) {
 	return t.From, true
 }
 
+// Stores says an owner's device stores a new object under k-of-n on this
+// network: under the network's encoding, or under the one a transition
+// retires, for as long as the manifest carries the transition. What an
+// object costs its owner's allowance, and what repair makes of it, both
+// follow from its k and its n: so they are the network's, and never
+// whatever a descriptor says.
+func (m *Manifest) Stores(k, n int) bool {
+	if e := m.Network.Encoding; k == e.K && n == e.N {
+		return true
+	}
+	t := m.Network.EncodingTransition
+	return t != nil && k == t.From.K && n == t.From.N
+}
+
+// Repairs says repair stores shares of an object under k-of-n: under an
+// encoding an owner stores under (Stores), or under one that asks no more
+// of the network than its own does, which is no more share numbers and
+// no more bytes stored for each byte of the object. An object left under
+// an encoding the manifest names no longer is repaired on those terms,
+// and one under any other is read as before and repaired by nobody: a
+// transition stays in the manifest until every member has converted.
+func (m *Manifest) Repairs(k, n int) bool {
+	if m.Stores(k, n) {
+		return true
+	}
+	e := m.Network.Encoding
+	return k >= 1 && n > k && n <= e.N && n*e.K <= e.N*k
+}
+
+// PerServer is the most share numbers of one object under k-of-n that a
+// repair leaves on one storage server: what placement gives a server
+// when as many of the listed servers are gone as the encoding is made to
+// survive, which is n - k of them. That is one share number wherever the
+// manifest lists 2n - k storage devices or more, and never more than
+// ceil(n / k). The hub plans a repair within it and the server that
+// stores holds a repair to it, so a server that is dead still has its
+// shares made again on the others without a person, and no task gives a
+// server more of an object than that. It goes by the list, which the
+// operators signed, and by nothing a hub says of which servers are dead:
+// past the loss the encoding survives, more waits for a manifest.
+func (m *Manifest) PerServer(k, n int) int {
+	left := max(len(m.Storage)-(n-k), k, 1)
+	return (max(n, 1) + left - 1) / left
+}
+
 // Operator is a key whose signature makes a manifest take effect.
 type Operator struct {
 	Name string
