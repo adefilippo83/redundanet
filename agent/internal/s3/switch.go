@@ -76,6 +76,54 @@ var ErrKeeperRevoked = errors.New("the device that kept the bucket was revoked, 
 // number that is not below this device's claim. This device gave way.
 var ErrOutrun = errors.New("another device of yours claims the bucket or has taken it, and this one gave way")
 
+// ErrNotNamed says the root of the device that keeps the bucket does
+// not say that the bucket is shared with this device. A device takes a
+// bucket only from a root that names it: the device that keeps the
+// bucket goes by the claims of the devices it shares it with, and by no
+// other.
+var ErrNotNamed = errors.New("the root of the device that keeps the bucket does not say that the bucket is shared with this device, and a bucket is taken only by a device that root names: redundanet s3 share on that device, or redundanet s3 copy BUCKET BUCKET --device DEVICE for a bucket of a device that is lost")
+
+// ErrNotAttached says this device is not attached to the bucket and
+// never kept it, so it has no device whose word about the bucket it
+// goes by.
+var ErrNotAttached = errors.New("this device is attached to no bucket of that name, and takes a bucket only from the device it is attached to or from one that device shares it with: redundanet s3 attach first")
+
+// lists says this gateway was given the lists of whoever keeps them: a
+// gateway without them goes by every device of the member.
+func (g *Gateway) lists() bool { return g.cfg.Counts != nil || g.cfg.AttachedTo != nil }
+
+// shares is the circle of a bucket this device keeps, or kept and has
+// not let go: the devices it shares it with, by its own list.
+//
+// Until the rule is in force for the bucket (keeping.inForce) it is
+// every device of the member, as before the rule: an agent from before
+// may be taking the bucket, and it goes by every device.
+func (g *Gateway) shares(bucket string) counted {
+	k := g.keepingOf(bucket)
+	if g.cfg.Counts == nil || k == nil || !k.inForce {
+		return counted{}
+	}
+	return counted{in: g.cfg.Counts(bucket), strict: true}
+}
+
+// circleOf is whose word about a bucket this device goes by in a
+// reading: its own list for a bucket it keeps, or kept and has not let
+// go, and otherwise the circle of the device it is attached to. It
+// says false when the device is neither: it goes by no root then.
+func (g *Gateway) circleOf(s *seen, bucket string) (counted, bool) {
+	if g.keepingOf(bucket) != nil {
+		return g.shares(bucket), true
+	}
+	if g.cfg.AttachedTo == nil {
+		return counted{}, true
+	}
+	anchor, ok := g.cfg.AttachedTo(bucket)
+	if !ok {
+		return counted{}, false
+	}
+	return s.circle(bucket, anchor), true
+}
+
 // keeping is a bucket this device keeps with a number, or kept and gave
 // up.
 type keeping struct {
@@ -90,6 +138,19 @@ type keeping struct {
 	// it has let it go to the device that took it, was decided
 	// (standAgain): it is decided once.
 	again bool
+	// inForce says the bucket is held to its circle (RFC 0007, "Whose
+	// word about a bucket counts"): no agent from before the rule takes
+	// it any more, and this device goes by the devices it shares it
+	// with and by no other (strict). Until then it goes by every
+	// device of the member, as before the rule. mark is the count of
+	// what stands from which this device's root says that the bucket is
+	// to be held so, which is what keeps an agent from before from
+	// taking it: a reading that began after a root of that count was
+	// confirmed, and that shows nobody ahead, puts the rule in force
+	// (checked). So a taking that an agent from before began on the
+	// root before is seen, and is given the bucket as it was.
+	inForce bool
+	mark    uint64
 }
 
 // standing is what stands in this device's tail now, and the count it
@@ -106,10 +167,11 @@ func (g *Gateway) standing() ([]record, uint64) {
 		n      int
 		given  bool
 		waited int
+		marked bool
 	}
 	var kept []one
 	for name, k := range g.numbers {
-		kept = append(kept, one{name, k.n, k.given, g.waited[name]})
+		kept = append(kept, one{name, k.n, k.given, g.waited[name], k.inForce})
 	}
 	claims := make(map[string]int, len(g.claims))
 	for name, n := range g.claims {
@@ -125,23 +187,43 @@ func (g *Gateway) standing() ([]record, uint64) {
 	for _, k := range kept {
 		rec := record{Op: opKeeps, Bucket: k.name, Part: k.n}
 		if k.given {
+			// Whom it is shared with is said for as long as the bucket
+			// has not left: a device takes it only from a root that
+			// names it, and a bucket that was given up and not taken is
+			// one a device named here can take.
 			rec.Flags = flagGiven
-			out = append(out, rec)
+			out = append(out, rec, mark(k.name, k.marked))
+			if g.cfg.Carried != nil {
+				out = append(out, g.cfg.Carried(k.name)...)
+			}
 			continue
 		}
 		out = append(out, rec)
 		if k.waited > 0 {
 			out = append(out, record{Op: opWaited, Bucket: k.name, Part: k.waited})
 		}
+		// Every root that says this device keeps the bucket says that it
+		// is held to its circle, or is to be: no agent from before takes
+		// it from such a root.
+		out = append(out, mark(k.name, k.marked))
 		if g.cfg.Carried != nil {
 			out = append(out, g.cfg.Carried(k.name)...)
 		}
 	}
 	for _, name := range sortedNames(claims) {
-		out = append(out, record{Op: opClaims, Bucket: name, Part: claims[name]})
+		out = append(out, record{Op: opClaims, Bucket: name, Part: claims[name], Flags: flagCircle})
 	}
 	for _, name := range sortedNames(standby) {
-		out = append(out, record{Op: opStands, Bucket: name, Part: standby[name]})
+		// With the device this one is attached to for the bucket: a
+		// device that is still attached to this one finds the bucket
+		// there (seen.circle).
+		rec := record{Op: opStands, Bucket: name, Part: standby[name]}
+		if g.cfg.AttachedTo != nil {
+			if to, ok := g.cfg.AttachedTo(name); ok {
+				rec.Key = to.String()
+			}
+		}
+		out = append(out, rec)
 	}
 	return out, gen
 }
@@ -184,6 +266,31 @@ func (g *Gateway) fitsTaken(more ...record) bool {
 
 func (g *Gateway) fitsIn(room int, more ...record) bool {
 	stand, _ := g.standing()
+	note, err := tail.Encode(append(stand, more...))
+	return err == nil && len(note) <= room
+}
+
+// fitsWaiting is fits for a bucket whose devices wait from now on: all
+// that the bucket is shared with, or with going the ones it says, and
+// more beside them. A record that says a device waits is a little
+// longer than one that says the bucket is shared with it. A bucket
+// that is taken back (back) has half as much again, like a taking: it
+// is taken back from every device it could be shared with.
+func (g *Gateway) fitsWaiting(bucket string, going func(key string) bool, back bool, more ...record) bool {
+	stand, _ := g.standing()
+	for i := range stand {
+		r := &stand[i]
+		if r.Op != opLent || r.Bucket != bucket || r.Flags&(flagIssuer|flagWaits|flagCircle) != 0 {
+			continue
+		}
+		if r.Flags&flagEvery != 0 || going == nil || going(r.Key) {
+			r.Flags |= flagWaits
+		}
+	}
+	room := g.standRoom()
+	if back {
+		room = room * 3 / 2
+	}
 	note, err := tail.Encode(append(stand, more...))
 	return err == nil && len(note) <= room
 }
@@ -231,12 +338,29 @@ func (g *Gateway) place(stand, changes []record) {
 			delete(left, changes[i].Bucket)
 		}
 	}
+	// A bucket the root says is held to its circle, in force, is held so
+	// from the start: the reading that put it in force was made before
+	// that root was written. One whose root says less, a root of an
+	// agent from before or one of the moment before the rule came into
+	// force, begins again: the next root says the mark, and a reading
+	// after it puts the rule in force (checked).
+	inForce := map[string]bool{}
+	for i := range stand {
+		if isMark(&stand[i]) && stand[i].Part == 1 {
+			inForce[stand[i].Bucket] = true
+		}
+	}
 	for i := range stand {
 		rec := &stand[i]
 		switch rec.Op {
 		case opKeeps:
 			if !left[rec.Bucket] {
-				g.numbers[rec.Bucket] = &keeping{n: rec.Part, given: rec.Flags&flagGiven != 0, since: g.cfg.Now()}
+				k := &keeping{n: rec.Part, given: rec.Flags&flagGiven != 0, since: g.cfg.Now(), inForce: inForce[rec.Bucket]}
+				if !k.inForce {
+					g.standGen++
+					k.mark = g.standGen
+				}
+				g.numbers[rec.Bucket] = k
 			}
 		case opClaims:
 			g.claims[rec.Bucket] = rec.Part
@@ -395,15 +519,181 @@ func (g *Gateway) see(ctx context.Context) (*seen, error) {
 	return s, nil
 }
 
-// most is the highest number any device but self keeps or claims the
-// bucket at, and whether any device has a number for it.
-func (s *seen) most(bucket string, self identity.Key) (n int, numbered bool) {
+// counted is whose word about a bucket a device goes by: the devices of
+// its circle for the bucket (RFC 0007, "Whose word about a bucket
+// counts"). Without in it is every device of the member.
+//
+// strict says the rule is in force for the bucket: the root of the
+// device that keeps it says so, and from that root on no agent from
+// before the rule takes the bucket. There a claim counts only as a
+// device that knows the rule writes it, with flagCircle: an agent from
+// before writes a claim and then finds that it cannot take the bucket,
+// and a device that gave the bucket up for that claim would give it up
+// for nothing, as often as the agent tries. A keeping counts as it is
+// written, by any device of the circle.
+//
+// Where the rule is not in force, which is beside a keeping device
+// from before the rule and for the moment after one has updated
+// itself, a device goes by every device of the member and by all they
+// say, as every device did before: an agent from before may take the
+// bucket there, and two devices that count differently would both take
+// it.
+type counted struct {
+	in     func(identity.Key) bool
+	strict bool
+}
+
+func (c counted) has(dev identity.Key) bool { return c.in == nil || c.in(dev) }
+
+// inForce says the root of dev says the bucket is held to its circle,
+// in force.
+func (s *seen) inForce(dev identity.Key, bucket string) bool {
+	said := false
+	for i := range s.stand[dev] {
+		if rec := &s.stand[dev][i]; rec.Bucket == bucket && isMark(rec) {
+			if rec.Part != 1 {
+				return false
+			}
+			said = true
+		}
+	}
+	return said
+}
+
+// says is whether what the root of dev says of a bucket in rec, that it
+// keeps it or claims it, counts in the circle.
+func (s *seen) says(of counted, dev identity.Key, rec *record) bool {
+	if !of.has(dev) {
+		return false
+	}
+	return !of.strict || rec.Op != opClaims || rec.Flags&flagCircle != 0
+}
+
+// circle is whose word a device goes by for a bucket that it is
+// attached to on anchor. The devices are that device, the devices its
+// root names as shared with, the device a root of the circle says its
+// writer is attached to for the bucket, and the same from each device
+// that came in so. A root says whom a bucket is shared with only beside
+// its own keeping of it, so this is the device the bucket was attached
+// on and every device it went to from there by the keeping device's own
+// word. A bucket shared with every device of the member has every
+// device in its circle.
+//
+// Whether the rule is in force for the bucket is the word of the device
+// of the circle that keeps it at the highest number, or kept it there:
+// it is where that root says so (the mark with Part 1), and there only
+// the circle counts (strict). Where that root does not say so, it is
+// the root of an agent from before the rule, of one that has just
+// updated itself, or of one that was put back to an earlier release:
+// this device goes by every device of the member there, as that one
+// does. The same where no device of the circle says that it keeps the
+// bucket and one says that it stands by for it without saying for
+// which device: that is an agent from before that let the bucket go,
+// and it does not say where the bucket went. Where the circle says
+// nothing of the bucket at all, nothing is known of it here, and a
+// root of another device moves this one nowhere.
+func (s *seen) circle(bucket string, anchor identity.Key) counted {
+	in := map[identity.Key]bool{anchor: true}
+	every, before := false, false
+	for next := []identity.Key{anchor}; len(next) > 0; next = next[1:] {
+		for i := range s.stand[next[0]] {
+			rec := &s.stand[next[0]][i]
+			if rec.Bucket != bucket {
+				continue
+			}
+			switch {
+			case rec.Op == opStands && rec.Key == "":
+				before = true
+				continue
+			case rec.Op != opLent && rec.Op != opStands, rec.Flags&(flagIssuer|flagCircle) != 0:
+				continue
+			case rec.Op == opLent && rec.Flags&flagEvery != 0:
+				every = true
+				continue
+			}
+			k, err := identity.ParseKey(rec.Key)
+			if err != nil || k.IsZero() || in[k] {
+				continue
+			}
+			in[k] = true
+			next = append(next, k)
+		}
+	}
+	of := counted{in: func(dev identity.Key) bool { return in[dev] }}
+	if every {
+		of.in = nil
+	}
+	// The word of the device that keeps the bucket at the highest
+	// number. Two that say the same number are not one word.
+	top, kept, inForce := 0, false, false
 	for dev, recs := range s.stand {
-		if dev == self {
+		if !of.has(dev) {
 			continue
 		}
 		for i := range recs {
-			if recs[i].Bucket != bucket {
+			if recs[i].Op != opKeeps || recs[i].Bucket != bucket {
+				continue
+			}
+			switch {
+			case !kept || recs[i].Part > top:
+				top, kept, inForce = recs[i].Part, true, s.inForce(dev, bucket)
+			case recs[i].Part == top:
+				inForce = inForce && s.inForce(dev, bucket)
+			}
+		}
+	}
+	switch {
+	case kept && inForce:
+		of.strict = true
+	case kept || before:
+		return counted{}
+	}
+	return of
+}
+
+// names says the root of dev says the bucket is shared with who, and
+// not as with a device that waits: such a device takes nothing.
+func (s *seen) names(bucket string, dev, who identity.Key) bool {
+	for _, rec := range s.stand[dev] {
+		if rec.Op != opLent || rec.Bucket != bucket || rec.Flags&(flagIssuer|flagWaits|flagCircle) != 0 {
+			continue
+		}
+		if rec.Flags&flagEvery != 0 || rec.Key == who.String() {
+			return true
+		}
+	}
+	return false
+}
+
+// outside is the devices that are not of the circle and whose root says
+// that they keep the bucket above n or claim it: what a device that
+// keeps the bucket does not go by, and says.
+func (s *seen) outside(bucket string, n int, self identity.Key, of counted) []identity.Key {
+	var out []identity.Key
+	for dev, recs := range s.stand {
+		if dev == self || of.has(dev) {
+			continue
+		}
+		for i := range recs {
+			if recs[i].Bucket == bucket && (recs[i].Op == opClaims || (recs[i].Op == opKeeps && recs[i].Part > n)) {
+				out = append(out, dev)
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
+	return out
+}
+
+// most is the highest number any device of the circle but self keeps or
+// claims the bucket at, and whether any of them has a number for it.
+func (s *seen) most(bucket string, self identity.Key, of counted) (n int, numbered bool) {
+	for dev, recs := range s.stand {
+		if dev == self || !of.has(dev) {
+			continue
+		}
+		for i := range recs {
+			if recs[i].Bucket != bucket || !s.says(of, dev, &recs[i]) {
 				continue
 			}
 			switch recs[i].Op {
@@ -418,30 +708,31 @@ func (s *seen) most(bucket string, self identity.Key) (n int, numbered bool) {
 	return n, numbered
 }
 
-// ahead says a device other than self claims the bucket above n, or
-// keeps it above n: what the device that keeps it at n gives it up for.
-func (s *seen) ahead(bucket string, n int, self identity.Key) bool {
-	top, _ := s.most(bucket, self)
+// ahead says a device of the circle other than self claims the bucket
+// above n, or keeps it above n: what the device that keeps it at n
+// gives it up for.
+func (s *seen) ahead(bucket string, n int, self identity.Key, of counted) bool {
+	top, _ := s.most(bucket, self, of)
 	return top > n
 }
 
-// notBelow says a device other than self keeps the bucket at e or
-// later, or claims a number that is not below e: what a device that
-// claims e gives way to.
-func (s *seen) notBelow(bucket string, e int, self identity.Key) bool {
-	top, _ := s.most(bucket, self)
+// notBelow says a device of the circle other than self keeps the bucket
+// at e or later, or claims a number that is not below e: what a device
+// that claims e gives way to.
+func (s *seen) notBelow(bucket string, e int, self identity.Key, of counted) bool {
+	top, _ := s.most(bucket, self, of)
 	return top >= e
 }
 
-// keeper is the device other than self that keeps the bucket at the
-// highest number, or last kept it there and gave it up.
-func (s *seen) keeper(bucket string, self identity.Key) (dev identity.Key, n int, given, ok bool) {
+// keeper is the device of the circle other than self that keeps the
+// bucket at the highest number, or last kept it there and gave it up.
+func (s *seen) keeper(bucket string, self identity.Key, of counted) (dev identity.Key, n int, given, ok bool) {
 	for d, recs := range s.stand {
-		if d == self {
+		if d == self || !of.has(d) {
 			continue
 		}
 		for i := range recs {
-			if recs[i].Op == opKeeps && recs[i].Bucket == bucket && (!ok || recs[i].Part > n) {
+			if recs[i].Op == opKeeps && recs[i].Bucket == bucket && (!ok || recs[i].Part > n) && s.says(of, d, &recs[i]) {
 				dev, n, given, ok = d, recs[i].Part, recs[i].Flags&flagGiven != 0, true
 			}
 		}
@@ -449,11 +740,14 @@ func (s *seen) keeper(bucket string, self identity.Key) (dev identity.Key, n int
 	return dev, n, given, ok
 }
 
-// standers is the devices that stand by for the bucket, in the order of
-// their keys.
-func (s *seen) standers(bucket string) []identity.Key {
+// standers is the devices of the circle that stand by for the bucket,
+// in the order of their keys.
+func (s *seen) standers(bucket string, of counted) []identity.Key {
 	var out []identity.Key
 	for d, recs := range s.stand {
+		if !of.has(d) {
+			continue
+		}
 		for i := range recs {
 			if recs[i].Op == opStands && recs[i].Bucket == bucket {
 				out = append(out, d)
@@ -481,7 +775,7 @@ func (s *seen) waited(dev identity.Key, bucket string) int {
 func (s *seen) carried(dev identity.Key, bucket string) []record {
 	var out []record
 	for _, rec := range s.stand[dev] {
-		if rec.Op == opLent && rec.Bucket == bucket {
+		if rec.Op == opLent && rec.Bucket == bucket && !isMark(&rec) {
 			out = append(out, rec)
 		}
 	}
@@ -505,11 +799,21 @@ func (g *Gateway) publish(ctx context.Context) error {
 }
 
 // touch says what stands changed outside the gateway: who a bucket is
-// shared with or lent to. The next root is written for it.
-func (g *Gateway) touch() {
+// shared with or lent to. The next root is written for it. It answers
+// the count of that change (confirmed).
+func (g *Gateway) touch() uint64 {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.standGen++
-	g.mu.Unlock()
+	return g.standGen
+}
+
+// confirmed says a root reached a majority that was made at the count
+// gen of what stands, or later.
+func (g *Gateway) confirmed(gen uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.sureGen >= gen
 }
 
 // checked reads the member's roots and gives up every bucket of this
@@ -527,22 +831,76 @@ func (g *Gateway) checked(ctx context.Context, within time.Duration) (map[string
 			return nil, nil
 		}
 	}
+	// The root that was confirmed before this reading began: a bucket
+	// whose mark it carried is one no agent from before the rule has
+	// begun to take since.
+	g.mu.Lock()
+	sure := g.sureGen
+	g.mu.Unlock()
 	s, err := g.see(ctx)
 	if err != nil {
 		return nil, err
 	}
+	// Whose word counts for each bucket is asked without the lock: the
+	// lists are another's. A bucket that got its number meanwhile has
+	// none here, which is every device.
+	g.mu.Lock()
+	circles := make(map[string]counted, len(g.numbers))
+	for name, k := range g.numbers {
+		if !k.given {
+			circles[name] = counted{}
+		}
+	}
+	g.mu.Unlock()
+	for name := range circles {
+		circles[name] = g.shares(name)
+	}
 	passed := map[string]bool{}
+	strangers := map[identity.Key]bool{}
+	inForce := 0
 	g.mu.Lock()
 	for name, k := range g.numbers {
-		if !k.given && s.ahead(name, k.n, g.cfg.Device) {
+		if k.given {
+			continue
+		}
+		if s.ahead(name, k.n, g.cfg.Device, circles[name]) {
 			k.given, k.since = true, g.cfg.Now()
 			g.standGen++
 			k.gen = g.standGen
 			passed[name] = true
+			continue
+		}
+		if !k.inForce && !circles[name].strict && k.mark <= sure {
+			// Nobody is ahead, of every device of the member and by all
+			// they say, in a reading that began after the root that
+			// carries the bucket's mark was confirmed: no agent from
+			// before the rule took the bucket, and none takes it from
+			// now on. The rule is in force, and the next root says so.
+			k.inForce = true
+			g.standGen++
+			inForce++
+		}
+		for _, d := range s.outside(name, k.n, g.cfg.Device, circles[name]) {
+			strangers[d] = true
 		}
 	}
 	g.sureAt, g.saw = s.began, s
+	told := len(strangers) > 0 && g.cfg.Now().Sub(g.strangersSaid) >= time.Hour
+	if told {
+		g.strangersSaid = g.cfg.Now()
+	}
 	g.mu.Unlock()
+	if told {
+		var short []string
+		for d := range strangers {
+			short = append(short, d.Short())
+		}
+		sort.Strings(short)
+		g.log.Warn("a device of the member that a bucket of this device is not shared with says that it keeps the bucket or claims it: this device does not go by it. Share the bucket with that device, or revoke the device if it is not yours any more", "devices", short)
+	}
+	if inForce > 0 {
+		g.log.Info("a bucket this device keeps is held to the devices it is shared with from now on: no device on an earlier release takes it, and what a device it is not shared with says of it counts for nothing", "buckets", inForce)
+	}
 	if len(passed) > 0 {
 		g.log.Info("another device of the member claims a bucket this device kept, or keeps it at a later number: this device gave it up and answers nothing more for it", "buckets", len(passed))
 		if err := g.publish(ctx); err != nil && ctx.Err() == nil {
@@ -718,7 +1076,7 @@ func (g *Gateway) number(ctx context.Context, bucket string) (int, *apiError) {
 		if k == nil && !roomed {
 			g.mu.Unlock()
 			// That it is kept, and whom it is shared with and lent to.
-			more := []record{{Op: opKeeps, Bucket: bucket, Part: 1}}
+			more := []record{{Op: opKeeps, Bucket: bucket, Part: 1}, mark(bucket, true)}
 			if g.cfg.Carried != nil {
 				more = append(more, g.cfg.Carried(bucket)...)
 			}
@@ -729,7 +1087,10 @@ func (g *Gateway) number(ctx context.Context, bucket string) (int, *apiError) {
 		}
 		if k == nil {
 			g.standGen++
-			k = &keeping{n: 1, gen: g.standGen}
+			// Held to its circle from its first number on: nothing took
+			// a bucket that had none, and the first root that says the
+			// number says the mark.
+			k = &keeping{n: 1, gen: g.standGen, inForce: true}
 			g.numbers[bucket] = k
 			g.log.Info("a device stands by for a bucket of this device: the bucket has a number, and this device reads the roots before it answers OK for it")
 		}
@@ -752,7 +1113,7 @@ func (g *Gateway) standFor(ctx context.Context, bucket string, on bool, after in
 	g.mu.Lock()
 	_, stands := g.standby[bucket]
 	g.mu.Unlock()
-	if on && !stands && !g.fits(record{Op: opStands, Bucket: bucket, Part: after}) {
+	if on && !stands && !g.fits(record{Op: opStands, Bucket: bucket, Part: after, Key: g.cfg.Device.String()}) {
 		return errNoRoom
 	}
 	g.mu.Lock()
@@ -816,15 +1177,27 @@ func (g *Gateway) Take(ctx context.Context, bucket string) (int, error) {
 		if err != nil {
 			return 0, fmt.Errorf("the roots of your devices could not be read surely, and a bucket is taken only then: %w", err)
 		}
-		top, numbered := s.most(bucket, g.cfg.Device)
+		of, ok := g.circleOf(s, bucket)
+		if !ok {
+			if s.gone[bucket] {
+				return 0, ErrKeeperRevoked
+			}
+			return 0, ErrNotAttached
+		}
+		top, numbered := s.most(bucket, g.cfg.Device, of)
 		if !numbered && k == nil {
 			if s.gone[bucket] {
 				return 0, ErrKeeperRevoked
 			}
 			return 0, ErrNoNumber
 		}
+		// A device that the root it would take the bucket from does not
+		// name writes no claim: it would give it up again (decide).
+		if from, n, _, ok := s.keeper(bucket, g.cfg.Device, of); ok && n > mine && g.lists() && !s.names(bucket, from, g.cfg.Device) {
+			return 0, ErrNotNamed
+		}
 		e := max(top, mine) + 1
-		if !g.fits(record{Op: opClaims, Bucket: bucket, Part: e}) {
+		if !g.fits(record{Op: opClaims, Bucket: bucket, Part: e, Flags: flagCircle}) {
 			return 0, errNoRoom
 		}
 		g.mu.Lock()
@@ -860,11 +1233,17 @@ func (g *Gateway) decide(ctx context.Context, bucket string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("the roots of your devices could not be read surely after the claim was written: %w", err)
 	}
-	if s.notBelow(bucket, e, g.cfg.Device) {
+	of, attached := g.circleOf(s, bucket)
+	if !attached {
+		// Detached since the claim was written.
+		g.withdraw(ctx, bucket)
+		return 0, ErrNotAttached
+	}
+	if s.notBelow(bucket, e, g.cfg.Device, of) {
 		g.withdraw(ctx, bucket)
 		return 0, ErrOutrun
 	}
-	from, n, _, ok := s.keeper(bucket, g.cfg.Device)
+	from, n, _, ok := s.keeper(bucket, g.cfg.Device, of)
 	if !ok && mine == nil {
 		g.withdraw(ctx, bucket)
 		if s.gone[bucket] {
@@ -878,13 +1257,23 @@ func (g *Gateway) decide(ctx context.Context, bucket string) (int, error) {
 		delete(g.claims, bucket)
 		delete(g.standby, bucket)
 		g.standGen++
-		g.numbers[bucket] = &keeping{n: e, gen: g.standGen}
+		// Held to its circle as it was: no agent from before the rule
+		// took it meanwhile, or it would be that one's.
+		g.numbers[bucket] = &keeping{n: e, gen: g.standGen, inForce: mine.inForce, mark: g.standGen}
 		g.mu.Unlock()
 		g.log.Info("this device keeps again a bucket it had given up, which no other device took", "number", e)
 		if err := g.publish(ctx); err != nil {
 			return e, fmt.Errorf("the bucket is this device's again, and the root that says so did not reach a majority yet (%w): it answers once it has", err)
 		}
 		return e, nil
+	}
+	// Only from a root that names this device: the device that keeps
+	// the bucket goes by the claims of the devices it shares it with,
+	// and a taking it does not go by would leave two devices with the
+	// bucket.
+	if g.lists() && !s.names(bucket, from, g.cfg.Device) {
+		g.withdraw(ctx, bucket)
+		return 0, ErrNotNamed
 	}
 	// As it is in that device's root: the tree, and the changes the
 	// device was told OK for and had not folded.
@@ -915,7 +1304,7 @@ func (g *Gateway) decide(ctx context.Context, bucket string) (int, error) {
 	g.mu.Lock()
 	waited := g.standby[bucket]
 	g.mu.Unlock()
-	says := append(s.carried(from, bucket), record{Op: opKeeps, Bucket: bucket, Part: e})
+	says := append(s.carried(from, bucket), record{Op: opKeeps, Bucket: bucket, Part: e}, mark(bucket, true))
 	if waited > 0 {
 		says = append(says, record{Op: opWaited, Bucket: bucket, Part: waited})
 	}
@@ -958,7 +1347,12 @@ func (g *Gateway) decide(ctx context.Context, bucket string) (int, error) {
 		g.waited[bucket] = waited
 	}
 	g.standGen++
-	g.numbers[bucket] = &keeping{n: e, gen: g.standGen}
+	// Taken from a device that held it to its circle, the bucket is held
+	// so from its first root here: only devices that know the rule
+	// could take it there. Taken from an agent from before the rule,
+	// every device still counts until a reading after that root shows
+	// nobody ahead (checked).
+	g.numbers[bucket] = &keeping{n: e, gen: g.standGen, inForce: s.inForce(from, bucket), mark: g.standGen}
 	g.sureAt = time.Time{}
 	g.mu.Unlock()
 	g.log.Info("this device took a bucket from the device that kept it", "from", from.Short(), "number", e, "changes_that_waited", len(after))
@@ -1031,8 +1425,13 @@ func (g *Gateway) tick(ctx context.Context) {
 		return
 	}
 	// Who a bucket is shared with and lent to changes outside the
-	// gateway: the root is written again when it says otherwise.
-	if g.numbered() {
+	// gateway, and so does the device this one is attached to for a
+	// bucket it stands by for: the root is written again when it says
+	// otherwise.
+	g.mu.Lock()
+	says := len(g.numbers)+len(g.standby) > 0
+	g.mu.Unlock()
+	if says {
 		stand, _ := g.standing()
 		g.mu.Lock()
 		if g.sureGen == g.standGen && sumOf(stand) != g.sureSum {
@@ -1102,11 +1501,12 @@ func (g *Gateway) tick(ctx context.Context) {
 		return
 	}
 	for _, b := range given {
-		to, n, gone, ok := s.keeper(b.name, g.cfg.Device)
+		of := g.shares(b.name)
+		to, n, gone, ok := s.keeper(b.name, g.cfg.Device, of)
 		switch {
 		case ok && n > b.n && !gone:
 			g.leave(ctx, b.name, to, s.waited(to, b.name))
-		case s.ahead(b.name, b.n, g.cfg.Device) && g.cfg.Now().Sub(b.since) < 2*regainAfter:
+		case s.ahead(b.name, b.n, g.cfg.Device, of) && g.cfg.Now().Sub(b.since) < 2*regainAfter:
 			// Claimed, and not taken yet: the device that claims it is
 			// given its time. A claim whose device went away with it is
 			// passed by a later number.
@@ -1169,7 +1569,7 @@ func (g *Gateway) standAgain(bucket string, to identity.Key, waited int) {
 	if !ok {
 		return
 	}
-	if !g.fits(record{Op: opStands, Bucket: bucket, Part: after}) {
+	if !g.fits(record{Op: opStands, Bucket: bucket, Part: after, Key: to.String()}) {
 		g.log.Warn("another device took a bucket of this device, which does not stand by for it by itself: it has " + standFull)
 		return
 	}
@@ -1206,8 +1606,23 @@ type SwitchStatus struct {
 	StandsBy bool `json:"stands_by,omitempty"`
 	After    int  `json:"after,omitempty"`
 	Unheard  bool `json:"unheard,omitempty"`
+	// Counted is the devices the bucket was shared with and is not any
+	// more, whose word about it this device goes by still, and
+	// CountedEvery says that those are all of the member's: a device is
+	// counted until this device has read that it does not claim the
+	// bucket.
+	Counted      []string `json:"counted,omitempty"`
+	CountedEvery bool     `json:"counted_every,omitempty"`
+	// EveryCounts says that this device goes by every device of the
+	// member for the bucket, as before the rule of whose word counts:
+	// the root of the device that keeps it does not say yet that the
+	// bucket is held to the devices it is shared with. That device runs
+	// an earlier release, or has come from one and has not read the
+	// roots since.
+	EveryCounts bool `json:"every_counts,omitempty"`
 	// Standbys is the devices that stood by for the bucket when the
-	// roots were last read, and Read when that was.
+	// roots were last read, of those this device goes by for it, and
+	// Read when that was.
 	Standbys []string  `json:"standbys,omitempty"`
 	Read     time.Time `json:"read,omitzero"`
 }
@@ -1215,7 +1630,6 @@ type SwitchStatus struct {
 // switchStatus is the buckets of the switch for a status.
 func (g *Gateway) switchStatus() []SwitchStatus {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	by := map[string]*SwitchStatus{}
 	get := func(name string) *SwitchStatus {
 		if by[name] == nil {
@@ -1228,6 +1642,7 @@ func (g *Gateway) switchStatus() []SwitchStatus {
 		st := get(name)
 		st.Number, st.Keeps, st.Given = k.n, !k.given, k.given
 		st.Unsure = st.Keeps && blind
+		st.EveryCounts = !k.inForce
 	}
 	for name, n := range g.claims {
 		get(name).Claims = n
@@ -1236,13 +1651,25 @@ func (g *Gateway) switchStatus() []SwitchStatus {
 		st := get(name)
 		st.StandsBy, st.After = true, n
 	}
+	saw := g.saw
+	g.mu.Unlock()
+	// The devices that stand by are those this device goes by for the
+	// bucket: its lists are asked without the lock.
 	out := make([]SwitchStatus, 0, len(by))
 	for _, st := range by {
-		if g.saw != nil {
-			for _, d := range g.saw.standers(st.Bucket) {
-				st.Standbys = append(st.Standbys, d.String())
+		if saw != nil {
+			if of, ok := g.circleOf(saw, st.Bucket); ok {
+				for _, d := range saw.standers(st.Bucket, of) {
+					st.Standbys = append(st.Standbys, d.String())
+				}
+				if st.Number == 0 {
+					// A bucket of another device: by what the roots
+					// said when they were last read.
+					_, numbered := saw.most(st.Bucket, g.cfg.Device, of)
+					st.EveryCounts = numbered && !of.strict
+				}
 			}
-			st.Read = g.saw.began
+			st.Read = saw.began
 		}
 		out = append(out, *st)
 	}

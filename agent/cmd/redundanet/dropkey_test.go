@@ -382,7 +382,7 @@ func TestAnOfferTheNodeDoesNotTakeIsNotConfirmed(t *testing.T) {
 func TestTheAgentFinishesAtItsStart(t *testing.T) {
 	seed := testPhrase(20)
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	goes := []string{"local.sqlite", "local.sqlite-shm", "local.sqlite-wal", "runs.json", "cleanup.json", "conversion.json", "s3.json", "s3-shared.json", "seats.json", "a-file-of-a-later-version"}
+	goes := []string{"local.sqlite", "local.sqlite-shm", "local.sqlite-wal", "runs.json", "cleanup.json", "conversion.json", "s3.json", "s3-shared.json", "s3-unsharing.json", "seats.json", "a-file-of-a-later-version"}
 	goesDirs := []string{"spool", "s3-listings"}
 	stays := []string{"manifest.yaml", "manifest.sig", "operators.yaml", "anchor.yaml", "revocations.cbor", "seats-ended.cbor", "network.yaml", "api.addr", "api.token", "statements.json", "devices.yaml", "storage-server", "storage-id", "service.log"}
 	staysDirs := []string{"redundanet3", "bin", "versions", "updates", "store"}

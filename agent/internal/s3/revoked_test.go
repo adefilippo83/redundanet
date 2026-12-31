@@ -43,6 +43,13 @@ func (r *revokes) known(more func(*ServiceConfig)) func(*ServiceConfig) {
 	}
 }
 
+// claimOf is a claim as a device that knows the rule writes it (RFC
+// 0007, "Whose word about a bucket counts"). A claim without the flag
+// is one of an agent from before.
+func claimOf(bucket string, n int) record {
+	return record{Op: opClaims, Bucket: bucket, Part: n, Flags: flagCircle}
+}
+
 // rootSaying writes a root of a device whose tail holds recs.
 func rootSaying(t *testing.T, n *shareNet, dev identity.Key, recs ...record) {
 	t.Helper()
@@ -107,7 +114,7 @@ func TestTheRootOfARevokedDeviceSaysNothingOfABucket(t *testing.T) {
 	// keeping device gives the bucket up.
 	other := deviceKey(11)
 	rootSaying(t, n, other,
-		record{Op: opClaims, Bucket: "kept", Part: 40},
+		claimOf("kept", 40),
 		record{Op: opKeeps, Bucket: "elsewhere", Part: 3})
 	if r := k.do("PUT", "/kept/second", nil, nil, []byte("second")); r.Status != 503 {
 		t.Fatalf("a change beside the claim of a device that is the member's: %d %s", r.Status, r.Body)
@@ -142,10 +149,10 @@ func TestTheRootOfARevokedDeviceSaysNothingOfABucket(t *testing.T) {
 	if _, in := s.views[other]; in {
 		t.Fatal("the root of a revoked device is in the reading")
 	}
-	if top, _ := s.most("kept", a.key); top != 2 {
+	if top, _ := s.most("kept", a.key, counted{}); top != 2 {
 		t.Fatalf("the highest number of the bucket beside a revoked device's claim: %d", top)
 	}
-	if dev, _, _, ok := s.keeper("elsewhere", a.key); ok {
+	if dev, _, _, ok := s.keeper("elsewhere", a.key, counted{}); ok {
 		t.Fatalf("a bucket is kept by a revoked device: %s", dev.Short())
 	}
 	// A bucket whose only keeper is a revoked device is taken by no
@@ -153,7 +160,8 @@ func TestTheRootOfARevokedDeviceSaysNothingOfABucket(t *testing.T) {
 	if _, err := a.s.Take(ctx, "elsewhere"); !errors.Is(err, ErrKeeperRevoked) {
 		t.Fatalf("taking a bucket that only a revoked device keeps: %v", err)
 	}
-	if _, err := a.s.Take(ctx, "nowhere"); !errors.Is(err, ErrNoNumber) {
+	// A bucket this device is attached to nowhere is none it takes.
+	if _, err := a.s.Take(ctx, "nowhere"); !errors.Is(err, ErrNotAttached) {
 		t.Fatalf("taking a bucket that no device keeps: %v", err)
 	}
 	// The device that stands by still takes the bucket from the one

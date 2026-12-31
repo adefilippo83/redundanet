@@ -213,6 +213,21 @@ type Service struct {
 	smu    sync.Mutex
 	shr    sharing
 	shrErr string // why the list did not read, when it did not
+	// The devices a bucket was taken back from and that are counted
+	// still (counted.go), under smu: uns as the file has them and
+	// unsErr why the file did not read. unsSeq counts the changes of a
+	// bucket's, and unsSure is one more than the count at which a root
+	// that says whom the bucket is shared with was confirmed: neither
+	// outlives the agent, so the root is written once after a start.
+	uns     map[string]*unsharedFrom
+	unsErr  string
+	unsSeq  map[string]uint64
+	unsSure map[string]uint64
+	// arr is the devices a bucket is being shared with, which wait
+	// until it is (arrive), under smu; shmu is held by the one that
+	// shares a bucket just now, and is taken before smu.
+	arr    map[string]*unsharedFrom
+	shmu   sync.Mutex
 	att    atomic.Pointer[map[string]*attachment]
 	asking map[uint64]*asking
 	askSeq uint64
@@ -297,6 +312,14 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		s.log.Error("the list of the buckets this device shares did not read; it shares none and is attached to none", "err", err)
 	}
 	s.place(shr.clone())
+	s.unsSeq, s.unsSure, s.arr = map[string]uint64{}, map[string]uint64{}, map[string]*unsharedFrom{}
+	if s.uns, err = loadUnsharing(cfg.DataDir); err != nil {
+		// It goes by every device of the member, as an agent from
+		// before the file does, and does not write over it.
+		s.unsErr = err.Error() + ": this device goes by what the root of every device of yours says of its buckets, and takes a bucket that has a number back from no device, until the file is mended or removed"
+		s.uns = map[string]*unsharedFrom{}
+		s.log.Error("the list of the devices a bucket was taken back from did not read; every device of the member is counted", "err", err)
+	}
 	if err := s.setAuto(cfg.AttachAtStart, cfg.times); err != nil {
 		return nil, err
 	}
@@ -342,6 +365,7 @@ func (s *Service) gateway() (*Gateway, error) {
 		Pages:    s.cfg.Pages != nil && s.cfg.Pages(),
 		Attached: s.keeperOf, AttachedList: s.attachedList, Removing: s.removing, Awaited: s.awaits,
 		Carried: s.carried, Adopt: s.adopt, Took: s.took, Left: s.left, Stand: s.stand, Dropped: s.dropped, Revoked: s.cfg.Revoked,
+		Counts: s.goesBy, AttachedTo: s.attachedKey,
 		SeatEnded: s.cfg.SeatEnded, InFlight: &s.inFlight}
 	if s.cfg.Tune != nil {
 		s.cfg.Tune(&cfg)
@@ -701,6 +725,9 @@ func (s *Service) Status(ctx context.Context) *Status {
 	st.Waiting, st.WaitingBytes, st.WaitingLimit, st.Uploads = len(g.journal)-g.cut, g.noteLen, g.cfg.HardTail, len(g.uploads)
 	g.mu.Unlock()
 	st.Switch = g.switchStatus()
+	for i := range st.Switch {
+		st.Switch[i].Counted, st.Switch[i].CountedEvery = s.countedStill(st.Switch[i].Bucket)
+	}
 	s.fmu.Lock()
 	for i := range st.Switch {
 		if f := s.follows[st.Switch[i].Bucket]; f != nil && st.Switch[i].StandsBy {

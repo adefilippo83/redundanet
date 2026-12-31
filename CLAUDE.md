@@ -305,9 +305,100 @@ that chain.
   of the device, serial 0, by the device's own member (`revokedDevice`
   in `cmd/redundanet`): a revocation that names a serial changes
   nothing here. A device's own root is always in its reading. Until a
-  device is revoked its root counts as any of the member's: who may
-  keep a bucket is not a record of its own
+  device is revoked its root counts where the bucket is shared with it,
+  by the rule below
   (`TestTheRootOfARevokedDeviceSaysNothingOfABucket`).
+- **A device goes by what a root says of a bucket only within the
+  bucket's circle** (RFC 0007, step 5). On the device that keeps the
+  bucket, or gave it up and has not let it go, the circle is the devices
+  it shares the bucket with by its own list and the ones that wait
+  (`Service.goesBy` in `internal/s3`, behind `Config.Counts`). On a
+  device that is attached or stands by it is the device it is attached
+  to, the devices that one's root names in `lnd`, the device a `sby` of
+  the circle names, and the same from each (`seen.circle`). `most`,
+  `ahead`, `notBelow`, `keeper` and `standers` take the circle, and
+  nothing reads a `kps`, a `clm` or a `sby` of another device past them.
+  A bucket shared with every device has every device in its circle. A
+  device takes a bucket only from a root that names it, and not as a
+  device that waits (`seen.names`), which it looks for before it writes
+  a claim and again once the claim is confirmed (`ErrNotNamed`), and a
+  device that neither keeps the bucket nor is attached to it takes none
+  (`ErrNotAttached`). A bucket that was given up says whom it is shared
+  with for as long as it has not left (`standing`). The circle itself
+  came with no record: `sby` carries in `Key` the device its writer is
+  attached to, which an earlier agent does not read, and a `sby` without
+  it is one of a release before (`TestWhoseWordAboutABucketCounts`,
+  `TestTheCircleOfABucket`,
+  `TestABucketIsTakenOnlyByADeviceItsRootNames`). What a device noted of
+  the device it was attached to, since when that one gave no answer and
+  until when the roots are not read again, is that device's: it is
+  forgotten when a person attaches the device again or detaches it
+  (`anew`, `TestADeviceAttachedAgainByHandLooksAnew`).
+- **The rule of whose word counts is in force for a bucket where a root
+  says so, and an earlier agent takes no bucket from such a root.** A
+  device that keeps a bucket with a number, or gave it up and has not
+  let it go, writes beside its `kps` a `lnd` that names nobody, with
+  `flagCircle` (`mark` in `internal/s3`, `records.go`): `Part` 1 says
+  the rule is in force, `Part` 0 that it is not yet. An agent from
+  before reads no lending with a flag it does not know and takes no
+  bucket whose root has one, so from the first root with the mark none
+  takes the bucket. The device puts the rule in force only after a root
+  with the mark was confirmed and a reading that began after it showed
+  nobody ahead, of every device of the member and by all they say
+  (`checked`): a taking that an earlier agent began on the root before
+  is seen there, and is given the bucket as it was. A bucket is in
+  force from its first root when it is given its first number
+  (`number`) or is taken from a device whose root says so (`decide`),
+  and a device that finds its own root without `Part` 1 begins again
+  (`place`). Until then the keeping device goes by every device
+  (`shares`). A device that is attached or stands by goes by the word
+  of the device of its circle that keeps the bucket at the highest
+  number (`seen.circle`): where that root does not say `Part` 1, or
+  where no device of the circle keeps the bucket and one stands by
+  without saying for which device, every device of the member counts
+  and all they say, as before the rule; where the circle says nothing
+  of the bucket, no other root counts. Where the rule is in force a
+  `clm` counts only with `flagCircle`, which a device that knows the
+  rule writes, and a `kps` of a device of the circle counts as it is
+  written (`says`). Whether the rule is in force is never decided by a
+  device's own version, only by a root: two devices that count
+  differently would both take a bucket
+  (`TestTheRuleIsInForceAfterARootAndAReading`,
+  `TestABucketTakenFromADeviceWhoseRuleIsNotInForce`,
+  `TestADeviceAttachedToOneFromBeforeThatLetTheBucketGo`,
+  `TestTheCircleOfABucket`). The mark has one form (`isMark`), is
+  pinned with the flags and has its room (`fits`).
+- **Whom a bucket that has a number is shared with changes by writing
+  and then reading, through a device that waits.** A `lnd` with
+  `flagWaits` names a device that is counted and takes nothing: it is of
+  the circle, `seen.names` is false for it, and the keeping device
+  counts it from before its root says so until after the root says so no
+  longer (`carried`, `goesBy`). A device the bucket is shared with from
+  now on waits until the root that says so is confirmed and a reading
+  that began after it shows no device of the circle that claims the
+  bucket; beside such a claim the bucket is not shared (`arrive` in
+  `internal/s3`, `counted.go`). A device the bucket is taken back from
+  is answered no longer at once, and waits, in `s3-unsharing.json`,
+  until the root in which it waits is confirmed and a reading that began
+  after it shows no `clm` of the device as a device that knows the rule
+  writes it and no `kps` of it above this device's number (`settle`): an
+  earlier agent takes no bucket whose root carries the mark of the rule
+  above, so what it claims holds nothing up. A device is on the list of
+  the shared or on that of the waiting at every moment: the second is
+  written first (`stillCounted`), with the interface off too, since the
+  root says what it said. A device that takes the bucket takes the ones
+  that wait along as they are, and ends their waiting itself (`adopt`).
+  An earlier agent does not read a `lnd` with that flag and takes no
+  bucket beside it, which is what should happen; the flag is pinned with
+  the others (`TestTheRecordsOfASwitchArePinned`). The waiting form of a
+  record has its room (`fitsWaiting`). The file is read strictly, and
+  one the agent does not read counts every device, refuses the unshare
+  of such a bucket and is not written over
+  (`TestABucketIsSharedByWritingAndThenReading`,
+  `TestADeviceThatWaitsTakesNothing`,
+  `TestABucketIsTakenBackByWritingAndThenReading`,
+  `TestTheDevicesCountedStillAreReadStrictly`). There is no clock in it,
+  as in the rest of the switch.
 - **Standing by and taking are the command line's alone**
   (`needS3Switch` in `internal/api`,
   `TestStandingByAndTakingAreTheCommandLines`): no session of the page
