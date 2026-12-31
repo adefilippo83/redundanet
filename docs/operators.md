@@ -133,7 +133,7 @@ The join form opens an issue; the workflow validates it and opens the pull reque
 
 ## A member leaving
 
-Set `status: leaving` with `leaving_since: YYYY-MM-DD`, raise the revision, sign, merge. Servers note the time and purge that member's shares and roots once `grace_days` (30 by default; the days of [the retention lock](#the-retention-lock) when the manifest sets one with more) have run on their own clocks with the manifest still saying so; a member who reappears as active before that clears the note. Remove the entry after the grace period. The repository's history keeps every revision.
+Set `status: leaving` with `leaving_since: YYYY-MM-DD`, raise the revision, sign, merge. Servers note the time and purge that member's shares and roots once `grace_days` (30 by default; the days of [the retention lock](#the-retention-lock) when the manifest sets one with more) have run on their own clocks with the manifest still saying so; a member who reappears as active before that clears the note. A revision that names fewer `grace_days` does not shorten that wait ([below](#grace-minimum-version-signature-age)). Remove the entry after the grace period. The repository's history keeps every revision.
 
 ## A member's phrase was disclosed
 
@@ -181,7 +181,7 @@ network:
 
 ## Grace, minimum version, signature age
 
-- `grace_days`: how long servers keep a leaving member's data. Deletion waits for it on every server's own clock, which is also the time a signed manifest nobody merged would be noticed.
+- `grace_days`: how long servers keep a leaving member's data. Deletion waits for it on every server's own clock, which is also the time a signed manifest nobody merged would be noticed. A server goes by the grace it has in force, and a revision only lengthens that at once. More days are in force on a server as it applies the revision, also for a member it had already noted. Fewer days are in force only once the days of the grace in force have run on that server's own clock, counted from when it first saw the shorter one, with the manifest still naming it; a revision that names the grace in force again ends the wait. And a member is kept for the grace that was in force when the server noted them, when that is the longer of the two. So a revision that removes a member and lowers `grace_days` in one step drops that member's data no sooner than the grace before it said. `storage status` on a server says the days in force and, while a shorter grace waits, until when; its output is shown under [the retention lock](#the-retention-lock).
 - `min_version`: the lowest agent version admitted. The self-updater installs a release that satisfies it, so raise it only to a version the index already carries on the `stable` channel. A device on which that version failed probation tries it once more for each manifest revision signed while `min_version` requires it, also when it was waiting for `redundanet update retry`: raising the revision is how you ask every device again.
 - `signature_max_age_days` (90 by default): re-sign before it runs out, even with no change, or new devices wait.
 
@@ -217,7 +217,7 @@ retention lock: 90 days, in force since 2026-12-20 10:00 UTC
   nothing is dropped in less: a deleted object, a removed member's data, a surplus share, the newest root of each day
   the manifest asks for 30 days: this one stays in force until 2027-03-20 10:00 UTC
 deleted by their owners and still kept: 1204 objects, each for 90 days; the first goes on 2027-01-15 08:00 UTC
-members leaving or removed whose data is still kept: 0
+members leaving or removed whose data is still kept: 0, each for 90 days
 roots kept: 57
 ```
 
@@ -285,7 +285,7 @@ sudo -u redundanet3 /var/lib/redundanet3/bin/redundanet storage drop --storage-p
 
 The census reports the loss within seconds and the hub issues a task at once. `redundanet object check CAP` from any device of the owner prints the storage index and the holders to pick from.
 
-The other way round, an object with more complete shares than n (a server that came back after its shares were made again elsewhere) shows as "with surplus" on the status page. The hub hints at one holder, which asks the others itself and gives its copy up once every share number stays complete without it. A holder takes the word only of storage servers it has seen in the manifest for a week without a break, and the hub hints on those alone. So for a week after a storage server is added to the manifest, or put back on it, the copies it duplicates stay where they are. Under [a retention lock](#the-retention-lock) the week is the lock's days. Nothing is lost by it: surplus is disk space, not data.
+The other way round, an object with more complete shares than n (a server that came back after its shares were made again elsewhere) shows as "with surplus" on the status page. The hub hints at one holder, which asks the others itself and gives its copy up once every share number stays complete without it. Before it asks, the holder marks the copy as going, and from then on it tells every other device what it holds without that copy. So two holders of the same share number that are hinted at the same moment do not each give their copy up on the word of the other: at least one of them is asked after it marked, and then both may keep the copy until the next hint finds one of them alone. A holder that kept its copy takes the mark away, and a holder gives up one share at a time. A holder takes the word only of storage servers it has seen in the manifest for a week without a break, and the hub hints on those alone. So for a week after a storage server is added to the manifest, or put back on it, the copies it duplicates stay where they are. Under [a retention lock](#the-retention-lock) the week is the lock's days. Nothing is lost by it: surplus is disk space, not data.
 
 ## Diagnostics from a member
 

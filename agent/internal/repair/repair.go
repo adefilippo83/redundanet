@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/adefilippo83/redundanet/agent/internal/identity"
@@ -44,6 +45,11 @@ type Config struct {
 // queueSize bounds the tasks waiting; a hub never issues more than a few.
 const queueSize = 32
 
+// releaseWaiting bounds the surplus hints that wait their turn. A hub
+// sends a holder a few in a pass and looks at an object again an hour
+// later, so a hint that is not taken is not lost.
+const releaseWaiting = 64
+
 type job struct {
 	task   *wire.RepairTask
 	report func(*wire.TaskReport) error
@@ -57,6 +63,16 @@ type Worker struct {
 
 	mu sync.Mutex
 	st Status
+
+	// releasing is held for the whole of a release: one at a time on a
+	// node (see release). waiting counts the hints that wait for it.
+	releasing sync.Mutex
+	waiting   atomic.Int32
+	// at is called, in tests, at three moments of a release: "marked",
+	// after the share was marked as going and before the others are
+	// asked, "asked", when they have answered, and "decided", before the
+	// share is removed.
+	at func(moment string)
 }
 
 // Status is what the local page shows about repair.
@@ -404,12 +420,18 @@ func (w *Worker) beginPut(ctx context.Context, dev identity.Key, sd *object.Sign
 	return ps, false, nil
 }
 
-// Release answers a hub's surplus hint in the background.
+// Release answers a hub's surplus hint in the background. The hints are
+// answered one at a time, and one that finds too many waiting is not
+// taken: the copy is kept, and the hub hints again.
 func (w *Worker) Release(h *wire.ReleaseHint) {
+	if w.waiting.Add(1) > releaseWaiting {
+		w.waiting.Add(-1)
+		w.log.Info("surplus share kept", "si", objectID(h.StorageIndex), "n", h.Number, "reason", "too many hints wait their turn")
+		return
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*w.cfg.Timeout)
-		defer cancel()
-		if err := w.release(ctx, h); err != nil {
+		defer w.waiting.Add(-1)
+		if err := w.release(context.Background(), h); err != nil {
 			w.log.Info("surplus share kept", "si", objectID(h.StorageIndex), "n", h.Number, "reason", err)
 			return
 		}
@@ -430,7 +452,26 @@ func (w *Worker) Release(h *wire.ReleaseHint) {
 // many, talks nobody out of anything for that long. Such a server is not
 // asked. Under a retention lock the store asks for the lock's days in
 // place of the week (store.ListedFor).
+//
+// The rule is to write and then to read. Before the node asks anybody it
+// marks the share as going (store.Going), and from then on it tells every
+// other device what it holds without that share. So of two nodes that
+// give up the same share number at the same moment, at least one is
+// asked after it marked: the other is told that the number is not there,
+// and keeps its copy. Without the mark each would hear that the other
+// has it, and both copies would go. The mark is taken away when the
+// share was removed and when it was kept.
+//
+// A node gives up one share at a time. What it keeps of an object is
+// read only once the release before this one is over, so two shares of
+// one object are never each given up on the count of the other, which
+// would leave another holder accounted for more share numbers than
+// placement gives one server.
 func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
+	w.releasing.Lock()
+	defer w.releasing.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 5*w.cfg.Timeout)
+	defer cancel()
 	m := w.cfg.Manifest()
 	if m == nil {
 		return errors.New("no manifest")
@@ -452,6 +493,12 @@ func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
 	}
 	if dhash != object.Hash(h.DescriptorHash) {
 		return errors.New("the hint names another descriptor")
+	}
+	// Written before anything is read: see above.
+	done := w.cfg.Store.Going(owner, si, h.Number)
+	defer done()
+	if w.at != nil {
+		w.at("marked")
 	}
 	listed := map[identity.Key]bool{}
 	for _, s := range m.Storage {
@@ -477,6 +524,9 @@ func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
 		}
 		others[dev] = pres.Complete
 	}
+	if w.at != nil {
+		w.at("asked")
+	}
 	var mine []uint8
 	if p, err := w.cfg.Store.Has(owner, si); err == nil && p != nil && p.DescriptorHash == dhash {
 		mine = p.Complete
@@ -490,6 +540,9 @@ func (w *Worker) release(ctx context.Context, h *wire.ReleaseHint) error {
 			return fmt.Errorf("%w (%d of the other holders not asked: on the list of storage servers for less than %d days%s)", err, unsettled, days, lock)
 		}
 		return err
+	}
+	if w.at != nil {
+		w.at("decided")
 	}
 	return w.cfg.Store.Remove(owner, si, h.Number, "surplus: every share number stays complete without it")
 }

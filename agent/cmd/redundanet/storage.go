@@ -99,6 +99,10 @@ func storageStatus(w io.Writer, disk, dataDir string, floorGB int64) error {
 	if err != nil {
 		return err
 	}
+	grace, err := st.Grace()
+	if err != nil {
+		return err
+	}
 	when := func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
 	if lock.Days == 0 {
 		fmt.Fprintln(w, "retention lock: none")
@@ -121,11 +125,22 @@ func storageStatus(w io.Writer, disk, dataDir string, floorGB int64) error {
 		fmt.Fprintf(w, "; the first goes on %s", when(held.DeletedFirst.Add(lock.DeletedKept())))
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "members leaving or removed whose data is still kept: %d", held.Gone)
+	// The grace is in days of 24 hours, as the manifest names it.
+	days := func(n int) string {
+		if n == 1 {
+			return "1 day"
+		}
+		return fmt.Sprintf("%d days", n)
+	}
+	graceDays := func(d time.Duration) int { return int(d / (24 * time.Hour)) }
+	fmt.Fprintf(w, "members leaving or removed whose data is still kept: %d, each for %s", held.Gone, days(max(graceDays(grace.Span), lock.Days)))
 	if held.Gone > 0 {
-		fmt.Fprintf(w, ", the first noted on %s", when(held.GoneFirst))
+		fmt.Fprintf(w, "; the first noted on %s", when(held.GoneFirst))
 	}
 	fmt.Fprintln(w)
+	if grace.Waiting {
+		fmt.Fprintf(w, "  the manifest names a grace of %s: the %s in force stay until %s\n", days(graceDays(grace.Next)), days(graceDays(grace.Span)), when(grace.NextAt))
+	}
 	fmt.Fprintf(w, "roots kept: %d\n", held.Roots)
 	return nil
 }

@@ -87,6 +87,12 @@ func (d *Descriptor) check() error {
 	if d.Network == "" {
 		return errors.New("network descriptor: network name is empty")
 	}
+	// A descriptor comes from a link, an invite or a pairing, and none of
+	// them is signed: its name is held to what a manifest can carry
+	// before anything is written or started with it.
+	if !manifest.ValidName(d.Network) {
+		return errors.New("network descriptor: the network name is not one a manifest can carry: lowercase letters, digits and dashes only")
+	}
 	if len(d.Operators) == 0 {
 		return errors.New("network descriptor: no operator keys")
 	}

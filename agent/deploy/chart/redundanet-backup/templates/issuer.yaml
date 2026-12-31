@@ -97,7 +97,7 @@ spec:
         fsGroup: 65532
       containers:
         - name: issuer
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: {{ include "rb.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/redundanet", "issuer"]
           # It listens on the pod's address, and the policy below says what

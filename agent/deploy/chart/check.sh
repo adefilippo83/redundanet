@@ -25,6 +25,16 @@ hasre "$out" '^ +fsGroup:' && fail "a pod with fsGroup would change the group of
 [ "$(printf '%s\n' "$out" | count '^ *restartPolicy: Always$')" = 2 ] || fail "the agent and kubectl are sidecar containers"
 hasre "$out" 'add: \[DAC_READ_SEARCH\]' || fail "restic reads and does nothing else"
 hasre "$out" 'image: "ghcr.io/adefilippo83/redundanet:3\.' || fail "the agent's image is the chart's appVersion"
+
+# By its digest, the image is named by nothing a registry can point
+# elsewhere: the agent's container and the issuer's, and no tag beside it.
+digest=sha256:$(printf '%064d' 0 | tr 0 a)
+out=$(t --set image.digest="$digest" --set image.tag=9.9.9 --set identity.issuer.secret=iss --set identity.issuer.key="$(printf '%052d' 0 | tr 0 a)" --set backup.bucket=ns-web)
+[ "$(printf '%s\n' "$out" | count "image: \"ghcr.io/adefilippo83/redundanet@$digest\"")" = 2 ] || fail "with a digest, the agent's container and the issuer's are that image"
+has "$out" 'ghcr.io/adefilippo83/redundanet:' && fail "with a digest, the agent's image is named by no tag"
+for bad in latest sha256:abc "sha256:$(printf '%064d' 0 | tr 0 A)" "sha512:$(printf '%064d' 0)"; do
+  if t --set image.digest="$bad" >/dev/null 2>&1; then fail "the digest $bad is taken"; fi
+done
 [ "$(printf '%s\n' "$out" | count 'velero.io/exclude-from-backup: "true"')" = 2 ] || fail "the pod and the device's claim are in no backup of Velero's"
 
 out=$(t --set backup.objects=false --set 'backup.volumes={data}')

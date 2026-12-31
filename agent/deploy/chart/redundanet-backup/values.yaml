@@ -3,9 +3,16 @@
 
 # The agent's image. The tag is where the device starts: the agent then
 # updates itself on its volume. Empty: the chart's appVersion.
+#
+# digest names the image by its bytes, as sha256: and 64 hex digits, and
+# the tag is then not used. A tag is a name in a registry, which whoever
+# can push there can point at another image, and the release key signs no
+# image: docs/kubernetes.md, "The image by its digest", says how to read a
+# release's digest and how to hold the binary in it to the signed index.
 image:
   repository: ghcr.io/adefilippo83/redundanet
   tag: ""
+  digest: ""
   pullPolicy: IfNotPresent
 
 # false: the image decides the version. The agent runs the image's own

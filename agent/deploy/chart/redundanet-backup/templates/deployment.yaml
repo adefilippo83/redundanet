@@ -82,7 +82,7 @@ spec:
         # bucket and takes its lock off the repository.
         - name: agent
           restartPolicy: Always
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          image: {{ include "rb.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             {{- with .Values.network.descriptor }}

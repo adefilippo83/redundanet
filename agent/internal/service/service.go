@@ -6,6 +6,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,6 +44,9 @@ type Status struct {
 // asks for lingering, and returns the unit's path with a *LingerError when
 // the service is installed and running and that was refused.
 func Install(s Spec) (string, error) {
+	if err := s.check(); err != nil {
+		return "", err
+	}
 	if !filepath.IsAbs(s.Executable) {
 		return "", fmt.Errorf("executable must be an absolute path, got %q", s.Executable)
 	}
@@ -170,6 +174,21 @@ func xmlEscape(s string) string {
 	return r.Replace(s)
 }
 
+// check refuses what the file of a service cannot carry as one value: a
+// control character in the program's path, in an argument or in the data
+// directory. A line break in a unit begins another line of it, whatever
+// the quoting, so such a value is refused and never quoted.
+func (s Spec) check() error {
+	for _, v := range append([]string{s.Executable, s.DataDir}, s.Args...) {
+		for _, r := range v {
+			if r < 0x20 || r == 0x7f {
+				return errors.New("service: a path or an argument holds a control character")
+			}
+		}
+	}
+	return nil
+}
+
 func systemdQuote(s string) string {
 	if !strings.ContainsAny(s, " \t\"'\\$") {
 		return s
@@ -177,11 +196,34 @@ func systemdQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `$$`).Replace(s) + `"`
 }
 
+// windowsQuote is an argument as a Windows program reads it back: in
+// quotes where it has a space or a quote, a quote escaped, and the
+// backslashes before a quote, the closing one too, doubled, so that a
+// value which ends in a backslash does not take the next argument in.
 func windowsQuote(s string) string {
 	if !strings.ContainsAny(s, " \t\"") {
 		return s
 	}
-	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+	var b strings.Builder
+	b.WriteByte('"')
+	slashes := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\\':
+			slashes++
+		case '"':
+			b.WriteString(strings.Repeat(`\`, 2*slashes+1))
+			b.WriteByte('"')
+			slashes = 0
+		default:
+			b.WriteString(strings.Repeat(`\`, slashes))
+			b.WriteByte(c)
+			slashes = 0
+		}
+	}
+	b.WriteString(strings.Repeat(`\`, 2*slashes))
+	b.WriteByte('"')
+	return b.String()
 }
 
 func home() (string, error) {

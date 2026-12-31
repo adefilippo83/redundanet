@@ -16,7 +16,9 @@
 #                                     theirs, and it merges once the quorum has signed
 #
 # Options before the mode: --dry-run checks everything and signs nothing;
-# --yes skips the one confirmation; --trust-github signs a release without
+# --yes skips the one confirmation before signing, and never the question
+# about commits that main gained, which is asked before the signing tool
+# is built from them; --trust-github signs a release without
 # building it here, which leaves the signature vouching for whatever the
 # build service produced. Keys: RELEASE_KEY and OPERATOR_KEY name
 # the files, by default ~/.redundanet/release.key and ~/.redundanet/operator.key.
@@ -27,7 +29,7 @@
 # signed.
 set -euo pipefail
 
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 die() { echo "sign.sh: $*" >&2; exit 1; }
 say() { printf '\n== %s\n' "$*"; }
 
@@ -165,12 +167,56 @@ approve() {
 
 # The signing tool comes from main as it is on GitHub, built before any
 # pull request is checked out, so a branch cannot change what signs it.
+#
+# What is built here runs on this laptop, beside the keys. So nothing that
+# main gained on GitHub is built unseen: the commits this laptop has not
+# built yet are listed with the files they change, and the question is
+# asked in a dry run too and whatever --yes says. A release's tag is
+# built further down only when it is on this main (sign_release).
+main_gained() {
+  local before=$1 after=$2 answer
+  git merge-base --is-ancestor "$before" "$after" || die "main on this laptop is not behind main on GitHub: it has commits of its own, or GitHub's main was rewritten. Look at both before anything is built"
+  echo "main on GitHub has $(git rev-list --count "$before..$after" | tr -d ' ') commits that this laptop has not built yet:"
+  git log --no-decorate --format='  %h %an: %s' "$before..$after"
+  echo "they change:"
+  git diff --stat "$before" "$after" | sed 's/^/  /'
+  printf '%s [y/N] ' "Build the signing tool from this main and run it here?"
+  read -r answer || answer=""
+  case "$answer" in y|Y|yes) ;; *) die "stopped; nothing built, nothing signed" ;; esac
+}
 say "the signing tool, from main"
 git fetch -q origin --tags --force
 git switch -q main
-git merge -q --ff-only origin/main
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+  main_gained "$(git rev-parse HEAD)" "$(git rev-parse origin/main)"
+  git merge -q --ff-only origin/main
+fi
 (cd agent && go build -o "$tmp/rn" ./cmd/redundanet)
 "$tmp/rn" version
+
+# An archive of a release is one folder, named as the archive is, with the
+# program in it, and that is all a device takes from one (Extract in
+# agent/internal/release): so the file compared below is the file a
+# device installs. The members are listed before anything is unpacked,
+# an archive that holds anything else is not unpacked at all, and each
+# is unpacked into a folder of its own.
+unpack_archive() {
+  local archive=$1 into=$2 base bin members
+  base=$(basename "$archive"); base=${base%.tar.gz}; base=${base%.zip}
+  bin=redundanet; case "$base" in *-windows-*) bin=redundanet.exe ;; esac
+  case "$archive" in
+    *.zip) members=$(unzip -Z1 "$archive") ;;
+    *) members=$(tar -tzf "$archive") ;;
+  esac || die "$base: the archive could not be listed. Do not sign."
+  [ "$members" = "$base/$bin" ] || [ "$members" = "$base/"$'\n'"$base/$bin" ] \
+    || die "$base: the archive holds something other than $base/$bin. Do not sign."
+  mkdir "$into/$base"
+  case "$archive" in
+    *.zip) unzip -q "$archive" -d "$into/$base" ;;
+    *) tar -xzf "$archive" -C "$into/$base" ;;
+  esac
+  [ -f "$into/$base/$base/$bin" ] && [ ! -L "$into/$base/$base/$bin" ] || die "$base: $base/$bin is not a file. Do not sign."
+}
 
 sign_release() {
   local version=${1:-}
@@ -213,18 +259,15 @@ sign_release() {
     mkdir "$tmp/unpacked"
     local archive checked=0
     for archive in "$tmp/assets"/*.tar.gz "$tmp/assets"/*.zip; do
-      case "$archive" in
-        *.zip) unzip -q "$archive" -d "$tmp/unpacked" ;;
-        *) tar -xzf "$archive" -C "$tmp/unpacked" ;;
-      esac
+      unpack_archive "$archive" "$tmp/unpacked"
     done
     local dir name bin
     for dir in "$tmp/built"/redundanet-*/; do
       name=$(basename "$dir")
       bin=redundanet; case "$name" in *-windows-*) bin=redundanet.exe ;; esac
-      [ -f "$tmp/unpacked/$name/$bin" ] || die "$name: the release has no such binary"
+      [ -f "$tmp/unpacked/$name/$name/$bin" ] || die "$name: the release has no such binary"
       [ "$(find "$tmp/unpacked/$name" -type f | wc -l | tr -d ' ')" = 1 ] || die "$name: the archive holds more than the binary"
-      cmp -s "$dir$bin" "$tmp/unpacked/$name/$bin" || die "$name: the binary on the release is not the one this source builds. Do not sign. (A binary that was code signed after the build differs too; see releases/README.md.)"
+      cmp -s "$dir$bin" "$tmp/unpacked/$name/$name/$bin" || die "$name: the binary on the release is not the one this source builds. Do not sign. (A binary that was code signed after the build differs too; see releases/README.md.)"
       checked=$((checked + 1))
     done
     [ "$checked" = "$(wc -l < "$tmp/sizes" | tr -d ' ')" ] || die "$checked binaries built here, $(wc -l < "$tmp/sizes" | tr -d ' ') archives on the release"

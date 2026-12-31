@@ -535,6 +535,12 @@ var (
 	dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
+// ValidName says whether a name is one a manifest can carry: of a network,
+// a member, a hub, a storage device. A descriptor is held to it where it
+// is read, before there is a manifest to say the name: the name goes into
+// a path, a command line and the file of a service.
+func ValidName(s string) bool { return nameRe.MatchString(s) }
+
 // isDate says whether a text is a day of the calendar written YYYY-MM-DD.
 // The shape alone is not enough: 2027-13-45 has it and is no day.
 func isDate(s string) bool {

@@ -89,6 +89,10 @@ func init() {
 		DupMapKey:         cbor.DupMapKeyEnforcedAPF,
 		IndefLength:       cbor.IndefLengthForbidden,
 		ExtraReturnErrors: cbor.ExtraDecErrorUnknownField,
+		// A field is read only under its own name, letter for letter: the
+		// library's default also takes a name that differs in case, and a
+		// record would then have more than one form that reads.
+		FieldNameMatching: cbor.FieldNameMatchingCaseSensitive,
 		MaxArrayElements:  1 << 16,
 		MaxMapPairs:       1 << 16,
 	}

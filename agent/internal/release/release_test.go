@@ -139,9 +139,9 @@ func TestDownloadAndExtract(t *testing.T) {
 	var tgz bytes.Buffer
 	gz := gzip.NewWriter(&tgz)
 	tw := tar.NewWriter(gz)
-	_ = tw.WriteHeader(&tar.Header{Name: "redundanet-3.0.1-linux-amd64/README", Mode: 0o644, Size: 5, Typeflag: tar.TypeReg})
-	_, _ = tw.Write([]byte("hello"))
-	_ = tw.WriteHeader(&tar.Header{Name: "redundanet-3.0.1-linux-amd64/redundanet", Mode: 0o755, Size: int64(len(payload)), Typeflag: tar.TypeReg})
+	name := ArchiveName("3.0.1")
+	_ = tw.WriteHeader(&tar.Header{Name: name + "/", Mode: 0o755, Typeflag: tar.TypeDir})
+	_ = tw.WriteHeader(&tar.Header{Name: name + "/redundanet", Mode: 0o755, Size: int64(len(payload)), Typeflag: tar.TypeReg})
 	_, _ = tw.Write(payload)
 	_ = tw.Close()
 	_ = gz.Close()
@@ -151,7 +151,7 @@ func TestDownloadAndExtract(t *testing.T) {
 		return func(_ context.Context, _ string, w io.Writer) error { _, err := w.Write(body); return err }
 	}
 	dir := filepath.Join(t.TempDir(), "3.0.1")
-	exe, err := Download(context.Background(), a, dir, serve(tgz.Bytes()))
+	exe, err := Download(context.Background(), a, name, dir, serve(tgz.Bytes()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,12 +168,12 @@ func TestDownloadAndExtract(t *testing.T) {
 	// Wrong hash and wrong size are refused.
 	bad := a
 	bad.SHA256 = strings.Repeat("00", 32)
-	if _, err := Download(context.Background(), bad, filepath.Join(t.TempDir(), "x"), serve(tgz.Bytes())); err == nil {
+	if _, err := Download(context.Background(), bad, name, filepath.Join(t.TempDir(), "x"), serve(tgz.Bytes())); err == nil {
 		t.Fatal("a wrong hash was accepted")
 	}
 	bad = a
 	bad.Size = a.Size + 1
-	if _, err := Download(context.Background(), bad, filepath.Join(t.TempDir(), "y"), serve(tgz.Bytes())); err == nil {
+	if _, err := Download(context.Background(), bad, name, filepath.Join(t.TempDir(), "y"), serve(tgz.Bytes())); err == nil {
 		t.Fatal("a wrong size was accepted")
 	}
 	// Zip, as the Windows asset is built.
@@ -184,7 +184,7 @@ func TestDownloadAndExtract(t *testing.T) {
 	_ = zw.Close()
 	zdest := filepath.Join(t.TempDir(), "redundanet.exe")
 	_ = os.WriteFile(zdest+".zip", zb.Bytes(), 0o644)
-	if err := Extract(zdest+".zip", zdest); err != nil {
+	if err := Extract(zdest+".zip", "redundanet-3.0.1-windows-amd64", zdest); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(zdest); !bytes.Equal(got, payload) {

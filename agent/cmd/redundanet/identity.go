@@ -763,12 +763,19 @@ func pairingRelays(d, network string) []string {
 // that is the built-in one, from either source, is followed across releases
 // like a seeded one; any other is pinned. The message says what happened,
 // and is empty when there was no descriptor to join with.
+//
+// The descriptor an offer brings is held to the network paired for, which
+// the identity this device just took is for: a device follows no network
+// but the one its certificate names.
 func joinFromOffer(d, network, offered string) (string, error) {
 	var desc *membership.Descriptor
 	var err error
 	if offered != "" {
 		if desc, err = membership.ParseDescriptor(offered); err != nil {
 			return "", fmt.Errorf("the offer's network descriptor: %w", err)
+		}
+		if desc.Network != network {
+			return "", fmt.Errorf("the offer's network descriptor is for the network %s, and the pairing is for %s: not joined", desc.Network, network)
 		}
 	} else if b, err := builtinDescriptor(); err == nil && b.Network == network {
 		desc = b

@@ -112,3 +112,17 @@ jobs:
           # there and whole). The look at the tag still ends the step; it is
           # tried again like the pushes, and changes nothing.
           again docker buildx imagetools inspect "$image:$VERSION"
+          # The image by its digest, which names its bytes. A tag is a name
+          # that whoever can push to the registry can point at another
+          # image, and the release key signs no image: whoever wants a pod
+          # held to these bytes names the image by this digest
+          # (docs/kubernetes.md, "The image by its digest"). It is said in
+          # the run's summary; a registry that does not answer leaves the
+          # summary without it and the image as it is.
+          digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{.Manifest.Digest}}' || true)
+          if printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "$image:$VERSION is $image@$digest"
+            echo "\`$image:$VERSION\` is \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::the digest of $image:$VERSION was not read; docker buildx imagetools inspect gives it"
+          fi

@@ -28,12 +28,25 @@ To publish a release:
    scripts/sign.sh release X.Y.Z
    ```
 
+   Before anything else it builds the signing tool from main as GitHub
+   has it, and that tool runs on the laptop beside the keys. So when
+   main gained commits the laptop has not built yet, it lists them with
+   the files they change and asks before it builds: in a dry run too, and
+   whatever `--yes` says. Read that list: it is what is about to run
+   beside the keys. The tag it builds further down is on that same main.
+
    It checks the release as it is on GitHub (still a draft, the tag on
    main, one workflow run for it, every archive the size the release
    says). Then it builds the release again:
    it clones the tag, runs the tag's own `scripts/build-agent.sh` (the
    script the workflow ran) and compares the binary inside every archive
-   on the release with the one built on the laptop, byte for byte. A
+   on the release with the one built on the laptop, byte for byte. An
+   archive is one folder, named as the archive is, with the program in
+   it: the script lists an archive before it unpacks it, into a folder of
+   its own, and stops at one that holds anything else. A device does the
+   same when it updates: it takes that one file, at that path, and
+   refuses an archive with anything else in it, so the file that was
+   compared is the file a device installs. A
    difference stops it before anything is signed: the signature is for
    the tagged source, not for whatever the release holds. It then rebuilds
    the revision on the current main with `redundanet release add` (built

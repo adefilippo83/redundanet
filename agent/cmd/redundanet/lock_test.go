@@ -16,6 +16,82 @@ import (
 	"github.com/adefilippo83/redundanet/agent/internal/store"
 )
 
+// The maintenance tells the store the grace the manifest in force names
+// before it drops a member's data. A revision that removes a member and
+// names a shorter grace does not shorten the wait: the grace in force
+// stays for its own days, and `storage status` says until when. With no
+// manifest in hand the store goes on with the grace it has.
+func TestTheMaintenanceTellsTheStoreTheGrace(t *testing.T) {
+	disk, dataDir := t.TempDir(), t.TempDir()
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	lg := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(store.Config{Root: storeRoot(t, disk), RecordPath: filepath.Join(dataDir, "storage-id"), Floor: 1, Now: func() time.Time { return now }, Log: lg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	status := func() string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := storageStatus(&b, disk, dataDir, 1); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	says := func(what, out string, wants ...string) {
+		t.Helper()
+		for _, w := range wants {
+			if !strings.Contains(out, w) {
+				t.Fatalf("%s: the status does not say %q:\n%s", what, w, out)
+			}
+		}
+	}
+	roots := func() int {
+		t.Helper()
+		h, err := st.Held()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h.Roots
+	}
+	gone := identity.Key{9}
+	if err := st.PutRoot(store.RootRecord{Member: gone, Device: identity.Key{8}, Version: 1, Envelope: []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	listed, named := true, 30*24*time.Hour
+	tick := func() {
+		storeTick(context.Background(), st, func(identity.Key) bool { return listed }, func() time.Duration { return named }, nil, nil, nil, lg)
+	}
+	tick()
+	says("every member listed", status(), "data is still kept: 0, each for 30 days")
+
+	// One revision removes the member and names a grace of one day.
+	listed, named = false, 24*time.Hour
+	tick()
+	says("the member removed under a shorter grace", status(), "data is still kept: 1, each for 30 days; the first noted on 2026-12-11 12:00 UTC",
+		"the manifest names a grace of 1 day: the 30 days in force stay until 2027-01-10 12:00 UTC")
+	now = now.Add(48 * time.Hour)
+	tick()
+	if roots() != 1 {
+		t.Fatal("a removed member's data went after the shorter grace the revision named")
+	}
+	// No manifest in hand names no grace: nothing changes.
+	named = 0
+	now = now.Add(24 * time.Hour)
+	tick()
+	if g, _ := st.Grace(); g.Span != 30*24*time.Hour || !g.Waiting {
+		t.Fatalf("the grace with no manifest in hand: %+v", g)
+	}
+	// The thirty days have run: the data goes, and one day is in force.
+	named = 24 * time.Hour
+	now = now.Add(28 * 24 * time.Hour)
+	tick()
+	if roots() != 0 {
+		t.Fatal("the data stayed after the grace in force had run")
+	}
+	says("after the wait", status(), "data is still kept: 0, each for 1 day")
+}
+
 // The store's maintenance tells the store the retention lock the manifest
 // asks for before it drops anything, so a lock set since the last tick
 // keeps what that tick would have dropped; with no manifest in hand the
@@ -85,7 +161,7 @@ func TestTheMaintenanceTellsTheStoreTheLock(t *testing.T) {
 		t.Fatal("the tick dropped a removed member's data under a lock set since the last tick")
 	}
 	says("a lock of 90 days", status(), "retention lock: 90 days, in force since 2026-12-13 12:00 UTC", "still kept: 0 objects, each for 90 days",
-		"data is still kept: 1, the first noted on 2026-12-11 12:00 UTC", "roots kept: 1")
+		"data is still kept: 1, each for 90 days; the first noted on 2026-12-11 12:00 UTC", "roots kept: 1")
 
 	// The manifest is not in hand for a while: the lock stays.
 	have = false

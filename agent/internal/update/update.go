@@ -417,7 +417,7 @@ func (u *Updater) Apply(ctx context.Context, rel *release.Release) error {
 	}
 	dir := filepath.Join(u.cfg.DataDir, "versions", rel.Version)
 	u.log.Info("downloading release", "version", rel.Version, "url", asset.URL)
-	candidate, err := release.Download(ctx, asset, dir, u.cfg.FetchAsset)
+	candidate, err := release.Download(ctx, asset, release.ArchiveName(rel.Version), dir, u.cfg.FetchAsset)
 	if err != nil {
 		return fmt.Errorf("download %s: %w", rel.Version, err)
 	}
