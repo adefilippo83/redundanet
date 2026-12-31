@@ -204,13 +204,15 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		reachable[rc.Key.StorageIndex()] = true
 		return nil
 	}
-	for _, v := range roots.Views {
-		if at, ok := revokedAt[v.Device]; ok && cfg.Now().Sub(at) > tombstoneWindow {
-			rep.RootsSkipped++
-			continue
-		}
+	// read is what one root names. A root, a note or a listing that does
+	// not read stops the cleanup, and nothing is deleted: what it names is
+	// not known. The run still goes on to the other roots, because what
+	// those name and a server holds under a delete token is brought back
+	// below, whatever became of this one. What was counted for a root
+	// before it stopped reading stays counted: it is named.
+	read := func(v engine.RootView) error {
 		if v.Root == nil {
-			return fail(fmt.Errorf("%w: the root of device %s does not open with this member's key", ErrUnreadable, v.Device.Short()))
+			return fmt.Errorf("%w: the root of device %s does not open with this member's key", ErrUnreadable, v.Device.Short())
 		}
 		rep.Roots++
 		// What the note names, whichever device of the member wrote the
@@ -218,34 +220,49 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		// that are walked as a snapshot's top is.
 		objects, named, err := tail.Names(v.Root.Note)
 		if err != nil {
-			return fail(fmt.Errorf("%w: the note in the root of device %s: %v", ErrUnreadable, v.Device.Short(), err))
+			return fmt.Errorf("%w: the note in the root of device %s: %v", ErrUnreadable, v.Device.Short(), err)
 		}
 		before := len(reachable)
-		for _, c := range objects {
-			if err := add(c); err != nil {
-				return fail(fmt.Errorf("%w: the note in the root of device %s: %v", ErrUnreadable, v.Device.Short(), err))
+		err = func() error {
+			for _, c := range objects {
+				if err := add(c); err != nil {
+					return fmt.Errorf("%w: the note in the root of device %s: %v", ErrUnreadable, v.Device.Short(), err)
+				}
 			}
-		}
-		for _, c := range named {
-			if err := listings.walk(ctx, c); err != nil {
-				return fail(fmt.Errorf("%w: a listing the note in the root of device %s names: %w", ErrUnreadable, v.Device.Short(), err))
+			for _, c := range named {
+				if err := listings.walk(ctx, c); err != nil {
+					return fmt.Errorf("%w: a listing the note in the root of device %s names: %w", ErrUnreadable, v.Device.Short(), err)
+				}
 			}
-		}
+			return nil
+		}()
 		noted += len(reachable) - before
-		if v.Root.IndexCap == "" {
-			continue
+		if err != nil || v.Root.IndexCap == "" {
+			return err
 		}
 		if err := add(v.Root.IndexCap); err != nil {
-			return fail(fmt.Errorf("%w: %v", ErrUnreadable, err))
+			return fmt.Errorf("%w: %v", ErrUnreadable, err)
 		}
 		x, err := fetchIndex(ctx, cfg.Grid, v.Root.IndexCap)
 		if err != nil {
-			return fail(fmt.Errorf("%w: index of device %s: %w", ErrUnreadable, v.Device.Short(), err))
+			return fmt.Errorf("%w: index of device %s: %w", ErrUnreadable, v.Device.Short(), err)
 		}
 		for _, snap := range x.Snapshots {
 			if err := listings.walk(ctx, snap.Top); err != nil {
-				return fail(fmt.Errorf("%w: snapshot %s of device %s: %w", ErrUnreadable, snap.ID, v.Device.Short(), err))
+				return fmt.Errorf("%w: snapshot %s of device %s: %w", ErrUnreadable, snap.ID, v.Device.Short(), err)
 			}
+		}
+		return nil
+	}
+	// stopped is the first thing that did not read.
+	var stopped error
+	for _, v := range roots.Views {
+		if at, ok := revokedAt[v.Device]; ok && cfg.Now().Sub(at) > tombstoneWindow {
+			rep.RootsSkipped++
+			continue
+		}
+		if err := read(v); err != nil && stopped == nil {
+			stopped = err
 		}
 	}
 	rep.Reachable = len(reachable)
@@ -256,10 +273,16 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	// What the grid holds, minus what is reachable or already tombstoned.
 	listing, err := cfg.Grid.ListObjects(ctx)
 	if err != nil {
+		if stopped != nil {
+			return fail(stopped)
+		}
 		return fail(err)
 	}
 	rep.Listed, rep.ListAnswered = len(listing.Objects), listing.Answered
 	if listing.Answered == 0 {
+		if stopped != nil {
+			return fail(stopped)
+		}
 		return fail(ErrNoListing)
 	}
 	// What the roots reference and a server holds under a delete token
@@ -289,6 +312,13 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	}
 	if rep.Missing > 0 {
 		lg.Warn("objects the snapshots reference are held by no storage server", "objects", rep.Missing)
+	}
+	// Something did not read: what it names is not known, so nothing is
+	// taken for garbage. What the other roots name was brought back above:
+	// a root that does not read must not keep a delete token on an object
+	// another root names until the token's window has run.
+	if stopped != nil {
+		return fail(stopped)
 	}
 
 	var garbage []*engine.ListedObject

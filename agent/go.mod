@@ -1,6 +1,6 @@
 module github.com/adefilippo83/redundanet/agent
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/fxamacker/cbor/v2 v2.10.0

@@ -260,7 +260,8 @@ other way round, a cleanup brings back an object the roots reference
 that a server lists under a tombstone (another device's cleanup sent the
 token while a backup run had not published yet), asking each such server
 to `undelete` it before it deletes anything, dry runs and refusals
-included; it counts as missing what the roots reference and no server
+included, and beside a root, a note or a listing that did not read, after
+which the run stops with nothing deleted; it counts as missing what the roots reference and no server
 lists, when every server answered. The restore test does the same for
 the objects of the files it reads back, from where the read found the
 shares (`engine.WithReadHealth`, through the context, so a wrapper
@@ -269,7 +270,14 @@ or more is followed by a cleanup at once. A
 server that finds a member leaving or unlisted notes the time and purges
 their shares and roots only once the manifest's `grace_days` have run on
 its own clock with the manifest still saying so; a member who reappears
-clears the note.
+clears the note. The store goes by the grace it has in force, kept in its
+index (`grace.go`, `ApplyGrace`): more days are in force at once, fewer
+only after the days of the grace in force, and a member is kept for the
+grace that was in force when they were noted, when that is the longer.
+A storage server that gives a surplus share up marks it as going first
+(`Store.Going`) and tells every other device what it holds without it
+(`Store.Answer`), and gives up one share at a time (`internal/repair`):
+two servers hinted together do not both give up the same share number.
 A manifest may set `network.retention_lock: {days: N}`, N from 30 to 365
 (`manifest.RetentionLock`; the key in any other shape is a parse error).
 A storage server then drops nothing in less than N days, and the whole of

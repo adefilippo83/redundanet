@@ -51,6 +51,7 @@ reaches its bucket and takes its lock off the repository.
 | Key | Default | |
 | --- | --- | --- |
 | `image.repository`, `image.tag` | the agent's image, the chart's `appVersion` | where the device starts; the agent then updates itself on its volume |
+| `image.digest` | empty | the image by its digest, `sha256:` and 64 hex digits, in the tag's place: a tag is a name a registry can point at another image ([The image by its digest](../../../../docs/kubernetes.md#the-image-by-its-digest)) |
 | `selfUpdate` | `true` | `false`: the image decides the version (`--no-update`) |
 | `network.descriptor` | empty | another network than the one built into the agent |
 | `identity.phraseSecret` | empty | a Secret with the twelve words under the key `phrase`, read once |

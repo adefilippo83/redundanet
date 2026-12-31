@@ -549,7 +549,10 @@ func (s *Server) has(peer identity.Peer, st wire.Stream, req *Request) error {
 	if !held {
 		return writeMsg(st, Response{Status: StatusOK})
 	}
-	pres, err := s.st.Has(owner, req.StorageIndex)
+	// What another device is told leaves out a share this server is
+	// about to give up as surplus (store.Going): a server that gives up
+	// the same number is not told that it is here.
+	pres, err := s.st.Answer(owner, req.StorageIndex)
 	if err != nil {
 		return refuse(st, StatusFailed, err.Error())
 	}

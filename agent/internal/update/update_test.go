@@ -26,19 +26,23 @@ type fakeRepo struct {
 	key   *release.Key
 	index []byte
 	sig   []byte
-	asset []byte
-	hash  string
+	// assets are the archives by their address: each release has its own,
+	// since an archive is the folder of one version.
+	assets map[string][]byte
 }
 
 func newFakeRepo(t *testing.T, revision int, versions ...string) *fakeRepo {
 	t.Helper()
 	r := &fakeRepo{}
 	r.key, _ = release.NewKey()
-	r.asset, r.hash = fakeArchive("new binary bytes")
+	r.assets = map[string][]byte{}
 	var b strings.Builder
 	fmt.Fprintf(&b, "revision: %d\nreleases:\n", revision)
 	for _, v := range versions {
-		fmt.Fprintf(&b, "  - version: %s\n    channel: stable\n    assets:\n      %s: {url: https://example.org/%s.tar.gz, sha256: %s, size: %d}\n", v, release.Target(), v, r.hash, len(r.asset))
+		asset, hash := fakeArchive(v, "new binary bytes")
+		url := "https://example.org/" + v + ".tar.gz"
+		r.assets[url] = asset
+		fmt.Fprintf(&b, "  - version: %s\n    channel: stable\n    assets:\n      %s: {url: %s, sha256: %s, size: %d}\n", v, release.Target(), url, hash, len(asset))
 	}
 	r.index = []byte(b.String())
 	sig, err := release.Sign(r.key, r.index, time.Now())
@@ -49,11 +53,13 @@ func newFakeRepo(t *testing.T, revision int, versions ...string) *fakeRepo {
 	return r
 }
 
-func fakeArchive(content string) ([]byte, string) {
+func fakeArchive(version, content string) ([]byte, string) {
 	var tgz bytes.Buffer
 	gz := gzip.NewWriter(&tgz)
 	tw := tar.NewWriter(gz)
-	_ = tw.WriteHeader(&tar.Header{Name: "redundanet-x/redundanet", Mode: 0o755, Size: int64(len(content)), Typeflag: tar.TypeReg})
+	name := release.ArchiveName(version)
+	_ = tw.WriteHeader(&tar.Header{Name: name + "/", Mode: 0o755, Typeflag: tar.TypeDir})
+	_ = tw.WriteHeader(&tar.Header{Name: name + "/redundanet", Mode: 0o755, Size: int64(len(content)), Typeflag: tar.TypeReg})
 	_, _ = tw.Write([]byte(content))
 	_ = tw.Close()
 	_ = gz.Close()
@@ -71,8 +77,12 @@ func (r *fakeRepo) fetch(_ context.Context, url string) ([]byte, error) {
 	return nil, errors.New("404 " + url)
 }
 
-func (r *fakeRepo) fetchAsset(_ context.Context, _ string, w io.Writer) error {
-	_, err := w.Write(r.asset)
+func (r *fakeRepo) fetchAsset(_ context.Context, url string, w io.Writer) error {
+	asset, ok := r.assets[url]
+	if !ok {
+		return errors.New("404 " + url)
+	}
+	_, err := w.Write(asset)
 	return err
 }
 

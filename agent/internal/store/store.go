@@ -103,6 +103,9 @@ type Store struct {
 	checkedMu sync.Mutex
 	checked   int64
 	checkedAt time.Time
+	// going is the shares this server is about to give up: see Going.
+	goingMu sync.RWMutex
+	going   map[goingKey]int
 }
 
 // Open establishes or verifies the marker and opens the index.
@@ -338,7 +341,10 @@ func (s *Store) migrate() error {
 			envelope BLOB NOT NULL, received INTEGER NOT NULL, PRIMARY KEY (member, device, version))`,
 		`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
 		`INSERT OR IGNORE INTO meta (key, value) VALUES ('gen', 0)`,
-		`CREATE TABLE IF NOT EXISTS missing (member BLOB PRIMARY KEY, since INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS missing (member BLOB PRIMARY KEY, since INTEGER NOT NULL, grace INTEGER)`,
+		// The grace this store has in force, and a shorter one that waits:
+		// see grace.go. One row.
+		`CREATE TABLE IF NOT EXISTS grace (id INTEGER PRIMARY KEY CHECK (id = 1), span INTEGER NOT NULL, next INTEGER, next_at INTEGER)`,
 		// Since when each storage device of the list has been on it, as
 		// this node saw the list: see NoteStorage.
 		`CREATE TABLE IF NOT EXISTS listed (device BLOB PRIMARY KEY, since INTEGER NOT NULL)`,
@@ -372,6 +378,26 @@ func (s *Store) migrate() error {
 	} {
 		if _, err := s.db.Exec(q); err != nil {
 			return fmt.Errorf("store: index: %w", err)
+		}
+	}
+	// The grace in force when a member was noted missing (grace.go). A
+	// new index has the column from the start. One from before is given
+	// it here, once: a row from before has no grace, and an earlier agent
+	// put back leaves the column alone. Two programs that open such an
+	// index at the same moment both find it missing, and the second is
+	// told that it is there: that is no error.
+	graced := func() (bool, error) {
+		var has int
+		err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('missing') WHERE name = 'grace'`).Scan(&has)
+		return has > 0, err
+	}
+	if ok, err := graced(); err != nil {
+		return fmt.Errorf("store: index: %w", err)
+	} else if !ok {
+		if _, err := s.db.Exec(`ALTER TABLE missing ADD COLUMN grace INTEGER`); err != nil {
+			if ok, again := graced(); again != nil || !ok {
+				return fmt.Errorf("store: index: %w", err)
+			}
 		}
 	}
 	if err := s.oldKeys(); err != nil {
@@ -920,13 +946,23 @@ func (s *Store) ListOwner(owner identity.Key, after object.StorageIndex, limit i
 // reappears clears the note. active says whether a member is listed and
 // active in the current manifest. Under a retention lock with more days
 // than the grace, the lock's days are the grace.
+//
+// grace is what the manifest in force names, and 0 with no manifest in
+// hand. The store goes by the grace it has in force (ApplyGrace), which a
+// manifest lengthens at once and shortens only after the days of the one
+// in force; and a member is kept for the grace that was in force when
+// they were noted, when that is the longer.
 func (s *Store) ApplyMembership(active func(member identity.Key) bool, grace time.Duration) (purged []identity.Key, err error) {
 	now := s.now()
 	lock, err := s.enforced(s.db)
 	if err != nil {
 		return nil, err
 	}
-	grace = max(s.span(grace), lock.Span())
+	force, err := s.ApplyGrace(grace)
+	if err != nil {
+		return nil, err
+	}
+	grace = max(s.span(force.Span), lock.Span())
 	members := map[identity.Key]bool{}
 	for _, q := range []string{`SELECT DISTINCT owner FROM shares`, `SELECT DISTINCT member FROM roots`, `SELECT DISTINCT owner FROM tombstones`} {
 		rows, err := s.db.Query(q)
@@ -952,18 +988,20 @@ func (s *Store) ApplyMembership(active func(member identity.Key) bool, grace tim
 			}
 			continue
 		}
-		var since sql.NullInt64
-		if err := s.db.QueryRow(`SELECT since FROM missing WHERE member = ?`, m[:]).Scan(&since); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		var since, noted sql.NullInt64
+		if err := s.db.QueryRow(`SELECT since, grace FROM missing WHERE member = ?`, m[:]).Scan(&since, &noted); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return purged, err
 		}
 		if !since.Valid {
-			if _, err := s.db.Exec(`INSERT INTO missing (member, since) VALUES (?, ?)`, m[:], now.Unix()); err != nil {
+			if _, err := s.db.Exec(`INSERT INTO missing (member, since, grace) VALUES (?, ?, ?)`, m[:], now.Unix(), int64(force.Span/time.Second)); err != nil {
 				return purged, err
 			}
 			s.log.Info("member leaving or unlisted; their data goes after the grace", "member", m.Short(), "grace", grace)
 			continue
 		}
-		if now.Sub(time.Unix(since.Int64, 0)) < grace {
+		// The grace in force when the member was noted, when it is longer
+		// than today's.
+		if now.Sub(time.Unix(since.Int64, 0)) < max(grace, s.span(time.Duration(noted.Int64)*time.Second)) {
 			continue
 		}
 		if err := s.purgeMember(m); err != nil {

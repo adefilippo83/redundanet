@@ -2072,12 +2072,14 @@ func (p *manifestPolicy) lockDays() (int, bool) {
 	return m.LockDays(), true
 }
 
-// grace is the manifest's grace_days.
+// grace is the manifest's grace_days, and 0 with no manifest in hand,
+// which names none: the store goes on with the grace it has in force
+// (store.ApplyGrace).
 func (p *manifestPolicy) grace() time.Duration {
 	if m := p.rc.current(); m != nil && m.Network.GraceDays > 0 {
 		return time.Duration(m.Network.GraceDays) * 24 * time.Hour
 	}
-	return 30 * 24 * time.Hour
+	return 0
 }
 
 func (p *manifestPolicy) IsHub(k identity.Key) bool {

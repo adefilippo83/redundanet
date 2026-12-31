@@ -85,6 +85,16 @@ that chain.
   file with one signature stays byte for byte what it was. `scripts/build-agent.sh` is the whole build
   and takes only the version, so the maintainer's rebuild matches CI byte
   for byte: nothing in it may depend on the machine, the path or the time.
+  An archive of a release is one folder, named for the version and the
+  platform, with the program in it. A device takes that one file and
+  refuses an archive that holds anything else (`Extract` in
+  `internal/release`, `TestAnArchiveIsOneFolderWithOneProgram`), and
+  `scripts/sign.sh` lists an archive before it unpacks it and compares
+  that same path (`unpack_archive`): the file that was compared is the
+  file a device installs. The script builds nothing that main gained
+  before it has shown the commits and been told yes, in a dry run too
+  and whatever `--yes` says (`main_gained`): what it builds runs beside
+  the keys.
 - **Agents apply only a signed manifest with a higher revision.** Every
   manifest edit raises `revision` by one; `redundanet validate --manifest
   manifests/manifest.yaml` must pass (CI runs it); the maintainer signs `manifest.sig` offline. Unknown
@@ -145,7 +155,9 @@ that chain.
   writes a device's root. Nothing else holds it.
 - **What a root's note names is referenced.** A cleanup counts it for
   every device of the member, as it counts what the snapshots name, and a
-  note or a listing it cannot read stops it: nothing is deleted.
+  note or a listing it cannot read stops it: nothing is deleted. What
+  the roots it could read name is still brought back from under a delete
+  token before it stops (`TestCleanupBringsBackBesideARootItCannotRead`).
   `internal/tail` is the one place a note is read. A tail has one form and
   a listing has entry version 1, 2 or 3, all decoded strictly: a new field
   in either is a new version, never an optional one. Version 3 is a
@@ -724,6 +736,24 @@ that chain.
 - **Deletion is two-phase** (7-day immunity on the server's clock, 30-day
   window, record kept after the purge so repair never fills a deleted
   object in). Do not shortcut it.
+- **A grace only lengthens at once.** A store goes by the grace it has
+  in force, which it keeps in its index (`internal/store`, `grace.go`):
+  more days are in force as the store is told them, fewer only once the
+  days of the grace in force have run on the store's own clock with the
+  manifest still naming them, and a member is kept for the grace that
+  was in force when the store noted them, when that is the longer
+  (`TestAShorterGraceWaitsForTheOneInForce`). No manifest in hand names
+  no grace. A new way to drop a member's data goes through it.
+- **A surplus share is given up by writing and then reading.** A
+  storage server marks the share as going (`Store.Going`) before it asks
+  the others what they hold, and from then on tells every other device
+  what it holds without it (`Store.Answer`, the answer to `has`): of two
+  servers that give up the same share number together, at least one is
+  asked after it marked, and keeps the other from going on. A node gives
+  up one share at a time (`release` in `internal/repair`). The mark is
+  in memory and ends with the release that set it
+  (`TestTwoNodesThatGiveUpTheSameShareTogether`,
+  `TestANodeGivesUpOneShareAtATime`).
 - **A retention lock only lengthens.** Where a manifest sets
   `network.retention_lock`, every wait a storage server keeps data for is
   the lock's days when those are more, and a weaker lock waits the days of
@@ -748,6 +778,16 @@ that chain.
   (`TestMembersRecordsThatAreNone`, `TestKnownAnswerOfAMembersReport`).
 - **Signed records are deterministic CBOR under one domain per kind**;
   known-answer tests pin the encodings. A change to one is a format change.
+  A field is read under its own name, letter for letter, so a record has
+  one form that reads (`TestAFieldIsReadUnderItsOwnNameOnly`).
+- **A network's name is one a manifest can carry, wherever a descriptor
+  is read** (`manifest.ValidName`, held in `Descriptor.check` in
+  `internal/membership`). A descriptor comes from a link, an invite or a
+  pairing, none of them signed, and its name goes into a path, a command
+  line and the file of a service. The file of a service takes no control
+  character in a path or an argument (`Spec.check` in `internal/service`),
+  and the descriptor a pairing offer brings is for the network paired for
+  (`joinFromOffer`).
 
 ## Release flow, RedundaNet 3
 
@@ -804,7 +844,11 @@ The container image (`agent/deploy/image`: the released binary and a
 certificate file on an empty base, started as `redundanet pod`) is built
 by `agent-image.yml` when a stable release is published, which is after
 its index is signed: it takes only archives the signed index lists with
-the hash they have, and builds nothing from source. It is for a pod, where
+the hash they have, and builds nothing from source. The release key signs
+no image, and a tag is a name a registry can point at another image: the
+workflow says each image's digest in its run's summary, the chart takes
+`image.digest`, and the docs say how to hold the binary in an image to
+the signed index and what a pod that pulls by tag trusts. It is for a pod, where
 the agent runs beside a program that stores to S3; laptops and storage
 nodes stay host services.
 

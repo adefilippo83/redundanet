@@ -812,6 +812,27 @@ restic and `kubectl` are the images the values name, and change when you change 
 
 An issuer does not update itself. It runs the image its file names, or with the chart the image the values name, and a new version is a new image there. The agents that a policy adds to a pod are started with `--no-update` and are the image the policy names, as with a pool.
 
+## The image by its digest
+
+The release key signs the release index, and the index names the archives of a release. It names no image. The image is built from those archives by the workflow `agent image`, and the files here and the chart name it by a tag, such as `ghcr.io/adefilippo83/redundanet:3.0.96`. A tag is a name in a registry: whoever can push there can point it at another image, and a pod that pulls by tag runs what it is given, with the phrase, the seat or the issuer's file it holds. Nothing in the pod checks an image against the signed index.
+
+A digest names the image's bytes, and no registry can make it name others. The workflow says the digest of each image it pushed in the summary of its run, and the registry gives it for a tag:
+
+```bash
+docker buildx imagetools inspect ghcr.io/adefilippo83/redundanet:3.0.96 --format '{{.Manifest.Digest}}'
+```
+
+Before you trust a digest, hold the binary in that image to the signed index: take it out of the image by its digest and compare it with the one in the release's archive, whose hash the index gives ([agent/deploy/image](../agent/deploy/image/README.md#by-hand)). Then name the image by the digest. With the chart:
+
+```bash
+helm upgrade backup ./agent/deploy/chart/redundanet-backup -n web --reuse-values \
+  --set image.digest=sha256:THE-64-HEX-DIGITS
+```
+
+`image.tag` is then not used. In a file of your own, and in a copy of the files of `agent/deploy`, it is the image's line: `image: ghcr.io/adefilippo83/redundanet@sha256:THE-64-HEX-DIGITS`. A digest is one release's image: with `selfUpdate: false`, and for an issuer and the agents a policy adds, a new version is a new digest.
+
+A pod with a volume of its own runs the image's binary until the agent on that volume has updated itself, and from then on what the signed index names. A pod on a seat, the agents a policy adds and an issuer have no such volume and run the image, every time they start.
+
 ## What was tried
 
 On one cluster (k3s 1.37 on one arm64 node, volumes of the local-path driver), with the released image 3.0.80, restic 0.20.0 and a test network of four storage servers:
@@ -928,6 +949,7 @@ With released binaries of 3.0.96, for an issuer and for a second device: the rel
 - An issuer ended and then revoked while its pods ran: restic in a pod of that issuer was refused two seconds after `seats end`, and a pod made then was given a seat by the issuer, which still had its file, and was answered nothing, so its program did not start. `seats revoke` with the phrase: within a twentieth of a second the keeping device, the storage devices and the hub closed the connections of the issuer's seats, and the pods of the other issuers went on.
 - The pool and the one that hands seats over, with the released binary: a labelled pod in a namespace named for a pool was handed its seat, was ready eight seconds after it was made and stored.
 - With a second device that stood by with `--after 20s`, and the chart with `identity.issuer.standbys`. The device that kept the bucket killed: the other kept it 21 seconds later, with its lending to the issuer; the pod's agent was attached to it 29 seconds after the kill and restic read its repository again a second after that, with nothing done in the cluster; a backup was stored through it. The pod started again while the first device was away: its first backup 17 seconds after the restart, through the second device. The first device back, and nothing run on it: attached to the second eleven seconds after its start, standing by for the bucket by itself. Then the second device killed: the first took the bucket back by itself 30 seconds later, the pod's agent was attached to it 66 seconds after the kill, and a backup was stored through it. `redundanet s3 take` on the first device while the second kept the bucket: the pod followed 33 seconds later. A file stored through the second device was read back through the first with the bytes it had, and `restic check --read-data` found no error.
+- The chart with `image.digest`, with the digest of the released image 3.0.96 and a tag that names no image: the pod's agent ran that image, which the node had and did not pull again, and its first line said version 3.0.96.
 - A pod that ran before the second device was named to the issuer did not follow: `helm upgrade` with the setting made the issuer's pods again and not the pod that backs up, which had its seat from before. With the first device killed it went on asking that one, and restic read nothing until the pod was started again, seventeen minutes later; then it asked the issuer, was told of the second device and attached to it. A pod on a seat of one hour whose issuer was started again with `--standby` while it ran was told of the device at its next signing, five minutes later, and said in its status that it follows a bucket to one device, with no restart. [An issuer in the cluster](#an-issuer-in-the-cluster) says both.
 
 Not tried with a second device: the two minutes a device waits unless told otherwise, with a pod (outside a cluster a device took a bucket after them, RFC 0007); two devices that cannot reach each other, with a pod (tried outside a cluster, RFC 0007); a device that keeps the bucket inside the cluster; Velero; a pod of the pool, which follows nowhere.

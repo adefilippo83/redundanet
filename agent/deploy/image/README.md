@@ -19,6 +19,15 @@ ghcr.io/adefilippo83/redundanet:VERSION     # a stable release, amd64 and arm64
 ghcr.io/adefilippo83/redundanet:latest      # the newest stable release
 ```
 
+A tag is a name in the registry, which whoever can push there can point
+at another image, and the release key signs no image: it signs the index,
+which names the archives the image is built from. To hold a pod to one
+image, name it by its digest, `ghcr.io/adefilippo83/redundanet@sha256:...`,
+after you have compared the binary in it with the release's
+([By hand](#by-hand);
+[kubernetes.md](../../../docs/kubernetes.md#the-image-by-its-digest)).
+The workflow says each image's digest in the summary of its run.
+
 The workflow `agent image` builds it when a stable release is published,
 from that release's own Linux archives, and only when the signed release
 index lists them with the hash they have. A release that is withdrawn
@@ -296,10 +305,15 @@ It downloads the archives with `gh`, or takes them from the directory
 published image is the release's own, byte for byte:
 
 ```bash
-id=$(docker create ghcr.io/adefilippo83/redundanet:3.0.92)
+docker buildx imagetools inspect ghcr.io/adefilippo83/redundanet:3.0.92 --format '{{.Manifest.Digest}}'
+id=$(docker create ghcr.io/adefilippo83/redundanet@sha256:THE-DIGEST-IT-PRINTED)
 docker cp "$id":/usr/local/bin/redundanet . && docker rm "$id"
 sha256sum redundanet    # and the same of the file in the release's archive
 ```
+
+The archive is the one the signed index lists, with the hash the index
+gives for it. What was compared is the image of that digest, and a pod
+runs it when it names the image by that digest.
 
 ## Not built
 
