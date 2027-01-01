@@ -162,7 +162,7 @@
 
         /* Callout */
         .note {
-            background: rgba(99, 102, 241, 0.08);
+            background: var(--accent-soft);
             border: 1px solid var(--primary);
             border-radius: 10px;
             padding: 16px 20px;
@@ -213,7 +213,7 @@
         }
 
         .choice.on {
-            background: rgba(99, 102, 241, 0.14);
+            background: var(--accent-soft);
         }
 
         .choice .devices {
@@ -316,7 +316,7 @@
             width: 38px;
             height: 38px;
             border-radius: 50%;
-            background: var(--primary);
+            background: var(--primary-dark);
             color: white;
             font-weight: 700;
             display: flex;
@@ -351,8 +351,8 @@
             text-transform: uppercase;
             padding: 3px 10px;
             border-radius: 999px;
-            background: rgba(99, 102, 241, 0.18);
-            color: #c7d2fe;
+            background: var(--accent-soft);
+            color: var(--accent-text);
         }
 
         .where.node {
@@ -491,7 +491,7 @@
     <nav class="site-nav">
         <div class="nav-inner">
             <a href="/" class="logo">
-                <span class="logo-icon" aria-hidden="true">R</span>
+                <span class="logo-icon" aria-hidden="true"></span>
                 RedundaNet
             </a>
             <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">

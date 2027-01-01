@@ -181,7 +181,7 @@
 
         /* Callout */
         .note {
-            background: rgba(99, 102, 241, 0.08);
+            background: var(--accent-soft);
             border: 1px solid var(--primary);
             border-radius: 10px;
             padding: 16px 20px;
@@ -216,7 +216,7 @@
   .news-card p { color: var(--text-muted); margin: 0 0 1rem; }
   .news-card .more { color: var(--link); font-weight: 600; text-decoration: none; }
   .author-box { display: flex; gap: 1.2rem; align-items: flex-start; background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; padding: 1.4rem 1.6rem; margin-top: 2.6rem; }
-  .author-avatar { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 50%; background: linear-gradient(135deg, var(--primary), var(--secondary)); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; color: #fff; }
+  .author-avatar { flex: 0 0 56px; width: 56px; height: 56px; border-radius: 50%; background: linear-gradient(135deg, var(--accent-from), var(--accent-to)); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; color: #fff; }
   .author-box h3 { margin: 0 0 0.5rem; font-size: 1.1rem; }
   .author-box p { color: var(--text-muted); margin: 0 0 0.6rem; font-size: 0.98rem; }
   .author-box .author-links { margin: 0; }
@@ -257,7 +257,7 @@
     <nav class="site-nav">
         <div class="nav-inner">
             <a href="/" class="logo">
-                <span class="logo-icon" aria-hidden="true">R</span>
+                <span class="logo-icon" aria-hidden="true"></span>
                 RedundaNet
             </a>
             <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-links">
