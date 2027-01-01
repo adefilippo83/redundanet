@@ -6,12 +6,12 @@ reference; this page is kept beside it and changes with it, and git shows
 what changed and when.
 
 RedundaNet is run by its members, not by a company. It has no accounts of its
-own, no analytics, no crash reporting and no telemetry: the project collects
-nothing about you. The software talks only to the network you joined and to
+own, no analytics, no crash reporting and no telemetry. The software talks only to the network you joined and to
 the places it fetches its own updates from. The rest of this page lists
-exactly those exchanges.
+exactly those exchanges, and [Under the GDPR](#under-the-gdpr) says who is
+responsible for what the community network holds about a member.
 
-## The project collects nothing
+## What the project does not collect
 
 - RedundaNet has no accounts of its own: nothing is registered with the
   project to use it. Asking to join the community network takes a GitHub
@@ -250,13 +250,67 @@ your devices keeps for the others. Removing the data directory removes it all; t
   happened for 90; the network's own daily row stays.
 - The manifest's git history is permanent.
 
+## Under the GDPR
+
+This section is about the community network at redundanet.com. Another
+network is its own operator's, who answers for it.
+
+**Who is responsible.** For the manifest and for what the community hub
+receives, keeps and publishes, the controller is the network's operator,
+named in [COMMUNITY.md](COMMUNITY.md#the-operator). For what you back up it
+is you: the operator and the other members hold no key that opens it. Your
+own files are a personal matter, which the GDPR leaves out (Article
+2(2)(c)). If what you back up is other people's personal data, kept for
+work, you are its controller, and the community network is not the place
+for it: its members sign no contract with you (Article 28). The articles,
+and what is not settled, are at <https://redundanet.com/gdpr.html>.
+
+**What, why and on what basis.**
+
+| What | Why | Basis |
+|---|---|---|
+| Your member name, member key, device names and keys, contribution, allocation and day of joining, in the public manifest | So that every device can check for itself who is a member and how much each may store, without trusting a server | Legitimate interests (Article 6(1)(f)): a member list anyone can verify. The join form says so before you send it |
+| What your devices report to the hub, and the hub's table of which server holds which share | To have lost shares rebuilt, and to show that backups are held and tested | Legitimate interests (Article 6(1)(f)) |
+| The figures of each member on the status page | So that members can see that every member's data is held, and that every member gives what they said | Legitimate interests (Article 6(1)(f)) |
+| The addresses devices connect from, in the hub's log | To connect devices to each other, and to find faults and misuse | Legitimate interests (Article 6(1)(f)) |
+
+**Where.** The hub is a server rented from Hetzner in Germany. The
+manifest, the join requests and the website are on GitHub, a company in the
+United States, under GitHub's own terms and privacy statement. Your shares
+are on other members' storage devices, wherever those members are: they are
+encrypted on your device, and no member and no operator holds a key.
+
+**How long.** As [Retention and deletion](#retention-and-deletion) says. The
+hub's log is the system journal of its server, which drops its oldest
+lines as it reaches the limit set for it.
+
+**Your rights.** You can ask the operator for a copy of what the manifest
+and the hub hold about you, have a mistake put right, object, and leave
+(Articles 15 to 17 and 21). Leaving takes you out of the manifest in force
+and, after the grace period, your shares off every server. One limit is
+said before you join: the manifest is a file in a public git repository,
+and its past revisions are kept, because a device that was away checks the
+signatures of the revisions it missed. Your member name and keys stay in
+those revisions.
+
+**How to ask.** Write to admin@redundanet.com. The operator answers within a
+month (Article 12(3)). A public issue is not the place for a request that
+names you.
+
+**Complaints.** You can complain to the data protection authority of the
+country where you live or work (Article 77).
+
+**What is not done.** Nothing here decides anything about a person by
+itself, nobody is profiled, and nothing is sold or given for advertising.
+
 ## Children
 
 RedundaNet is a tool for people running their own machines. It is not
-directed at children and collects no data from anyone.
+directed at children.
 
 ## Contact and changes
 
 Questions about this policy go to the maintainers through the repository's
-issues. This page is kept with the code: every change is a commit, and the
+issues. A request about your own data goes in private to
+admin@redundanet.com ([Under the GDPR](#under-the-gdpr)). This page is kept with the code: every change is a commit, and the
 history shows what changed and when.

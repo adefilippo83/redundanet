@@ -671,6 +671,9 @@ table.cmp tr.us th, table.cmp tr.us td { color: var(--text); background: var(--g
 
 ul.limits { list-style: none; display: grid; gap: 14px; }
 ul.limits li { position: relative; padding: 16px 20px 16px 52px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; color: var(--text); }
+ul.sources { list-style: none; display: grid; gap: 10px; }
+ul.sources li { padding: 14px 20px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; }
+ul.sources a { color: var(--link); }
 ul.limits li::before { content: ""; position: absolute; left: 20px; top: 20px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--warn); }
 
 .trust { display: grid; grid-template-columns: 1fr 1.3fr; gap: 24px; align-items: stretch; }
