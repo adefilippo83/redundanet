@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://redundanet.com"><img src="docs/img/logo.svg" alt="RedundaNet" width="440"></a>
+</p>
+
 # RedundaNet
 
 [![Agent CI](https://github.com/adefilippo83/redundanet/actions/workflows/agent.yml/badge.svg)](https://github.com/adefilippo83/redundanet/actions/workflows/agent.yml)
