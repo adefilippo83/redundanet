@@ -1,6 +1,16 @@
 # RedundaNet 3 release index. Signed by the release key (index.sig); see README.md.
-revision: 126
+revision: 127
 releases:
+  - version: 3.0.101
+    channel: stable
+    notes: https://github.com/adefilippo83/redundanet/releases/tag/agent%2Fv3.0.101
+    assets:
+      darwin/amd64: {url: https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.101/redundanet-3.0.101-darwin-amd64.tar.gz, sha256: 0fa9c3c10a571edb49370eb60078486160361357cbc1c0c92bd57b9991e3f5a1, size: 9784823}
+      darwin/arm64: {url: https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.101/redundanet-3.0.101-darwin-arm64.tar.gz, sha256: ccbc8426f31fa1edd7b2e321b65f21916556e72896dea2214a3b923f3745f413, size: 8999197}
+      linux/amd64: {url: https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.101/redundanet-3.0.101-linux-amd64.tar.gz, sha256: 4870c030c2431300a2c74512bae2023e0b6c21e7306404e89abd43cf85fda522, size: 9783973}
+      linux/arm: {url: https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.101/redundanet-3.0.101-linux-arm.tar.gz, sha256: e5837f18d19ba355ce2fd7d796c9b1fa88676d1aa8381cadaff5f5de269be2f0, size: 9118355}
+      linux/arm64: {url: https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.101/redundanet-3.0.101-linux-arm64.tar.gz, sha256: 8c5eca5e6962c0eadafb915a698389a3bacd0c5b211ef93caccb94fc312f98f8, size: 8797603}
+      windows/amd64: {url: https://github.com/adefilippo83/redundanet/releases/download/agent%2Fv3.0.101/redundanet-3.0.101-windows-amd64.zip, sha256: 3702ba95eb340129eae8fec34ddbfd375e5732922b3500fd25cebaa3620c374d, size: 9753506}
   - version: 3.0.100
     channel: stable
     notes: https://github.com/adefilippo83/redundanet/releases/tag/agent%2Fv3.0.100
