@@ -91,7 +91,7 @@ Sets, schedule, excludes, skipped files, restore tests, cleanup and the 30-day w
 
 ## Security and privacy
 
-RedundaNet collects nothing: no accounts of its own, no analytics, no telemetry. Asking to join the community network takes a GitHub account, because the join request is an issue in this repository. What the software sends to hubs, storage servers and GitHub, and what stays on your device, is spelled out in [PRIVACY.md](PRIVACY.md). The threat model in short, what the hub can and cannot do, what a lost device or a lost phrase means: [docs/security.md](docs/security.md). To report a vulnerability in private: [SECURITY.md](SECURITY.md).
+RedundaNet has no accounts of its own, no analytics and no telemetry. Asking to join the community network takes a GitHub account, because the join request is an issue in this repository. What the software sends to hubs, storage servers and GitHub, and what stays on your device, is spelled out in [PRIVACY.md](PRIVACY.md), with who is responsible for what under the GDPR; the short version, with the articles, is at <https://redundanet.com/gdpr.html>. The threat model in short, what the hub can and cannot do, what a lost device or a lost phrase means: [docs/security.md](docs/security.md). To report a vulnerability in private: [SECURITY.md](SECURITY.md).
 
 ## Code signing policy
 

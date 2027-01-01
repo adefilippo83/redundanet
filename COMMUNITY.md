@@ -12,7 +12,8 @@ A second key, the release key, also held offline by the maintainer, signs the re
 
 ## What members agree to
 
-- A member stores only their own data, encrypted on their own devices; storage hosts hold ciphertext they cannot read and are not responsible for its content.
+- A member stores only their own data, encrypted on their own devices, and answers for what they store. Storage hosts hold ciphertext they cannot read or check.
+- A member stores nothing that breaks the law. A member who does is removed (below).
 - A member who contributes disk keeps the node running and reachable; the status page shows when it is not, and shares on a server dead for 72 hours are repaired elsewhere at the network's cost.
 - A member uses their allocation and no more; servers enforce it with headroom, and the status page shows usage.
 - Member names and keys are public in the repository's history forever ([PRIVACY.md](PRIVACY.md)).
@@ -23,13 +24,17 @@ A new member fills the form at <https://redundanet.com/join.html>, which opens a
 
 A member leaves by telling the operator. They are marked `leaving` in the manifest; servers keep their shares for the grace period, 30 days today, then drop them.
 
-Removal of a member against their will: who may propose it, on what grounds, and who decides (to confirm). Until written down here, it is the operator's decision, in public on a pull request, with the grace period as the delay.
+A member is removed against their will on one of three grounds: they store what breaks the law, they use the network to harm it or its members, or the operator is bound by an order to remove them. Anyone may tell the operator ([below](#legal-demands-and-notices)); the operator decides. The removal is a pull request like any other change of the manifest, which says that the member is removed and not why: the reason is told to the member. From that revision on, storage servers and hubs refuse the member's devices as soon as they have fetched it, which takes minutes, and servers drop the member's shares after the grace period.
 
 A member whose devices have all gone silent: after how long they are marked `leaving` (to confirm; the RFC suggests 90 days without any device seen and no answer to the operator).
 
-## Legal demands
+## Legal demands and notices
 
 A storage host served a legal demand can hand over what it holds: ciphertext, the owner member keys of the shares, sizes and times. It holds nothing else, so it can hand over nothing else. The hub can hand over the same plus the IP addresses it has seen, which it logs. The repository is public.
+
+Nobody but the member who stored it can say what a share is, so a notice about content can name a member and not a file. A notice that a member stores what breaks the law goes to the operator in private, at admin@redundanet.com, and not in a public issue. What the operator can do is remove the member, as above: nobody can open, search or single out what a member stored. A storage host that is told directly can drop a share it holds (`sudo redundanet3 storage drop`, [docs/operators.md](docs/operators.md)), and the hub has it rebuilt on another server, so a host that wants to hold nothing more of a member tells the operator.
+
+Who is responsible for what under the GDPR, with the articles, is at <https://redundanet.com/gdpr.html>; what the operator holds about a member and how to ask for it is in [PRIVACY.md](PRIVACY.md#under-the-gdpr).
 
 ## Releases
 
@@ -56,4 +61,4 @@ The join form, the workflow that turns an issue into a pull request, and the sta
 
 ## Contact
 
-The maintainer is reached through the repository's issues at <https://github.com/adefilippo83/redundanet/issues>. For a problem on your device, attach a `redundanet diagnostics` bundle; paths, URLs and addresses are replaced in it by pattern, so look through its `log.txt` before you send it. Questions about the privacy policy go the same way.
+The maintainer is reached through the repository's issues at <https://github.com/adefilippo83/redundanet/issues>. For a problem on your device, attach a `redundanet diagnostics` bundle; paths, URLs and addresses are replaced in it by pattern, so look through its `log.txt` before you send it. Questions about the privacy policy go the same way. A request about your own data, and a notice about content, go in private to admin@redundanet.com.
