@@ -1,0 +1,94 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:06.070
+Ecco come entrare in RedundaNet con un solo server Linux,
+senza altri tuoi dispositivi nella rete.
+
+00:00:06.170 --> 00:00:13.430
+Ti servono il server, con il disco che vuoi condividere
+già montato, un foglio di carta, e un account GitHub gratuito.
+
+00:00:13.530 --> 00:00:18.510
+Questo server conterrà la chiave dei tuoi backup,
+quindi cifra il suo disco di sistema.
+
+00:00:18.610 --> 00:00:24.500
+Se hai soltanto un Raspberry Pi, segui prima i passi
+tre e quattro del filmato sul Raspberry Pi.
+
+00:00:24.600 --> 00:00:27.900
+Poi riparti da qui, dal passo due.
+
+00:00:28.000 --> 00:00:32.850
+Passo uno: installa. Collegati al tuo server,
+e incolla questa riga.
+
+00:00:32.950 --> 00:00:36.040
+Finisce con la cartella
+in cui è montato il tuo disco.
+
+00:00:36.140 --> 00:00:39.550
+Quando ha finito,
+ti dice il prossimo comando.
+
+00:00:39.650 --> 00:00:42.310
+Passo due: le tue dodici parole.
+
+00:00:42.410 --> 00:00:46.990
+Incolla questo comando. Mostra dodici parole,
+una volta sola.
+
+00:00:47.090 --> 00:00:50.420
+Scrivile su carta, in ordine,
+e conservale al sicuro.
+
+00:00:50.520 --> 00:00:56.320
+Sono l’unica chiave dei tuoi backup,
+e nessuno può reimpostarle, nemmeno noi.
+
+00:00:56.420 --> 00:00:58.710
+Poi riscrivi le tre parole che ti chiede.
+
+00:00:58.810 --> 00:01:01.570
+Alla fine, mostra un link.
+
+00:01:01.670 --> 00:01:06.900
+Passo tre: chiedi di entrare. Apri il link
+in qualsiasi browser, anche sul telefono.
+
+00:01:07.000 --> 00:01:08.680
+Non contiene nulla di segreto.
+
+00:01:08.780 --> 00:01:10.450
+Il modulo è già compilato.
+
+00:01:10.550 --> 00:01:13.590
+Aggiungi il tuo nome di membro,
+e quanto disco condividi.
+
+00:01:13.690 --> 00:01:18.910
+Accetta le condizioni, continua su GitHub,
+e da lì invia la richiesta.
+
+00:01:19.010 --> 00:01:25.580
+Ora aspetta, e lascia il server acceso. Il manutentore
+ti aggiunge, di solito entro un giorno.
+
+00:01:25.680 --> 00:01:29.740
+Per sapere se sei dentro,
+esegui questo comando sul server.
+
+00:01:29.840 --> 00:01:35.610
+Quando dice che sei nell’elenco, scegli una cartella
+da tenere al sicuro, con quest’ultimo comando.
+
+00:01:35.710 --> 00:01:38.680
+Non può essere nella cartella home.
+
+00:01:38.780 --> 00:01:42.440
+Da quel momento i tuoi backup
+partono ogni giorno, da soli,
+
+00:01:42.540 --> 00:01:47.320
+e ogni settimana un test controlla che i tuoi file
+si possano davvero recuperare.

@@ -306,6 +306,7 @@
   "ig.step.disk.warn": "그다음 포맷합니다. <strong>그 디스크의 내용이 지워집니다.</strong> 여기서는 <code>/dev/sda</code>입니다. 확인을 위해 이 이름을 다시 입력하라고 묻습니다:",
   "ig.step.disk.done": "Pi는 조각을 이 디스크에만 보관하고 SD 카드에는 두지 않습니다.",
   "ig.alone.intro": "다른 기기가 없으면 기기가 스스로 신원을 만듭니다. 열두 단어는 그 기기의 터미널에 한 번만 표시됩니다. SSH로든 키보드와 화면으로든 그 기기의 터미널을 쓸 수 있어야 합니다.",
+  "ig.alone.disk": "이 경우 기기가 백업의 키를 갖게 됩니다. 시작하기 전에 LUKS로 시스템 디스크를 암호화하세요. Raspberry Pi 이미지는 SD 카드를 암호화하지 않으니 Pi를 안전한 곳에 두세요.",
   "ig.alone.ready.title": "기기 준비",
   "ig.alone.server": "<strong>Linux 서버.</strong> SSH로, 나눌 디스크를 마운트한 상태에서 실행합니다. 여기서는 <code>/mnt/storage</code>입니다:",
   "ig.alone.pi.summary": "대신 Raspberry Pi라면",

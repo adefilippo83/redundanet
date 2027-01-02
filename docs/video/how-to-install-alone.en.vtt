@@ -1,0 +1,94 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:06.400
+Here is how to join RedundaNet with only a Linux server,
+and no other device of yours on the network.
+
+00:00:06.500 --> 00:00:14.080
+You need the server, with the disk you want to share
+already mounted, a sheet of paper, and a free GitHub account.
+
+00:00:14.180 --> 00:00:19.920
+This server will hold the key to your backups,
+so encrypt its system disk.
+
+00:00:20.020 --> 00:00:25.920
+If you have only a Raspberry Pi, first follow
+steps three and four of the Raspberry Pi film.
+
+00:00:26.020 --> 00:00:29.960
+Then start here, from step two.
+
+00:00:30.060 --> 00:00:36.100
+Step one: install. Connect to your server,
+and paste this line.
+
+00:00:36.200 --> 00:00:39.070
+It ends with the folder
+where your disk is mounted.
+
+00:00:39.170 --> 00:00:43.230
+When it finishes,
+it tells you the next command.
+
+00:00:43.330 --> 00:00:46.320
+Step two: your twelve words.
+
+00:00:46.420 --> 00:00:51.370
+Paste this command. It shows twelve words,
+only once.
+
+00:00:51.470 --> 00:00:54.760
+Write them on paper, in order,
+and keep them safe.
+
+00:00:54.860 --> 00:01:01.330
+They are the only key to your backups,
+and nobody can reset them, not even us.
+
+00:01:01.430 --> 00:01:04.850
+Then type back the three words it asks for.
+
+00:01:04.950 --> 00:01:08.150
+At the end, it prints a link.
+
+00:01:08.250 --> 00:01:14.280
+Step three: ask to join. Open the link
+in any browser, even on your phone.
+
+00:01:14.380 --> 00:01:16.410
+Nothing in it is secret.
+
+00:01:16.510 --> 00:01:18.570
+The form is already filled in.
+
+00:01:18.670 --> 00:01:21.920
+Add your member name,
+and how much disk you share.
+
+00:01:22.020 --> 00:01:27.380
+Accept the terms, continue to GitHub,
+and send the request there.
+
+00:01:27.480 --> 00:01:34.090
+Now wait, and leave the server on.
+The maintainer adds you, usually within a day.
+
+00:01:34.190 --> 00:01:38.330
+To see if you are in,
+run this command on the server.
+
+00:01:38.430 --> 00:01:44.430
+When it says that you are listed, choose a folder
+to keep safe, with this last command.
+
+00:01:44.530 --> 00:01:47.770
+It cannot be in the home folder.
+
+00:01:47.870 --> 00:01:51.750
+From then on, your backups run every day,
+by themselves,
+
+00:01:51.850 --> 00:01:56.210
+and every week a test checks
+that your files can really come back.

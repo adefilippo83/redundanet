@@ -16,11 +16,12 @@
 <canvas id="c" width="1920" height="1080"></canvas>
 <script>
   // ?lang=it loads the words and the screens of Italian; without it, English.
-  // ?film=pi is the film of a computer and a Raspberry Pi; without it, of a
-  // computer and a Linux server.
+  // ?film=pi is the film of a computer and a Raspberry Pi, ?film=alone that of
+  // a server alone; without it, of a computer and a Linux server.
   window.FILM_LANG = (/[?&]lang=([a-z]{2})(?:&|$)/.exec(location.search) || [])[1] || "en";
   document.documentElement.lang = window.FILM_LANG;
-  for (const f of ["strings." + (/[?&]film=pi(?:&|$)/.test(location.search) ? "pi." : "") + window.FILM_LANG, "shots/" + window.FILM_LANG + "/boxes", "film"]) document.write('<script src="' + f + '.js"><\/script>');
+  const film = /[?&]film=(pi|alone)(?:&|$)/.exec(location.search);
+  for (const f of ["strings." + (film ? film[1] + "." : "") + window.FILM_LANG, "shots/" + window.FILM_LANG + "/boxes", "film"]) document.write('<script src="' + f + '.js"><\/script>');
 </script>
 </body>
 </html>

@@ -7,15 +7,15 @@
 (function () {
   "use strict";
   const S = window.STRINGS, L = S.labels;
-  // One file draws two films: a computer with a Linux server, and a computer
-  // with a Raspberry Pi, which has one step more.
-  const PI = S.film === "pi", STEPS = PI ? 6 : 5;
+  // One file draws three films: a computer with a Linux server, a computer
+  // with a Raspberry Pi, which has one step more, and a server alone.
+  const PI = S.film === "pi", ALONE = S.film === "alone", STEPS = PI ? 6 : ALONE ? 3 : 5;
   // A second of the recording, in the film: the silences added before it.
   const film = (at) => S.holds.reduce((t, [from, more]) => t + (from <= at ? more : 0), at);
   const K = {};
   for (const k in S.cues) K[k] = film(S.cues[k]);
-  // The steps both films have, pairing and the join request, by their number.
-  K.pair = PI ? K.step5 : K.step4; K.join = PI ? K.step6 : K.step5;
+  // The steps the films share, pairing and the join request, by their number.
+  K.pair = PI ? K.step5 : K.step4; K.join = PI ? K.step6 : ALONE ? K.step3 : K.step5;
   const DURATION = film(S.recording) + 3.4;
   // The logo's mark, 288.65 by 280.8.
   const MARK = new Path2D("M144.52 16.48L166.82 99.13C173.9 125.38 172.42 146.56 162.03 167.65C171.27 165.78 177.43 163.67 185.87 159.49C192.36 138.04 192.36 119.37 185.87 94.85L166.08 20.14C161.79 3.94 157.98 0 146.61 0C130.73 0 127.95 2.34 123.18 19.72L104.08 89.32L123.29 91.88ZM15.97 108.15L92.15 113.26C128.94 115.72 145.43 121.61 165.4 139.43C166.62 130.79 166.53 123.52 165.1 114.49C146.26 101.52 129.65 96.53 96.93 94.03L33.19 89.16C11.53 87.51 8.68 88.87 2.73 103.66C-2.67 117.07 -0.98 120.67 16.22 132.35L73.42 171.23L81.31 153.01ZM273.4 107.9L204.4 154.36C180.61 170.38 159.37 176.52 134.84 174.47C139.34 182.15 144.27 188.43 150.19 194.02C174.12 192.91 192.08 186.48 215.84 170.52L275.78 130.27C289.37 121.15 291.21 116.13 285.86 102.85C280.31 89.09 276.73 87.3 257.73 88.81L190.88 94.1L194.77 113.12ZM151.53 100.67L163.66 107.16L161.64 98.29ZM108.27 120.01L98.99 118.73L98.38 128.44ZM64.18 262.94L97.78 176.55C106.5 154.13 119.59 138.79 139.31 127.86C130.28 124.15 125.45 122.78 115.37 121.07C98.23 133.43 88.46 146.77 79 170.71L46.38 253.29C42.58 262.92 45.29 268.78 56.93 276.03C67.94 282.89 72.2 282.3 84.35 272.23L140.57 225.59L126.09 212.17ZM194.93 142.31L192.33 156.16L200.67 150.93ZM225.47 263.42L156.21 206.56C136.38 190.28 125.16 172.65 119.88 149.46C113.98 155.83 109.54 162.62 105.99 170.73C113.86 191.38 124.47 205.44 145.14 222.63L202.65 270.44C217.91 283.12 222.64 283.73 234.7 274.59C244.56 267.1 245.99 262.12 241.53 250.82L213.04 178.67L196.02 187.97ZM108.52 188.93L103.01 176.84L99.49 185.69ZM168.98 197.13L155.02 199.08L161.88 205.16Z M157.12 159.86L151.53 154.38C154.16 151.29 154.83 149.84 154.83 147.23C154.83 143.13 151.5 139.95 147.21 139.95L133.61 139.95L133.61 159.86L137.69 159.86L137.69 144.09L147.17 144.09C149.56 144.09 150.67 145.1 150.67 147.29C150.67 149.92 149.41 150.84 145.84 150.84L139.43 150.84L139.43 154.95L146.49 154.95L151.43 159.86Z");
@@ -78,6 +78,7 @@
         }
       }
       if (where === "laptop") pill(L.onLaptop, 1850, 58, C.priD, 1, "right");
+      if (where === "any") pill(L.onAny, 1850, 58, C.priD, 1, "right");
       if (where === "server") pill(L.onServer, 1850, 58, C.okD, 1, "right");
     });
   }
@@ -278,20 +279,21 @@
       at(list, () => {
         const items = PI
           ? [[laptopIcon, L.laptop, K.need + 0.4], [piIcon, L.pi, K.pi], [diskIcon, L.hdd, K.hdd], [paperIcon, L.paper, K.paper], [accountIcon, L.account, K.account]]
+          : ALONE ? [[serverIcon, L.server, K.need + 0.4], [paperIcon, L.paper, K.paper], [accountIcon, L.account, K.account]]
           : [[laptopIcon, L.laptop, K.need + 0.5], [paperIcon, L.paper, K.paper], [accountIcon, L.account, K.account], [serverIcon, L.server, K.share]];
         items.forEach(([icon, label, t0], i) => {
-          const x = PI ? 232 + i * 364 : 300 + i * 440;
+          const x = PI ? 232 + i * 364 : ALONE ? 420 + i * 540 : 300 + i * 440;
           at(seg(t, t0, t0 + 0.3), () => {
             icon(x, 480, 0.95 * lerp(0.8, 1, pop(seg(t, t0, t0 + 0.5))), 1);
             const parts = label.split("|");
             parts.forEach((s, j) => text(s, x, 650 + j * 44, 34, 600, C.fg));
-            if (icon === serverIcon) tag(L.optional, x, 650 + parts.length * 44 + 20, seg(t, t0 + 0.6, t0 + 1.0), "center", C.okD);
+            if (L.optional && icon === serverIcon) tag(L.optional, x, 650 + parts.length * 44 + 20, seg(t, t0 + 0.6, t0 + 1.0), "center", C.okD);
           });
         });
       });
       // The disk of the computer, locked.
-      at(seg(t, K.encrypt, K.encrypt + 0.4), () => {
-        laptopIcon(560, 530, 2.1, 1);
+      at(seg(t, K.encrypt, K.encrypt + 0.4) * (ALONE ? 1 - seg(t, K.onlyPi - 0.4, K.onlyPi) : 1), () => {
+        if (ALONE) serverIcon(560, 520, 2.1, 1); else laptopIcon(560, 530, 2.1, 1);
         const k = pop(seg(t, K.encrypt + 0.6, K.encrypt + 1.2));
         at(seg(t, K.encrypt + 0.6, K.encrypt + 0.8), () => {
           g.save(); g.translate(560, 515); g.scale(k, k);
@@ -599,14 +601,16 @@
 
   function joinStep(t) {
     at(win(t, K.join - 0.1, K.wait - 0.1, 0.4), () => {
-      topBar(STEPS, "laptop", 1);
+      topBar(STEPS, ALONE ? "any" : "laptop", 1);
       const toForm = e(t, K.filled - 0.6, K.filled - 0.1), END = BOX["form" + V].submit.y - 400;
       const top = lerp(0, END, e(t, K.accept - 0.5, K.accept + 0.1));
-      browser("waiting", AGENT, 1, 0);
+      if (ALONE) linkScene(t); else browser("waiting", AGENT, 1, 0);
       const ov = { x: FX + 24 * SC, y: FY + CH + 93 * SC, w: 190 * SC, h: 44 * SC }, b = place("waiting", "button");
-      ring(ov, win(t, K.overview, K.request - 0.6, 0.2), t, 4);
-      ring(b, win(t, K.request - 0.3, K.filled - 0.5, 0.2), t);
-      pointer({ x: 900, y: 800 }, mid(b), t, K.request - 0.5, K.request + 0.6);
+      if (!ALONE) {
+        ring(ov, win(t, K.overview, K.request - 0.6, 0.2), t, 4);
+        ring(b, win(t, K.request - 0.3, K.filled - 0.5, 0.2), t);
+        pointer({ x: 900, y: 800 }, mid(b), t, K.request - 0.5, K.request + 0.6);
+      }
       browser("form" + V, FORM, toForm, 0);
       browser("form" + V + "-name", FORM, e(t, K.name + 0.5, K.name + 0.7), top);
       browser("form" + V + "-disk", FORM, e(t, K.disk + 0.5, K.disk + 0.7), top);
@@ -615,7 +619,7 @@
       ring(k, win(t, K.filled, K.name - 0.2, 0.2), t, 4);
       tag(L.filled, k.x + k.w - 20, k.y - 4, win(t, K.filled, K.name - 0.2, 0.2), "right");
       ring(n, win(t, K.name, K.disk - 0.1, 0.2), t, 4); ring(d, win(t, K.disk, K.accept - 0.5, 0.2), t, 4);
-      if (!PI) tag(L.zero, d.x + d.w - 20, d.y - 4, win(t, K.zero - 0.1, K.accept - 0.5, 0.2), "right");
+      if (L.zero) tag(L.zero, d.x + d.w - 20, d.y - 4, win(t, K.zero - 0.1, K.accept - 0.5, 0.2), "right");
       const c = place("form" + V, "terms", END), s = place("form" + V, "submit", END);
       ring(c, win(t, K.accept + 0.2, K.github - 0.1, 0.2), t, 6);
       pointer({ x: 1200, y: 840 }, mid(s), t, K.github - 0.3, K.github + 0.4);
@@ -626,24 +630,141 @@
     });
   }
 
+  // A day goes by.
+  function aDay(t, until) {
+    at(win(t, K.wait, until, 0.4), () => {
+      const k = e(t, K.adds, K.day + 1.2);
+      g.beginPath(); g.arc(960, 430, 150, 0, 7); fill(C.card); stroke(C.line, 6);
+      g.beginPath(); g.arc(960, 430, 150, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); stroke(C.pri, 14);
+      g.lineCap = "round";
+      g.save(); g.translate(960, 430);
+      g.save(); g.rotate(k * Math.PI * 2); g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -70); stroke(C.fg, 10); g.restore();
+      g.save(); g.rotate(k * Math.PI * 24); g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -110); stroke(C.priL, 6); g.restore();
+      g.beginPath(); g.arc(0, 0, 10, 0, 7); fill(C.fg);
+      g.restore();
+      at(seg(t, K.adds, K.adds + 0.4), () => text(L.wait, 960, 660, 40, 600, C.fg));
+      at(seg(t, K.day - 0.3, K.day + 0.1), () => text(L.day, 960, 720, 40, 600, C.priL));
+    });
+  }
+
+  // ---- a server alone -------------------------------------------------------
+
+  const CMD_ALONE = "curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --no-pair --node /mnt/storage";
+  const CMD_INIT = "sudo redundanet3 node init";
+  const HOST = "alex@my-server";
+
+  // Who has a Raspberry Pi and nothing else begins with the other film.
+  function onlyPi(t) {
+    at(win(t, K.onlyPi - 0.1, K.step1 - 0.1, 0.35), () => {
+      piIcon(560, 500, 2, 1, false);
+      text(L.onlyPi, 960, 400, 42, 700, C.fg, "left");
+      at(seg(t, K.first, K.first + 0.3), () => text(L.piFirst, 960, 490, 36, 600, C.priL, "left"));
+      at(seg(t, K.then, K.then + 0.3), () => text(L.piThen, 960, 556, 36, 600, C.priL, "left"));
+      tag(L.piCard, 960, 780, seg(t, K.first + 1.2, K.first + 1.5), "center", "#b91c1c");
+    });
+  }
+
+  function layStep(t) {
+    at(win(t, K.step1 - 0.1, K.step2 - 0.1, 0.4), () => {
+      topBar(1, "server", 1);
+      at(win(t, K.step1, K.connect - 0.1, 0.4), () => serverIcon(960, 430, 1.5, 1));
+      const q = K.line1, done = K.finish, n = 2 + CMD_ALONE.length;
+      at(seg(t, K.connect - 0.1, K.connect + 0.3), () => {
+        terminal(140, 170, 1640, 560, HOST, [
+          { s: "$ " + CMD_ALONE, typed: seg(t, q, q + 1.4), cursor: t < done, bold: true, mark: [n - 12, n], markA: win(t, K.folder, done - 0.1, 0.3), gap: 2.4 },
+          { s: "installed redundanet", color: C.muted, show: seg(t, done, done + 0.2), gap: 1.4 },
+          { s: "laid out without an identity. Next, one of:", color: C.muted, show: seg(t, done + 0.3, done + 0.5), gap: 1.2 },
+          { s: "  " + CMD_INIT, color: C.amber, bold: true, show: seg(t, done + 0.3, done + 0.5) },
+        ], 1, 28, "#86efac");
+        const cw = width("M", 28, 400, MONO);
+        tag(L.folder, 168 + n * cw, 322, win(t, K.folder + 0.2, done - 0.1, 0.3), "right");
+        const r = { x: 168 + 2 * cw, y: 456, w: CMD_INIT.length * cw, h: 42 };
+        ring(r, win(t, K.next, K.step2 - 0.2, 0.3), t, 8);
+        tag(L.next, r.x + r.w + 40, r.y + 21, win(t, K.next, K.step2 - 0.2, 0.3), "left");
+      });
+    });
+  }
+
+  function initStep(t) {
+    at(win(t, K.step2 - 0.1, K.join - 0.1, 0.4), () => {
+      topBar(2, "server", 1);
+      const w = "alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima".split(" ");
+      const q = K.line2, seen = K.shows, b = K.back, cw = width("M", 30, 400, MONO);
+      const four = [0, 3, 6, 9].map((i) => "  " + [0, 1, 2].map((j) => `${String(i + j + 1).padStart(2)}. ${w[i + j].padEnd(12)}`).join("  "));
+      const ask = (k, word, from) => ({ s: `Word ${k}: ${word}`, show: seg(t, from, from + 0.1), typed: (`Word ${k}: `.length + word.length * seg(t, from + 0.2, from + 0.7)) / (`Word ${k}: `.length + word.length), bold: true });
+      terminal(140, 130, 1640, 680, HOST, [
+        { s: "$ " + CMD_INIT, typed: seg(t, q, q + 0.8), cursor: t < seen, bold: true, gap: 1.5 },
+        { s: "Your recovery phrase. Write it down and keep it where you keep your passport;", color: C.muted, show: seg(t, seen, seen + 0.2), gap: 1.4 },
+        ...four.map((s, i) => ({ s, color: C.amber, bold: true, show: seg(t, seen, seen + 0.2), gap: i === 3 ? 1.5 : 1 })),
+        ask(2, "bravo", b + 0.3), ask(7, "golf", b + 1.1), { ...ask(11, "kilo", b + 1.9), gap: 1.4 },
+        { s: "https://redundanet.com/join.html?key=abcdefghijklmnopqrstuvwxyz234567abcd...", color: C.priL, bold: true, show: seg(t, K.link - 0.1, K.link + 0.1) },
+      ], 1, 30, "#86efac");
+      ring({ x: 168, y: 334, w: 58 * cw, h: 185 }, win(t, seen + 0.3, b - 0.2, 0.3), t, 8);
+      at(win(t, K.write, b - 0.3, 0.4), () => {
+        paperIcon(1560, 420, 1.15, 1, seg(t, K.write + 0.3, K.only - 0.3) * 6);
+        text(L.writeDown, 1560, 575, 32, 600, C.fg);
+      });
+      tag(L.noReset, 960, 868, win(t, K.only + 0.3, b - 0.3, 0.3), "center", "#b91c1c");
+      ring({ x: 168, y: 539, w: 16 * cw, h: 135 }, win(t, b + 0.1, K.atEnd, 0.3), t, 6);
+      ring({ x: 168, y: 692, w: 76 * cw, h: 45 }, win(t, K.link + 0.1, K.join - 0.2, 0.25), t, 6);
+      tag(L.link, 960, 868, win(t, K.link + 0.1, K.join - 0.2, 0.25), "center");
+    });
+  }
+
+  function phoneIcon(x, y, s, alpha) {
+    at(alpha, () => {
+      g.save(); g.translate(x, y); g.scale(s, s);
+      rr(-48, -88, 96, 176, 16); fill(C.card); stroke(C.priL, 5);
+      g.beginPath(); g.arc(0, 68, 6, 0, 7); fill(C.priL);
+      g.restore();
+    });
+  }
+
+  // The link goes from the server to a browser anywhere.
+  function linkScene(t) {
+    at(win(t, K.join, K.filled - 0.4, 0.35), () => {
+      serverIcon(480, 450, 1.3, 1); text(L.server1, 480, 640, 34, 600, C.fg);
+      laptopIcon(1230, 460, 1.3, seg(t, K.join, K.join + 0.4)); text(L.laptop1, 1230, 640, 34, 600, C.fg);
+      at(seg(t, K.phone - 0.2, K.phone + 0.2), () => { phoneIcon(1580, 450, 1.2, 1); text(L.phone1, 1580, 640, 34, 600, C.fg); });
+      g.save(); g.setLineDash([6, 16]); g.lineCap = "round"; g.beginPath(); g.moveTo(660, 450); g.lineTo(1050, 450); stroke(C.line, 6); g.restore();
+      tag(L.link, lerp(700, 1010, e(t, K.join + 0.8, K.open + 0.8)), 380, 1, "center");
+      tag(L.noSecret, 960, 780, seg(t, K.secret, K.secret + 0.3), "center", C.okD);
+    });
+  }
+
+  function afterAlone(t) {
+    const end = film(S.recording);
+    at(win(t, K.wait - 0.1, end + 0.3, 0.4), () => {
+      topBar(STEPS + 1, t > K.status - 0.3 ? "server" : null, 1);
+      aDay(t, K.status - 0.3);
+      const q = K.line3, add = K.last, cmd = "$ sudo redundanet3 backup add documents ", dir = "/srv/documents", cw = width("M", 32, 400, MONO);
+      at(win(t, K.status - 0.3, K.daily - 0.1, 0.4), () => {
+        terminal(140, 170, 1640, 480, HOST, [
+          { s: "$ sudo redundanet3 status", typed: seg(t, q, q + 0.8), cursor: t < K.listed - 0.3, bold: true, gap: 1.5 },
+          { s: "member: listed in the manifest", color: C.ok, bold: true, show: seg(t, K.listed - 0.3, K.listed - 0.1), gap: 2.4 },
+          { s: cmd + dir, show: seg(t, add - 0.1, add), typed: seg(t, add, add + 1.1), cursor: t < add + 1.3, bold: true, mark: [cmd.length, cmd.length + dir.length], markA: seg(t, add + 1.2, add + 1.5), gap: 1.5 },
+          { s: "set documents saved: /srv/documents", color: C.muted, show: seg(t, add + 1.5, add + 1.7) },
+        ], 1, 32, "#86efac");
+        ring({ x: 168, y: 320, w: 30 * cw, h: 44 }, win(t, K.listed, K.choose2, 0.3), t, 6);
+        tag(L.youAreIn, 168 + 30 * cw + 40, 342, win(t, K.listed, K.choose2, 0.3), "left", C.okD);
+        tag(L.noHome, 960, 760, win(t, K.home, K.daily - 0.2, 0.3), "center");
+      });
+      at(seg(t, K.daily, K.daily + 0.4), () => {
+        [[L.everyDay, L.dayDoes, K.daily], [L.everyWeek, L.weekDoes, K.weekly]].forEach(([a, b, from], i) => at(lerp(0.25, 1, seg(t, from, from + 0.4)), () => {
+          const x = 260 + i * 740;
+          rr(x, 290, 660, 330, 22); fill(C.card); stroke(C.line, 3);
+          text(a, x + 330, 375, 40, 600, C.priL); text(b, x + 330, 445, 46, 700, C.fg);
+          check(x + 330, 540, 1.2, pop(seg(t, from + 0.6, from + 1.1)));
+        }));
+      });
+    });
+  }
+
   function after(t) {
     const end = film(S.recording);
     at(win(t, K.wait - 0.1, end + 0.3, 0.4), () => {
       topBar(STEPS + 1, t > K.notice - 0.3 ? "laptop" : null, 1);
-      // A day goes by.
-      at(win(t, K.wait, K.notice - 0.3, 0.4), () => {
-        const k = e(t, K.adds, K.day + 1.2);
-        g.beginPath(); g.arc(960, 430, 150, 0, 7); fill(C.card); stroke(C.line, 6);
-        g.beginPath(); g.arc(960, 430, 150, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); stroke(C.pri, 14);
-        g.lineCap = "round";
-        g.save(); g.translate(960, 430);
-        g.save(); g.rotate(k * Math.PI * 2); g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -70); stroke(C.fg, 10); g.restore();
-        g.save(); g.rotate(k * Math.PI * 24); g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -110); stroke(C.priL, 6); g.restore();
-        g.beginPath(); g.arc(0, 0, 10, 0, 7); fill(C.fg);
-        g.restore();
-        at(seg(t, K.adds, K.adds + 0.4), () => text(L.wait, 960, 660, 40, 600, C.fg));
-        at(seg(t, K.day - 0.3, K.day + 0.1), () => text(L.day, 960, 720, 40, 600, C.priL));
-      });
+      aDay(t, K.notice - 0.3);
       const gone = e(t, K.gone, K.gone + 0.6), toFolder = e(t, K.choose2 + 1.3, K.choose2 + 1.6), safe = e(t, K.daily - 0.3, K.daily + 0.3);
       browser("waiting", AGENT, e(t, K.notice - 0.3, K.notice + 0.2), 0);
       ring(place("waiting", "notice"), win(t, K.notice + 0.3, K.gone, 0.2), t, 4);
@@ -673,7 +794,10 @@
   function draw(t) {
     g.globalAlpha = 1; g.setLineDash([]);
     g.fillStyle = C.bg; g.fillRect(0, 0, 1920, 1080);
-    intro(t); step1(t); step2(t); if (PI) { cardStep(t); diskStep(t); } else step3(t); pairStep(t); joinStep(t); after(t); endCard(t);
+    intro(t);
+    if (ALONE) { onlyPi(t); layStep(t); initStep(t); joinStep(t); afterAlone(t); }
+    else { step1(t); step2(t); if (PI) { cardStep(t); diskStep(t); } else step3(t); pairStep(t); joinStep(t); after(t); }
+    endCard(t);
     captions(t);
   }
   // The same captions as a track of the site's player.

@@ -306,6 +306,7 @@
   "ig.step.disk.warn": "Puis formatez-le. <strong>Cela efface ce disque.</strong> Ici, c'est <code>/dev/sda</code> ; pour confirmer, la commande demande de retaper ce nom :",
   "ig.step.disk.done": "Le Pi ne garde les parts que sur ce disque, jamais sur la carte SD.",
   "ig.alone.intro": "Sans autre appareil, la machine crée elle-même son identité : les douze mots sont affichés une seule fois, dans son terminal. Il vous faut un terminal sur la machine, par SSH ou avec un clavier et un écran.",
+  "ig.alone.disk": "La machine contient alors la clé de vos sauvegardes : chiffrez d'abord son disque système, avec LUKS. Notre image pour Raspberry Pi ne chiffre pas sa carte SD : gardez le Pi en lieu sûr.",
   "ig.alone.ready.title": "Préparez la machine",
   "ig.alone.server": "<strong>Un serveur Linux.</strong> Par SSH, avec le disque que vous partagez déjà monté. Ici, il est sur <code>/mnt/storage</code> :",
   "ig.alone.pi.summary": "Un Raspberry Pi à la place",
