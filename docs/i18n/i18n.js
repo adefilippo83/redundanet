@@ -6,6 +6,9 @@
  *   for input placeholders). The <html> element may carry `data-i18n-title`.
  * - Per-language dictionaries live in /i18n/<lang>.json mapping key -> string.
  *   Missing keys gracefully fall back to the original English from the DOM.
+ * - A <video data-film-langs="it es"> is in English in the HTML and has a film
+ *   of its own in the languages listed: film.mp4, film.it.mp4; poster.jpg,
+ *   poster.it.jpg; film.en.vtt, film.it.vtt. Other languages get the English.
  * - Language is chosen from ?lang=, then localStorage, then navigator.language.
  */
 (function () {
@@ -57,6 +60,26 @@
     }
   }
 
+  // films gives each video the film, the picture and the captions of lang. A
+  // film that is already the right one is left alone: it may be playing.
+  function films(lang) {
+    document.querySelectorAll("video[data-film-langs]").forEach(function (video) {
+      var own = video.getAttribute("data-film-langs").split(" ").indexOf(lang) !== -1;
+      var film = own ? lang : "en";
+      if ((video.getAttribute("data-film") || "en") === film) return;
+      video.setAttribute("data-film", film);
+      var ext = own ? "." + lang : "";
+      var source = video.querySelector("source");
+      var track = video.querySelector("track");
+      video.poster = video.getAttribute("poster").replace(/(\.[a-z]{2})?\.jpg$/, ext + ".jpg");
+      source.src = source.getAttribute("src").replace(/(\.[a-z]{2})?\.mp4$/, ext + ".mp4");
+      track.src = track.getAttribute("src").replace(/\.[a-z]{2}\.vtt$/, "." + film + ".vtt");
+      track.srclang = film;
+      track.label = NAMES[film];
+      video.load();
+    });
+  }
+
   function apply(lang) {
     var dict = dicts[lang] || {};
     document.querySelectorAll("[data-i18n]").forEach(function (el) {
@@ -76,6 +99,7 @@
       document.title = tv != null ? tv : root.getAttribute("data-i18n-title-orig");
     }
     root.lang = lang;
+    films(lang);
     try {
       window.localStorage.setItem(STORAGE_KEY, lang);
     } catch (e) {
