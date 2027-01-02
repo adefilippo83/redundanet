@@ -306,6 +306,7 @@
   "ig.step.disk.warn": "次にフォーマットします。<strong>そのディスクの内容は消去されます。</strong>ここでは <code>/dev/sda</code> です。確認のため、この名前をもう一度入力するよう求められます:",
   "ig.step.disk.done": "Pi がシェアを置くのはこのディスクだけで、SD カードには置きません。",
   "ig.alone.intro": "ほかのデバイスがない場合、マシンが自分でアイデンティティを作ります。12 語はそのターミナルに一度だけ表示されます。SSH か、キーボードと画面をつないで、そのマシンのターミナルを使える必要があります。",
+  "ig.alone.disk": "この場合、マシンはバックアップの鍵を持ちます。始める前に、LUKS でシステムディスクを暗号化してください。Raspberry Pi 用のイメージは SD カードを暗号化しません。Pi は安全な場所に置いてください。",
   "ig.alone.ready.title": "マシンを準備",
   "ig.alone.server": "<strong>Linux サーバーの場合。</strong>SSH で、提供するディスクをマウントした状態で実行します。ここでは <code>/mnt/storage</code> です:",
   "ig.alone.pi.summary": "Raspberry Pi の場合",

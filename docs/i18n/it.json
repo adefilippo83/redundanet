@@ -306,6 +306,7 @@
   "ig.step.disk.warn": "Poi formattalo. <strong>Questo cancella quel disco.</strong> Qui è <code>/dev/sda</code>; per conferma, il comando chiede di riscrivere questo nome:",
   "ig.step.disk.done": "Il Pi tiene le share solo su questo disco, mai sulla scheda SD.",
   "ig.alone.intro": "Senza un altro dispositivo, la macchina crea da sé la propria identità: le dodici parole sono mostrate una sola volta, nel suo terminale. Ti serve un terminale sulla macchina, via SSH o con tastiera e schermo.",
+  "ig.alone.disk": "La macchina contiene quindi la chiave dei tuoi backup: cifra prima il suo disco di sistema, con LUKS. La nostra immagine per Raspberry Pi non cifra la sua scheda SD: tieni il Pi in un posto sicuro.",
   "ig.alone.ready.title": "Prepara la macchina",
   "ig.alone.server": "<strong>Un server Linux.</strong> Via SSH, con il disco che condividi già montato. Qui è in <code>/mnt/storage</code>:",
   "ig.alone.pi.summary": "Un Raspberry Pi, invece",

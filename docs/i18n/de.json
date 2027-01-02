@@ -306,6 +306,7 @@
   "ig.step.disk.warn": "Dann formatieren Sie sie. <strong>Das löscht diese Platte.</strong> Hier ist es <code>/dev/sda</code>; zur Bestätigung fragt der Befehl noch einmal nach diesem Namen:",
   "ig.step.disk.done": "Der Pi legt Shares nur auf dieser Platte ab, nie auf der SD-Karte.",
   "ig.alone.intro": "Ohne ein anderes Gerät erstellt die Maschine ihre Identität selbst: Die zwölf Wörter werden einmal angezeigt, in ihrem Terminal. Sie brauchen ein Terminal auf der Maschine, über SSH oder mit Tastatur und Bildschirm.",
+  "ig.alone.disk": "Die Maschine enthält dann den Schlüssel zu Ihren Backups: Verschlüsseln Sie vorher ihre Systemplatte, mit LUKS. Unser Raspberry-Pi-Image verschlüsselt seine SD-Karte nicht: Bewahren Sie den Pi an einem sicheren Ort auf.",
   "ig.alone.ready.title": "Die Maschine vorbereiten",
   "ig.alone.server": "<strong>Ein Linux-Server.</strong> Über SSH, mit der Platte, die Sie teilen, bereits eingehängt. Hier liegt sie unter <code>/mnt/storage</code>:",
   "ig.alone.pi.summary": "Stattdessen ein Raspberry Pi",

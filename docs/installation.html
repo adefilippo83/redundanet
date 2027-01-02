@@ -644,12 +644,13 @@
             <section class="path" id="alone">
                 <h2 data-i18n="ig.pick.alone.title">Only a server or a Raspberry Pi</h2>
                 <p data-i18n="ig.alone.intro">With no other device, the machine makes its own identity: the twelve words are shown once, in its terminal. You need a terminal on it, over SSH or with a keyboard and screen.</p>
+                <p data-i18n="ig.alone.disk">The machine then holds the key to your backups: encrypt its system disk first, with LUKS. Our Raspberry Pi image does not encrypt its SD card: keep the Pi in a safe place.</p>
                 <ol class="steps">
                     <li>
                         <span class="where node" data-i18n="ig.on.machine">The server or the Pi</span>
                         <h3 data-i18n="ig.alone.ready.title">Get the machine ready</h3>
                         <p data-i18n="ig.alone.server"><strong>A Linux server.</strong> Over SSH, with the disk you share mounted. Here it is at <code>/mnt/storage</code>:</p>
-                        <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage --no-pair</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
+                        <div class="cmd"><pre><code>curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --no-pair --node /mnt/storage</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
                         <details>
                             <summary data-i18n="ig.alone.pi.summary">A Raspberry Pi instead</summary>
                             <p data-i18n="ig.step.flash.text">Take <code>redundanet-rpi-VERSION-arm64.img.xz</code> from the <a href="https://github.com/adefilippo83/redundanet/releases/latest">newest release</a> and write it to an SD card with Raspberry Pi Imager, "Use custom". Boot the Pi with the network cable in, wait a minute, then log in from a computer. The password is <code>redundanet</code>: change it with <code>passwd</code>.</p>
@@ -672,6 +673,11 @@
                         <p data-i18n="ig.alone.join.text">Open the link the machine printed. Nothing in it is secret, so you can send it to your phone. The form is already filled in: add a member name and how much disk you share, then send it. It opens an issue on GitHub. Lost the link? Run the command of step 2 again.</p>
                     </li>
                 </ol>
+                <p data-i18n="ig.path.film">The same steps as a film:</p>
+                <video class="guide-video" data-film-langs="it" controls playsinline preload="metadata" poster="video/install-alone-poster.jpg">
+                    <source src="video/how-to-install-alone.mp4" type="video/mp4">
+                    <track kind="captions" srclang="en" label="English" src="video/how-to-install-alone.en.vtt">
+                </video>
                 <p class="then"><a href="#after" data-i18n="ig.path.then">Then: wait, and back up</a></p>
             </section>
 

@@ -306,6 +306,7 @@
   "ig.step.disk.warn": "然后格式化它。<strong>这会清空那块磁盘。</strong>这里是 <code>/dev/sda</code>；为了确认，命令会要求你再次输入这个名称：",
   "ig.step.disk.done": "Pi 只把分片存放在这块磁盘上，绝不放在 SD 卡上。",
   "ig.alone.intro": "没有别的设备时，机器自己创建身份：十二个单词只在它的终端里显示一次。你需要能在这台机器上用终端，通过 SSH，或者接上键盘和屏幕。",
+  "ig.alone.disk": "这样，机器上就保存着你备份的密钥：请先用 LUKS 加密它的系统盘。我们的 Raspberry Pi 镜像不加密 SD 卡：请把 Pi 放在安全的地方。",
   "ig.alone.ready.title": "准备好机器",
   "ig.alone.server": "<strong>Linux 服务器。</strong>通过 SSH 操作，要共享的磁盘需已挂载。这里挂载在 <code>/mnt/storage</code>：",
   "ig.alone.pi.summary": "换成 Raspberry Pi",
