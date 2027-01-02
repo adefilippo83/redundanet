@@ -9,6 +9,8 @@
  * - A <video data-film-langs="it es"> is in English in the HTML and has a film
  *   of its own in the languages listed: film.mp4, film.it.mp4; poster.jpg,
  *   poster.it.jpg; film.en.vtt, film.it.vtt. Other languages get the English.
+ *   One without a <track> has its words in the picture, and one poster, with no
+ *   words on it, for all languages.
  * - Language is chosen from ?lang=, then localStorage, then navigator.language.
  */
 (function () {
@@ -71,11 +73,13 @@
       var ext = own ? "." + lang : "";
       var source = video.querySelector("source");
       var track = video.querySelector("track");
-      video.poster = video.getAttribute("poster").replace(/(\.[a-z]{2})?\.jpg$/, ext + ".jpg");
       source.src = source.getAttribute("src").replace(/(\.[a-z]{2})?\.mp4$/, ext + ".mp4");
-      track.src = track.getAttribute("src").replace(/\.[a-z]{2}\.vtt$/, "." + film + ".vtt");
-      track.srclang = film;
-      track.label = NAMES[film];
+      if (track) {
+        video.poster = video.getAttribute("poster").replace(/(\.[a-z]{2})?\.jpg$/, ext + ".jpg");
+        track.src = track.getAttribute("src").replace(/\.[a-z]{2}\.vtt$/, "." + film + ".vtt");
+        track.srclang = film;
+        track.label = NAMES[film];
+      }
       video.load();
     });
   }

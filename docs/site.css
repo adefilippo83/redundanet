@@ -457,6 +457,47 @@ footer {
 .hero-later button.done::after { content: " \2713"; }
 .hero-later button { background: none; border: none; padding: 8px 4px; min-height: 44px; color: var(--link); font: inherit; text-decoration: underline; cursor: pointer; }
 
+/* The top of the home page: the words, and the film beside them. On a narrow
+   screen the film stands between the words and the buttons. */
+.hero-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+.hero-top .hero-words p { margin-bottom: 0; }
+.hero-top h1 { line-height: 1.12; text-wrap: balance; }
+
+.film-frame { position: relative; max-width: 720px; margin: 0 auto; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: #0b1120; }
+.film-frame video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.film-cover { display: none; position: absolute; inset: 0; }
+.js .film-cover { display: block; }
+.js .film-full { visibility: hidden; }
+.film-frame.open .film-cover { display: none; }
+.film-frame.open .film-full { visibility: visible; }
+
+.film-play, .film-hold { position: absolute; border: none; color: #ffffff; font: inherit; cursor: pointer; }
+.film-play { inset: 0; width: 100%; display: flex; align-items: flex-end; gap: 12px; padding: 18px; text-align: left; font-weight: 600; background: linear-gradient(to top, rgba(11, 17, 32, 0.85), rgba(11, 17, 32, 0) 55%); }
+.film-play:focus-visible { outline-offset: -5px; border-radius: 16px; outline-color: #6cd7da; }
+.film-play svg { flex: none; width: 48px; height: 48px; padding: 11px; border-radius: 50%; background: #028085; fill: #ffffff; transition: transform 0.2s; }
+.film-play:hover svg { transform: scale(1.08); }
+.film-play span { min-height: 48px; display: flex; align-items: center; padding-right: 52px; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7); }
+.film-hold { right: 16px; bottom: 20px; width: 44px; height: 44px; padding: 10px; border-radius: 50%; background: rgba(11, 17, 32, 0.6); }
+.film-hold svg { display: block; width: 24px; height: 24px; fill: none; stroke: #ffffff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.film-hold .off, .film-hold[aria-pressed="true"] .on { display: none; }
+.film-hold[aria-pressed="true"] .off { display: inline; }
+
+.film-words { max-width: 720px; margin: 6px auto 0; font-size: 0.95rem; text-align: left; }
+.film-words summary { display: inline-block; min-height: 44px; padding: 10px 4px; cursor: pointer; color: var(--text-muted); text-decoration: underline; text-underline-offset: 3px; }
+.hero .film-words p { max-width: none; margin: 4px 0 10px; font-size: 0.95rem; }
+
+@media (min-width: 1000px) {
+    .hero { padding: 56px 0 72px; }
+    .hero-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-template-areas: "words film" "do film"; grid-template-rows: auto 1fr; column-gap: 56px; row-gap: 32px; text-align: left; }
+    .hero-words { grid-area: words; }
+    .hero-film { grid-area: film; align-self: center; }
+    .hero-do { grid-area: do; }
+    .hero-top .hero-words p { margin-left: 0; margin-right: 0; }
+    .hero-top h1 { font-size: clamp(2.6rem, 4.1vw, 3.25rem); }
+    .hero-top .hero-buttons { justify-content: flex-start; gap: 12px; }
+    .hero-top .btn { padding: 10px 16px; }
+}
+
 /* The head of a page that is not the home page */
 .page-hero {
     padding: 64px 0 40px;
@@ -787,6 +828,10 @@ ul.limits li::before { content: ""; position: absolute; left: 20px; top: 20px; w
     .hero-buttons .btn-how { order: -1; background: var(--primary-dark); color: #ffffff; border: none; }
     .hero-buttons .btn-install { background: transparent; color: var(--text); border: 1px solid var(--border); }
     .js .hero p.hero-later { display: block; }
+    .film-play { gap: 10px; padding: 12px; font-size: 0.95rem; line-height: 1.3; }
+    .film-play svg { width: 44px; height: 44px; padding: 10px; }
+    .film-play span { min-height: 44px; }
+    .film-hold { right: 12px; bottom: 12px; }
 
     /* A diagram's row is a column. */
     .s3-machine .flow-row, .flow-diagram > .flow-row:first-child { flex-direction: column; }
@@ -815,7 +860,7 @@ ul.limits li::before { content: ""; position: absolute; left: 20px; top: 20px; w
 }
 
 @media print {
-    .site-nav, footer, .skip, video, .copy, .hero-buttons { display: none !important; }
+    .site-nav, footer, .skip, video, .film-frame, .copy, .hero-buttons { display: none !important; }
     .band { padding: 24px 0; }
 }
 
