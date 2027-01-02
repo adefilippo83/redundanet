@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,7 +36,9 @@ import (
 //
 // prints a login link and serves until interrupted. REDUNDANET_PAGE_STATE
 // picks the case: protected (the default), running, attention, empty or
-// setup. Without the variable the test does nothing.
+// setup, and three of a new member with a storage node, which the film on
+// the install page shows: waiting (pairing a device succeeds there),
+// joined and settled. Without the variable the test does nothing.
 func TestPreview(t *testing.T) {
 	addr := os.Getenv("REDUNDANET_PAGE_PREVIEW")
 	if addr == "" {
@@ -45,6 +48,9 @@ func TestPreview(t *testing.T) {
 	buf := logbuf.New(slog.NewTextHandler(io.Discard, nil), 100)
 	lg := slog.New(buf)
 	now := time.Now()
+	// The storage node of the new member, once it is paired.
+	node := Device{Key: "ikpijbsqaaaaaaaa", Name: "my-server", Roles: []string{"storage", "keyless"}, PairedAt: now}
+	var paired atomic.Bool
 	snap := func() Snapshot {
 		j := &jobs.Status{Every: "24h0m0s", VerifyEvery: "168h0m0s", CleanupEvery: "168h0m0s", Retention: snapshot.DefaultRetention, VerifyStreak: 5,
 			Sets: []backup.Set{{Name: "documents", Folders: []string{"/Users/sample/Documents"}, Excludes: []string{"*.iso"}}, {Name: "photos", Folders: []string{"/Users/sample/Pictures"}}},
@@ -78,8 +84,20 @@ func TestPreview(t *testing.T) {
 			j.Runs[0].Needs = []string{"/Users/sample/Documents: macOS denies the service access to this folder: grant Full Disk Access to RedundaNet in System Settings, Privacy & Security"}
 			j.Runs[1].LastErr = "snapshot: no share could be stored: 1 of 3 storage devices answered"
 			s.Update.Available, s.Update.Failed, s.Admission = "3.0.13", []string{"3.0.13-rc.1"}, "waiting"
-		case "empty":
+		case "empty", "waiting", "joined":
 			j.Sets, j.Runs, j.Verifications, j.Budget, j.VerifyStreak, j.LastCleanup = nil, nil, nil, nil, 0, nil
+		}
+		switch state {
+		case "waiting":
+			s.Admission, s.JoinDevice, s.Devices = "waiting", "", nil
+			if paired.Load() {
+				s.Devices = []Device{node}
+			}
+		case "joined", "settled":
+			s.JoinURL, s.JoinDevice, s.Devices = "", "", []Device{node}
+		}
+		if state == "waiting" || state == "joined" || state == "settled" {
+			s.Placement = &Placement{K: 2, N: 4, Servers: 7}
 		}
 		return s
 	}
@@ -128,6 +146,10 @@ func TestPreview(t *testing.T) {
 		Actions: Actions{CheckUpdate: func(context.Context) (string, error) { return "", nil }, ApplyUpdate: func(context.Context) error { return errors.New("this is the preview") },
 			RetryUpdate: func(context.Context, string) error { return nil }, SetChannel: func(string) error { return nil },
 			PairDevice: func(context.Context, string, string, bool, bool) (Device, error) {
+				if state == "waiting" {
+					paired.Store(true)
+					return node, nil
+				}
 				return Device{}, errors.New("this is the preview: nothing is paired and the words went nowhere")
 			}}}
 	if state == "setup" {

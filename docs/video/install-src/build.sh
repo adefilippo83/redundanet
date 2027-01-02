@@ -1,26 +1,25 @@
 #!/bin/sh
-# Makes ../how-to-install.mp4 again from the files here.
-# Needs Node, Chrome and ffmpeg; run it from this folder.
+# Makes the film of one language: ./build.sh, ./build.sh it
+# Needs Node 22 or later, Chrome and ffmpeg.
 set -eu
-npm install --no-save playwright-core
+cd "$(dirname "$0")"
+lang=${1:-en}
+if [ "$lang" = en ]; then ext=; else ext=.$lang; fi
+voice=voice/narration.$lang.mp3
 
 # The narration with a short hold before each step, so the viewer has a
-# moment to look before the voice moves on: seconds into the recording,
-# and the silence added there. The timing in strings.en.js counts on them.
-cuts="12.08:0.8 24.55:0.8 30.56:0.5 43.18:0.8 55.5:0.6 61.33:0.6 66.40:1.0 76.0:0.8 80.17:0.5"
-filter=""; labels=""; from=0; i=0
-for c in $cuts; do
-  at=${c%%:*}; hold=${c##*:}
-  filter="$filter[0:a]atrim=start=$from:end=$at,asetpts=PTS-STARTPTS,apad=pad_dur=$hold[s$i];"
-  labels="$labels[s$i]"; from=$at; i=$((i + 1))
-done
-filter="$filter[0:a]atrim=start=$from,asetpts=PTS-STARTPTS[s$i];$labels[s$i]concat=n=$((i + 1)):v=0:a=1[a]"
-ffmpeg -y -loglevel error -i voice/narration.mp3 -filter_complex "$filter" -map "[a]" held.wav
+# moment to look before the voice moves on: "holds" in the strings.
+filter=$(node -e '
+  global.window = {}; require("./strings." + process.argv[1] + ".js");
+  let from = 0, f = "", l = "";
+  const holds = window.STRINGS.holds;
+  holds.forEach(([at, more], i) => { f += `[1:a]atrim=start=${from}:end=${at},asetpts=PTS-STARTPTS,apad=pad_dur=${more}[s${i}];`; l += `[s${i}]`; from = at; });
+  console.log(`${f}[1:a]atrim=start=${from},asetpts=PTS-STARTPTS[s${holds.length}];${l}[s${holds.length}]concat=n=${holds.length + 1}:v=0:a=1,aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,apad[a]`);
+' "$lang")
 
-node render.mjs frames
-ffmpeg -y -loglevel error -framerate 30 -i frames/f%04d.png -c:v libx264 -preset slow -crf 21 -pix_fmt yuv420p silent.mp4
-ffmpeg -y -loglevel error -i silent.mp4 -i held.wav \
-  -filter_complex "[1:a]aresample=48000,loudnorm=I=-16:TP=-1.5:LRA=11,apad=whole_dur=98.5[a]" \
-  -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 160k -t 98.5 -movflags +faststart ../how-to-install.mp4
-ffmpeg -y -loglevel error -i frames/f0060.png -q:v 3 ../install-poster.jpg
-rm -r frames silent.mp4 held.wav node_modules
+FILM_LANG=$lang node render.mjs frames
+ffmpeg -v error -y -framerate 30 -i "frames-$lang/f%04d.png" -i "$voice" -filter_complex "$filter" \
+  -map 0:v -map "[a]" -c:v libx264 -preset slow -crf 25 -tune animation -pix_fmt yuv420p -c:a aac -b:a 160k \
+  -shortest -movflags +faststart "../how-to-install$ext.mp4"
+ffmpeg -v error -y -i "frames-$lang/f0060.png" -q:v 3 "../install-poster$ext.jpg"
+rm -r "frames-$lang"

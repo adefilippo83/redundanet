@@ -1,0 +1,123 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.950
+Ecco come entrare in RedundaNet,
+dall’inizio alla fine.
+
+00:00:04.050 --> 00:00:08.750
+Ti servono un computer, un foglio di carta,
+e un account GitHub gratuito.
+
+00:00:08.850 --> 00:00:13.300
+Per condividere spazio su disco,
+ti serve anche un server Linux sempre acceso.
+
+00:00:13.400 --> 00:00:20.350
+Prima di iniziare, attiva la cifratura del disco sul tuo
+computer, perché conterrà la chiave dei tuoi backup.
+
+00:00:20.450 --> 00:00:27.300
+Passo uno: installa. Sul tuo computer, apri un terminale,
+incolla questa riga, e premi Invio.
+
+00:00:27.400 --> 00:00:30.800
+Se ti chiede una password,
+è quella del tuo computer.
+
+00:00:30.900 --> 00:00:35.200
+Su Windows, apri PowerShell come amministratore,
+e incolla quest’altra.
+
+00:00:35.300 --> 00:00:39.750
+Quando ha finito, il browser
+apre la pagina di RedundaNet.
+
+00:00:39.850 --> 00:00:42.500
+Passo due: le tue dodici parole.
+
+00:00:42.600 --> 00:00:46.700
+Scegli «È la mia prima volta»,
+poi «Mostra la mia frase».
+
+00:00:46.800 --> 00:00:51.700
+Scrivi le dodici parole su carta,
+in ordine, e conservale al sicuro.
+
+00:00:51.800 --> 00:00:56.500
+Sono l’unica chiave dei tuoi backup,
+e nessuno può reimpostarle, nemmeno noi.
+
+00:00:56.600 --> 00:01:01.400
+Poi riscrivi le tre parole
+che la pagina ti chiede, e conferma.
+
+00:01:01.500 --> 00:01:05.850
+Passo tre: il server.
+Se non ne hai uno, salta al passo cinque.
+
+00:01:05.950 --> 00:01:08.550
+Collegati al tuo server, e incolla questa riga.
+
+00:01:08.650 --> 00:01:11.400
+Finisce con la cartella
+in cui è montato il tuo disco.
+
+00:01:11.500 --> 00:01:16.550
+Quando ha finito, mostra un codice
+di abbinamento. Copialo.
+
+00:01:16.650 --> 00:01:19.000
+Passo quattro: abbina il server.
+
+00:01:19.100 --> 00:01:25.000
+Torna sul tuo computer, e nella pagina
+di RedundaNet apri «Dispositivi e rete».
+
+00:01:25.100 --> 00:01:28.000
+Incolla il codice, scrivi le tue dodici parole,
+
+00:01:28.100 --> 00:01:33.950
+spunta la prima casella, per dire che il server
+condivide il suo disco, e premi «Abbina».
+
+00:01:34.050 --> 00:01:35.850
+Lascia vuota la seconda casella.
+
+00:01:35.950 --> 00:01:42.850
+Le tue parole non lasciano mai il tuo computer, e il server
+non ha nessuna chiave dei tuoi backup.
+
+00:01:42.950 --> 00:01:48.500
+Passo cinque: chiedi di entrare.
+In «Panoramica», premi «Richiesta di adesione».
+
+00:01:48.600 --> 00:01:50.250
+Il modulo è già compilato.
+
+00:01:50.350 --> 00:01:54.400
+Aggiungi il tuo nome di membro,
+e quanto disco condividi, oppure zero.
+
+00:01:54.500 --> 00:01:59.650
+Accetta le condizioni, continua su GitHub,
+e da lì invia la richiesta.
+
+00:01:59.750 --> 00:02:04.050
+Ora aspetta. Il manutentore ti aggiunge,
+di solito entro un giorno.
+
+00:02:04.150 --> 00:02:07.750
+Quando l’avviso di attesa scompare
+dalla pagina, sei dentro.
+
+00:02:07.850 --> 00:02:11.750
+Premi «Scegli una cartella», e scegli
+che cosa vuoi tenere al sicuro.
+
+00:02:11.850 --> 00:02:15.400
+Da quel momento i tuoi backup
+partono ogni giorno, da soli,
+
+00:02:15.500 --> 00:02:20.130
+e ogni settimana un test controlla che i tuoi file
+si possano davvero recuperare.
