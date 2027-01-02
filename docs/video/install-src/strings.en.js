@@ -1,6 +1,5 @@
 // Every word on screen in English, the text the voice reads, and the timing.
 window.STRINGS = {
-  version: "3.0.101",
   // Seconds of the recording, and the silences the film adds to it:
   // [the second of the recording, how long].
   recording: 136.98,

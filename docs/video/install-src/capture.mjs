@@ -12,16 +12,14 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const lang = process.argv[2] || "en";
 const out = path.join(here, "shots", lang);
 const site = path.resolve(here, "../..");
-const index = readFileSync(path.resolve(site, "../releases/index.yaml"), "utf8");
-const version = /version: (\d+\.\d+\.\d+)\n/.exec(index)[1];
 const WIDTH = 1000, LEAST = 540;
 mkdirSync(out, { recursive: true });
 
 const started = [];
 // One preview of the agent's page in a state; its login link works once.
-const preview = (state, port) => new Promise((ok, no) => {
+const preview = (state, port, node) => new Promise((ok, no) => {
   const p = spawn(process.env.API_TEST, ["-test.v", "-test.run", "TestPreview", "-test.timeout", "0"],
-    { env: { ...process.env, REDUNDANET_PAGE_PREVIEW: "127.0.0.1:" + port, REDUNDANET_PAGE_STATE: state }, stdio: ["ignore", "ignore", "pipe"] });
+    { env: { ...process.env, REDUNDANET_PAGE_PREVIEW: "127.0.0.1:" + port, REDUNDANET_PAGE_STATE: state, REDUNDANET_PAGE_NODE: node || "" }, stdio: ["ignore", "ignore", "pipe"] });
   started.push(p);
   let log = "";
   p.once("exit", () => no(new Error(state + " ended: " + log)));
@@ -51,7 +49,7 @@ try {
     const shot = async (name, sel, around) => {
       await ev(`document.fonts.ready.then(() => {
         const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        for (let n; (n = w.nextNode());) n.nodeValue = n.nodeValue.replace(/3\\.0\\.12\\b/g, ${JSON.stringify(version)});
+        for (let n; (n = w.nextNode());) n.nodeValue = n.nodeValue.replace(/( · )?3\\.0\\.12\\b/g, "");
         if (document.activeElement) document.activeElement.blur();
         scrollTo(0, 0);
       })`);
@@ -96,6 +94,14 @@ try {
     await click("nav a");
     await shot("waiting", { notice: '#issues > :first-child', button: 'a[href*="join.html"]', network: 'nav a[href$="network"]' });
 
+    // The same, with a Raspberry Pi: it goes by the name its image gives it.
+    await go(await preview("waiting", 4485, "redundanet"));
+    await click('nav a[href$="network"]');
+    await set("[name=code]", CODE); await set("[name=phrase]", WORDS);
+    await ev(`document.querySelector("[name=storage]").checked = true`);
+    await click(pair + " .btn.primary");
+    await shot("paired-pi", { flash: ".flash-ok" });
+
     await go(await preview("joined", 4483));
     await shot("joined", { button: 'a.btn.primary[href="backups"]' });
     await click('a.btn.primary[href="backups"]');
@@ -105,14 +111,16 @@ try {
     await go(await preview("settled", 4484));
     await shot("settled", { title: "h1", test: ".tile:nth-of-type(2)" });
 
-    const q = new URLSearchParams({ key: "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst", device: "tsrqponmlkjihgfedcba765432zyxwvutsrqponmlkjihgfedcba", devicename: "my-server", lang });
-    await go(`http://127.0.0.1:${server.address().port}/join.html?${q}`);
-    await new Promise((ok) => setTimeout(ok, 800));
-    const form = { name: "#memberName", key: "#memberKey", gb: "#contributionGb", device: "#deviceKey", devname: "#deviceName", terms: "label:has(#acceptTerms), #acceptTerms", submit: "button.submit-btn" };
-    await shot("form", form, ["name", "submit"]);
-    await set("#memberName", "alex"); await shot("form-name", form, ["name", "submit"]);
-    await set("#contributionGb", "500"); await shot("form-disk", form, ["name", "submit"]);
-    await ev(`document.getElementById("acceptTerms").checked = true`); await shot("form-terms", form, ["name", "submit"]);
+    for (const [film, node] of [["", "my-server"], ["-pi", "redundanet"]]) {
+      const q = new URLSearchParams({ key: "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst", device: "tsrqponmlkjihgfedcba765432zyxwvutsrqponmlkjihgfedcba", devicename: node, lang });
+      await go(`http://127.0.0.1:${server.address().port}/join.html?${q}`);
+      await new Promise((ok) => setTimeout(ok, 800));
+      const form = { name: "#memberName", key: "#memberKey", gb: "#contributionGb", device: "#deviceKey", devname: "#deviceName", terms: "label:has(#acceptTerms), #acceptTerms", submit: "button.submit-btn" };
+      await shot("form" + film, form, ["name", "submit"]);
+      await set("#memberName", "alex"); await shot("form" + film + "-name", form, ["name", "submit"]);
+      await set("#contributionGb", "500"); await shot("form" + film + "-disk", form, ["name", "submit"]);
+      await ev(`document.getElementById("acceptTerms").checked = true`); await shot("form" + film + "-terms", form, ["name", "submit"]);
+    }
   });
   writeFileSync(path.join(out, "boxes.js"), "window.BOXES = " + JSON.stringify(boxes, null, 1) + ";\n");
 } finally {

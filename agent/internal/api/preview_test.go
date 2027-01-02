@@ -38,7 +38,8 @@ import (
 // picks the case: protected (the default), running, attention, empty or
 // setup, and three of a new member with a storage node, which the film on
 // the install page shows: waiting (pairing a device succeeds there),
-// joined and settled. Without the variable the test does nothing.
+// joined and settled. REDUNDANET_PAGE_NODE names that storage node.
+// Without the first variable the test does nothing.
 func TestPreview(t *testing.T) {
 	addr := os.Getenv("REDUNDANET_PAGE_PREVIEW")
 	if addr == "" {
@@ -50,6 +51,9 @@ func TestPreview(t *testing.T) {
 	now := time.Now()
 	// The storage node of the new member, once it is paired.
 	node := Device{Key: "ikpijbsqaaaaaaaa", Name: "my-server", Roles: []string{"storage", "keyless"}, PairedAt: now}
+	if name := os.Getenv("REDUNDANET_PAGE_NODE"); name != "" {
+		node.Name = name
+	}
 	var paired atomic.Bool
 	snap := func() Snapshot {
 		j := &jobs.Status{Every: "24h0m0s", VerifyEvery: "168h0m0s", CleanupEvery: "168h0m0s", Retention: snapshot.DefaultRetention, VerifyStreak: 5,

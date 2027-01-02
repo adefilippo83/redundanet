@@ -7,10 +7,15 @@
 (function () {
   "use strict";
   const S = window.STRINGS, L = S.labels;
+  // One file draws two films: a computer with a Linux server, and a computer
+  // with a Raspberry Pi, which has one step more.
+  const PI = S.film === "pi", STEPS = PI ? 6 : 5;
   // A second of the recording, in the film: the silences added before it.
   const film = (at) => S.holds.reduce((t, [from, more]) => t + (from <= at ? more : 0), at);
   const K = {};
   for (const k in S.cues) K[k] = film(S.cues[k]);
+  // The steps both films have, pairing and the join request, by their number.
+  K.pair = PI ? K.step5 : K.step4; K.join = PI ? K.step6 : K.step5;
   const DURATION = film(S.recording) + 3.4;
   // The logo's mark, 288.65 by 280.8.
   const MARK = new Path2D("M144.52 16.48L166.82 99.13C173.9 125.38 172.42 146.56 162.03 167.65C171.27 165.78 177.43 163.67 185.87 159.49C192.36 138.04 192.36 119.37 185.87 94.85L166.08 20.14C161.79 3.94 157.98 0 146.61 0C130.73 0 127.95 2.34 123.18 19.72L104.08 89.32L123.29 91.88ZM15.97 108.15L92.15 113.26C128.94 115.72 145.43 121.61 165.4 139.43C166.62 130.79 166.53 123.52 165.1 114.49C146.26 101.52 129.65 96.53 96.93 94.03L33.19 89.16C11.53 87.51 8.68 88.87 2.73 103.66C-2.67 117.07 -0.98 120.67 16.22 132.35L73.42 171.23L81.31 153.01ZM273.4 107.9L204.4 154.36C180.61 170.38 159.37 176.52 134.84 174.47C139.34 182.15 144.27 188.43 150.19 194.02C174.12 192.91 192.08 186.48 215.84 170.52L275.78 130.27C289.37 121.15 291.21 116.13 285.86 102.85C280.31 89.09 276.73 87.3 257.73 88.81L190.88 94.1L194.77 113.12ZM151.53 100.67L163.66 107.16L161.64 98.29ZM108.27 120.01L98.99 118.73L98.38 128.44ZM64.18 262.94L97.78 176.55C106.5 154.13 119.59 138.79 139.31 127.86C130.28 124.15 125.45 122.78 115.37 121.07C98.23 133.43 88.46 146.77 79 170.71L46.38 253.29C42.58 262.92 45.29 268.78 56.93 276.03C67.94 282.89 72.2 282.3 84.35 272.23L140.57 225.59L126.09 212.17ZM194.93 142.31L192.33 156.16L200.67 150.93ZM225.47 263.42L156.21 206.56C136.38 190.28 125.16 172.65 119.88 149.46C113.98 155.83 109.54 162.62 105.99 170.73C113.86 191.38 124.47 205.44 145.14 222.63L202.65 270.44C217.91 283.12 222.64 283.73 234.7 274.59C244.56 267.1 245.99 262.12 241.53 250.82L213.04 178.67L196.02 187.97ZM108.52 188.93L103.01 176.84L99.49 185.69ZM168.98 197.13L155.02 199.08L161.88 205.16Z M157.12 159.86L151.53 154.38C154.16 151.29 154.83 149.84 154.83 147.23C154.83 143.13 151.5 139.95 147.21 139.95L133.61 139.95L133.61 159.86L137.69 159.86L137.69 144.09L147.17 144.09C149.56 144.09 150.67 145.1 150.67 147.29C150.67 149.92 149.41 150.84 145.84 150.84L139.43 150.84L139.43 154.95L146.49 154.95L151.43 159.86Z");
@@ -67,8 +72,8 @@
   function topBar(step, where, alpha) {
     at(alpha, () => {
       if (step) {
-        text(step > 5 ? L.done : `${L.step} ${step} ${L.of} 5`, 70, 58, 34, 700, C.fg, "left");
-        for (let i = 1; i <= 5; i++) {
+        text(step > STEPS ? L.done : `${L.step} ${step} ${L.of} ${STEPS}`, 70, 58, 34, 700, C.fg, "left");
+        for (let i = 1; i <= STEPS; i++) {
           rr(320 + (i - 1) * 62, 50, 48, 14, 7); fill(i < step ? C.ok : i === step ? C.pri : C.line);
         }
       }
@@ -117,6 +122,30 @@
         g.beginPath(); g.arc(78, yy + 33, 8, 0, 7); fill(C.ok);
         g.lineCap = "round"; g.beginPath(); g.moveTo(-80, yy + 33); g.lineTo(-10, yy + 33); stroke(C.line, 8);
       }
+      g.restore();
+    });
+  }
+  // A Raspberry Pi in its case, its light on with live; the SD card goes in
+  // from the left and the cable from the right, as far as card and cable say.
+  function piIcon(x, y, s, alpha, live, card, cable) {
+    at(alpha, () => {
+      g.save(); g.translate(x, y); g.scale(s, s);
+      if (card) { const d = lerp(-130, 0, card); rr(-150 + d, -14, 74, 52, 6); fill("#f1f5f9"); text("SD", -131 + d, 13, 22, 700, "#475569"); }
+      if (cable) { const d = lerp(130, 0, cable); rr(96 + d, -6, 54, 36, 6); fill(C.priL); g.lineCap = "round"; g.beginPath(); g.moveTo(150 + d, 12); g.lineTo(330, 12); stroke(C.priL, 12); }
+      rr(-110, -62, 220, 124, 16); fill(C.card); stroke("#86efac", 5);
+      rr(-34, -32, 60, 60, 8); fill(C.line);
+      for (let i = 0; i < 8; i++) { g.beginPath(); g.arc(-70 + i * 20, -47, 4, 0, 7); fill(C.muted); }
+      g.beginPath(); g.arc(-84, 42, 7, 0, 7); fill(live ? C.ok : C.line);
+      g.restore();
+    });
+  }
+  function diskIcon(x, y, s, alpha) {
+    at(alpha, () => {
+      g.save(); g.translate(x, y); g.scale(s, s);
+      rr(-70, -92, 140, 184, 14); fill(C.card); stroke(C.amber, 5);
+      g.beginPath(); g.arc(0, -20, 46, 0, 7); stroke(C.line, 8);
+      g.beginPath(); g.arc(0, -20, 9, 0, 7); fill(C.amber);
+      g.beginPath(); g.arc(44, 66, 7, 0, 7); fill(C.ok);
       g.restore();
     });
   }
@@ -236,6 +265,8 @@
   const CMD_WIN = "irm https://redundanet.com/install.ps1 | iex";
   const CMD_NODE = "curl -fsSL https://redundanet.com/install.sh | sudo sh -s -- --node /mnt/storage";
   const CODE = "rn3:pair:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+  // The screens that name the storage node are taken with each name.
+  const V = PI ? "-pi" : "";
 
   function intro(t) {
     at(win(t, -1, K.step1 - 0.1, 0.4), () => {
@@ -245,13 +276,16 @@
       at(1 - up * 1.5, () => text(L.subtitle, 960, 665, 46, 500, C.muted));
       const list = 1 - e(t, K.encrypt - 0.4, K.encrypt + 0.1);
       at(list, () => {
-        [[laptopIcon, L.laptop, K.need + 0.5], [paperIcon, L.paper, K.paper], [accountIcon, L.account, K.account], [serverIcon, L.server, K.share]].forEach(([icon, label, t0], i) => {
-          const x = 300 + i * 440;
+        const items = PI
+          ? [[laptopIcon, L.laptop, K.need + 0.4], [piIcon, L.pi, K.pi], [diskIcon, L.hdd, K.hdd], [paperIcon, L.paper, K.paper], [accountIcon, L.account, K.account]]
+          : [[laptopIcon, L.laptop, K.need + 0.5], [paperIcon, L.paper, K.paper], [accountIcon, L.account, K.account], [serverIcon, L.server, K.share]];
+        items.forEach(([icon, label, t0], i) => {
+          const x = PI ? 232 + i * 364 : 300 + i * 440;
           at(seg(t, t0, t0 + 0.3), () => {
             icon(x, 480, 0.95 * lerp(0.8, 1, pop(seg(t, t0, t0 + 0.5))), 1);
             const parts = label.split("|");
             parts.forEach((s, j) => text(s, x, 650 + j * 44, 34, 600, C.fg));
-            if (i === 3) tag(L.optional, x, 650 + parts.length * 44 + 20, seg(t, t0 + 0.6, t0 + 1.0), "center", C.okD);
+            if (icon === serverIcon) tag(L.optional, x, 650 + parts.length * 44 + 20, seg(t, t0 + 0.6, t0 + 1.0), "center", C.okD);
           });
         });
       });
@@ -284,9 +318,8 @@
         L.openTerminal.forEach((s, i) => at(win(t, K.terminal - 0.6 + i * 0.2, K.windows - 0.2, 0.3), () => text(s, 960, 700 + i * 54, 34, 500, C.muted)));
         terminal(140, 130, 1640, 470, L.macLinux, [
           { s: "$ " + CMD_MAC, typed: seg(t, q, q + 1.3), cursor: t < q + 2.1, bold: true, gap: 1.2 },
-          line("downloading redundanet " + S.version + " for darwin/arm64", C.muted, q + 2.3),
           line("linking /usr/local/bin/redundanet to it needs administrator rights (sudo)", C.muted, q + 2.7),
-          { s: "Password:", color: C.amber, bold: true, show: seg(t, K.password - 0.3, K.password), cursor: t > K.password - 0.1 && t < K.windows - 0.6 },
+          { s: "Password:", color: C.amber, bold: true, show: seg(t, K.password - 0.3, K.password), gap: 1.6, cursor: t > K.password - 0.1 && t < K.windows - 0.6 },
           line("the agent runs as a service that starts at login", C.muted, K.windows - 0.5),
           line("the page is open in your browser and walks you through the rest", C.ok, K.finish),
         ], 1, 32, C.priL);
@@ -295,7 +328,7 @@
           tag(L.asAdmin, 960, 850, win(t, K.admin - 0.2, K.opens, 0.3), "center");
         });
         // The password is asked for here and nowhere else.
-        ring({ x: 160, y: 361, w: 220, h: 44 }, win(t, K.password - 0.1, K.windows - 0.4, 0.3), t, 4);
+        ring({ x: 160, y: 313, w: 220, h: 44 }, win(t, K.password - 0.1, K.windows - 0.4, 0.3), t, 4);
       });
       browser("welcome", AGENT, away, 0, lerp(160, 0, away));
     });
@@ -339,7 +372,7 @@
       at(seg(t, K.connect - 0.1, K.connect + 0.4), () => {
         terminal(140, 170, 1640, 560, "alex@my-server", [
           { s: "$ " + CMD_NODE, typed: seg(t, q, q + 1.4), cursor: t < done - 1.6, bold: true, mark: [2 + CMD_NODE.length - 12, 2 + CMD_NODE.length], markA: win(t, K.folder, done - 0.9, 0.3), gap: 2.2 },
-          { s: "installed redundanet " + S.version, color: C.muted, show: seg(t, done - 1.2, done - 1.0), gap: 1.6 },
+          { s: "installed redundanet", color: C.muted, show: seg(t, done - 1.2, done - 1.0), gap: 1.6 },
           { s: "  " + CODE, color: C.amber, bold: true, show: seg(t, done - 0.4, done - 0.2), gap: 1.6 },
           { s: "The code is for your eyes until the pairing is done. Waiting...", color: C.muted, show: seg(t, done - 0.4, done - 0.2) },
         ], 1, 32, "#86efac");
@@ -353,14 +386,168 @@
     });
   }
 
-  function step4(t) {
-    at(win(t, K.step4 - 0.1, K.step5 - 0.1, 0.4), () => {
-      topBar(4, "laptop", 1);
+  // ---- the two steps of the Raspberry Pi ------------------------------------
+
+  const IMAGE = "redundanet-rpi-VERSION-arm64.img.xz";
+  const PROMPT = "redundanet@redundanet:~ $ ";
+  const CMD_SSH = "ssh redundanet@redundanet.local";
+  const CMD_DISK = "sudo redundanet-install disk /dev/sda";
+
+  // GitHub's page of a release, drawn: the files, the image among them.
+  function release(alpha) {
+    windowFrame("github.com/adefilippo83/redundanet/releases", alpha, 0, (y) => {
+      const x = FX + 120, w = FW - 240, ink = "#1f2937", soft = "#64748b";
+      text("Assets", x, y + 70, 38, 700, ink, "left");
+      rr(x, y + 120, w, 460, 10); fill("#ffffff"); stroke("#cbd5e1", 2);
+      ["redundanet-VERSION-darwin-arm64.tar.gz", "redundanet-VERSION-linux-amd64.tar.gz", IMAGE, IMAGE + ".sha256", "sha256sums.txt"]
+        .forEach((f, i) => text(f, x + 36, y + 170 + i * 90, 30, i === 2 ? 700 : 400, i === 2 ? "#0969da" : soft, "left", MONO));
+    });
+  }
+  const ASSET = { x: FX + 136, y: FY + CH + 316, w: 740, h: 68 };
+
+  // Raspberry Pi Imager, drawn, with the words of its own buttons: custom
+  // marks the row, picked goes on to the writing, done is how far that is.
+  function imager(alpha, custom, picked, done) {
+    at(alpha, () => {
+      const x = 380, y = 150, w = 1160, h = 660;
+      rr(x - 3, y - 3, w + 6, h + 6, 18); fill(C.line);
+      rr(x, y, w, h, 16); fill("#ffffff");
+      rr(x, y, w, 56, [16, 16, 0, 0]); fill(C.card);
+      ["#ef4444", "#f59e0b", "#22c55e"].forEach((c, i) => { g.beginPath(); g.arc(x + 32 + i * 28, y + 28, 8, 0, 7); fill(c); });
+      text("Raspberry Pi Imager", x + w / 2, y + 29, 26, 600, C.fg);
+      at(1 - picked, () => {
+        text(L.chooseOS, x + 60, y + 116, 36, 700, "#1f2937", "left");
+        [["Raspberry Pi OS (64-bit)", ""], ["Raspberry Pi OS (other)", ""], [L.custom, L.customText]].forEach(([a, b], i) => {
+          const yy = y + 170 + i * 150;
+          rr(x + 60, yy, w - 120, 126, 12); fill(i === 2 && custom > 0.5 ? "#e6f6f6" : "#f8fafc"); stroke(i === 2 && custom > 0.5 ? C.pri : "#cbd5e1", 3);
+          text(a, x + 100, yy + (b ? 46 : 64), 32, 600, "#1f2937", "left");
+          if (b) text(b, x + 100, yy + 90, 26, 400, "#64748b", "left");
+        });
+      });
+      at(picked, () => {
+        text(L.writeImage, x + 60, y + 116, 36, 700, "#1f2937", "left");
+        [[L.system, IMAGE], [L.storage, L.sdCard]].forEach(([a, b], i) => {
+          text(a, x + 60, y + 210 + i * 110, 28, 500, "#64748b", "left");
+          text(b, x + 60, y + 254 + i * 110, 32, 600, "#1f2937", "left", i ? FONT : MONO);
+        });
+        rr(x + 60, y + 470, w - 120, 26, 13); fill("#e2e8f0");
+        if (done > 0.01) { rr(x + 60, y + 470, Math.max(26, (w - 120) * done), 26, 13); fill(C.pri); }
+        rr(x + w - 260, y + 550, 200, 70, 10); fill(C.pri);
+        text(L.writeButton, x + w - 160, y + 586, 30, 600, C.fg);
+      });
+    });
+  }
+
+  function cardStep(t) {
+    at(win(t, K.step3 - 0.1, K.step4 - 0.1, 0.4), () => {
+      topBar(3, t < K.login + 0.2 ? "laptop" : "server", t < K.put - 0.2 ? 1 : 0);
+      if (t >= K.put - 0.2) topBar(3, t < K.code - 0.2 ? (t < K.login ? null : "laptop") : "server", 1);
+      at(win(t, K.step3, K.download - 0.1, 0.4), () => piIcon(960, 430, 2.2, 1, false));
+      // The image, from the release to the card.
+      release(win(t, K.download - 0.1, K.imager - 0.1, 0.35));
+      ring(ASSET, win(t, K.download + 0.8, K.imager - 0.2, 0.3), t, 4);
+      const picked = e(t, K.image + 0.2, K.image + 0.6);
+      imager(win(t, K.imager - 0.1, K.put - 0.1, 0.35), seg(t, K.custom + 0.5, K.custom + 0.6), picked, seg(t, K.burn + 0.8, K.put - 0.3));
+      ring({ x: 440, y: 620, w: 1040, h: 126 }, win(t, K.custom, K.image, 0.2), t, 4);
+      ring({ x: 1280, y: 700, w: 200, h: 70 }, win(t, K.burn, K.erases - 0.1, 0.2), t, 4);
+      pointer({ x: 1100, y: 840 }, { x: 1380, y: 740 }, t, K.burn - 0.1, K.burn + 0.7);
+      tag(L.erasesCard, 960, 868, win(t, K.erases, K.put - 0.2, 0.25), "center", "#b91c1c");
+      // The card goes in, the cable, and the light comes on.
+      at(win(t, K.put - 0.1, K.login - 0.1, 0.35), () => {
+        const live = t > K.on + 0.5;
+        piIcon(960, 430, 2.4, 1, live, e(t, K.put + 0.3, K.put + 1.1), t > K.cable ? Math.max(0.001, e(t, K.cable, K.cable + 0.9)) : 0);
+        at(seg(t, K.minute - 0.1, K.minute + 0.2), () => {
+          const k = e(t, K.minute, K.login - 0.2);
+          g.beginPath(); g.arc(880, 730, 40, 0, 7); fill(C.card); stroke(C.line, 5);
+          g.beginPath(); g.arc(880, 730, 40, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); stroke(C.pri, 9);
+          text(L.minute, 945, 732, 38, 600, C.fg, "left");
+        });
+      });
+      // In, over SSH. What the Pi prints is firstboot.sh's own message.
+      const inside = e(t, K.code - 0.5, K.code - 0.3), q = K.line4;
+      at(seg(t, K.login - 0.1, K.login + 0.3) * (1 - inside), () => {
+        terminal(140, 150, 1640, 520, L.terminal, [
+          { s: "$ " + CMD_SSH, typed: seg(t, q, q + 0.8), cursor: t < q + 1.0, bold: true, gap: 1.5 },
+          { s: "Are you sure you want to continue connecting (yes/no/[fingerprint])? yes", color: C.muted, show: seg(t, q + 1.1, q + 1.2), gap: 2.6 },
+          { s: "redundanet@redundanet.local's password:", color: C.amber, bold: true, show: seg(t, K.secret - 0.2, K.secret), cursor: t > K.secret },
+        ], 1, 32, C.priL);
+        tag(L.sayYes, 1752, 375, win(t, q + 1.3, K.nothing - 0.2, 0.25), "right", C.priD);
+        at(win(t, K.secret + 0.5, K.code - 0.4, 0.3), () => {
+          text(L.password, 700, 745, 36, 500, C.muted, "right");
+          rr(730, 710, 300, 70, 12); fill(C.card); stroke(C.amber, 4);
+          text("redundanet", 880, 746, 36, 700, C.fg, "center", MONO);
+        });
+        tag(L.invisible, 960, 850, win(t, K.nothing, K.code - 0.4, 0.25), "center");
+      });
+      at(inside, () => {
+        const c = K.change + 1.1;
+        terminal(140, 130, 1640, 730, "redundanet@redundanet.local", [
+          { s: "  RedundaNet 3 node, not yet paired. The pairing code of this Raspberry Pi:", color: C.muted, gap: 1.6 },
+          { s: "    " + CODE, color: C.amber, bold: true, gap: 1.6 },
+          { s: "  Change the password first: passwd", color: C.muted, gap: 1.8 },
+          { s: PROMPT + "passwd", typed: (PROMPT.length + 6 * seg(t, K.change + 0.4, c - 0.2)) / (PROMPT.length + 6), cursor: t > K.copy && t < c, bold: true },
+          { s: "Current password:", show: seg(t, c, c + 0.1) },
+          { s: "New password:", show: seg(t, c + 0.5, c + 0.6) },
+          { s: "Retype new password:", show: seg(t, c + 0.9, c + 1.0) },
+          { s: "passwd: password updated successfully", color: C.ok, show: seg(t, c + 1.4, c + 1.5) },
+        ], 1, 32, "#86efac");
+        const cw = width("M", 32, 400, MONO);
+        const r = { x: 168 + 4 * cw, y: 285, w: CODE.length * cw, h: 46 };
+        ring(r, win(t, K.code, K.change - 0.1, 0.3), t, 8);
+        tag(t < K.copy ? L.code : L.copied, r.x + r.w + 34, r.y + 24, win(t, K.code, K.change - 0.1, 0.3), "left", t < K.copy ? null : C.okD);
+      });
+    });
+  }
+
+  function diskStep(t) {
+    at(win(t, K.step4 - 0.1, K.pair - 0.1, 0.4), () => {
+      topBar(4, "server", 1);
+      at(win(t, K.step4, K.line5 - 0.1, 0.35), () => {
+        const k = e(t, K.plug, K.plug + 0.8);
+        g.lineCap = "round"; g.beginPath(); g.moveTo(790, 430); g.lineTo(lerp(830, 1160, k), 430); stroke(C.amber, 12);
+        piIcon(640, 430, 1.8, 1, true); diskIcon(1290, 430, 1.5, 1);
+      });
+      const q = K.line5, last = K.line6, asks = K.asks, cw = width("M", 30, 400, MONO);
+      // First what is there, then the command that erases it.
+      at(seg(t, K.line5 - 0.1, K.line5 + 0.2) * (1 - e(t, K.careful + 0.4, K.careful + 0.8)), () => {
+        terminal(140, 150, 1640, 470, "redundanet@redundanet.local", [
+          { s: PROMPT + "lsblk", typed: (PROMPT.length + 5 * seg(t, q, q + 0.5)) / (PROMPT.length + 5), cursor: t < q + 0.8, bold: true, gap: 1.5 },
+          ...["NAME        MAJ:MIN RM   SIZE RO TYPE MOUNTPOINTS", "sda           8:0    0 931.5G  0 disk", "mmcblk0     179:0    0  29.7G  0 disk",
+            "├─mmcblk0p1 179:1    0   512M  0 part /boot/firmware", "└─mmcblk0p2 179:2    0  29.2G  0 part /"].map((s, i) => ({ s, color: i === 1 ? C.fg : C.muted, bold: i === 1, show: seg(t, q + 0.9, q + 1.0) })),
+        ], 1, 30, "#86efac");
+        ring({ x: 168, y: 343, w: 3 * cw, h: 36 }, win(t, q + 1.2, K.careful + 0.3, 0.3), t, 6);
+        ring({ x: 168 + 23 * cw, y: 343, w: 6 * cw, h: 36 }, win(t, K.size, K.careful + 0.3, 0.3), t, 6);
+        tag(L.yourDisk, 960, 690, win(t, q + 1.2, K.careful + 0.3, 0.3), "center");
+        tag(L.theCard, 960, 760, win(t, K.size + 0.8, K.careful + 0.3, 0.3), "center", C.line);
+      });
+      at(e(t, K.careful + 0.4, K.careful + 0.8), () => {
+        const from = PROMPT.length, n = CMD_DISK.length, go = K.enter + 0.5;
+        terminal(140, 130, 1640, 580, "redundanet@redundanet.local", [
+          { s: PROMPT + CMD_DISK, typed: (from + n * seg(t, last, last + 1.5)) / (from + n), cursor: t < go, bold: true, mark: [from + n - 8, from + n], markA: win(t, K.name6, go, 0.3), gap: 1.5 },
+          { s: "[sudo] password for redundanet:", color: C.muted, show: seg(t, go, go + 0.1) },
+          { s: "this destroys everything on /dev/sda:", color: "#fca5a5", bold: true, show: seg(t, asks - 0.2, asks - 0.1) },
+          { s: "NAME   SIZE MODEL        FSTYPE LABEL", color: C.muted, show: seg(t, asks - 0.2, asks - 0.1) },
+          { s: "sda  931.5G Portable SSD", color: C.muted, show: seg(t, asks - 0.2, asks - 0.1) },
+          { s: "type the device name to confirm: /dev/sda", color: C.amber, bold: true, show: seg(t, asks - 0.1, asks), typed: (33 + 8 * seg(t, asks + 1.2, asks + 2.0)) / 41, cursor: t > asks && t < asks + 2.4, gap: 1.5 },
+          { s: "/dev/sda is the storage disk, labeled REDUNDANET and mounted at /mnt/storage", color: C.ok, show: seg(t, asks + 2.9, asks + 3.0) },
+        ], 1, 30, "#ef4444");
+        tag(L.newPassword, 168 + 33 * cw, 296, win(t, go + 0.1, K.pair - 0.3, 0.25), "left", C.priD);
+        tag(L.erasesDisk, 960, 780, seg(t, K.careful + 0.6, K.careful + 0.9), "center", "#b91c1c");
+        tag(L.yourName, 960, 850, win(t, K.name6, asks - 0.2, 0.25), "center");
+        tag(L.again, 960, 850, win(t, asks + 0.1, K.pair - 0.3, 0.25), "center");
+      });
+    });
+  }
+
+  function pairStep(t) {
+    at(win(t, K.pair - 0.1, K.join - 0.1, 0.4), () => {
+      topBar(STEPS - 1, "laptop", 1);
       const IN = BOX.pair.form.y - 90;
       // From one machine to the other.
-      at(win(t, K.step4, K.devices - 1.0, 0.4), () => {
-        serverIcon(600, 450, 1.4, 1); laptopIcon(1320, 460, 1.4, 1);
-        const k = e(t, K.step4 + 0.6, K.devices - 1.6);
+      at(win(t, K.pair, K.devices - 1.0, 0.4), () => {
+        if (PI) piIcon(600, 450, 1.5, 1, true); else serverIcon(600, 450, 1.4, 1);
+        laptopIcon(1320, 460, 1.4, 1);
+        const k = e(t, K.pair + 0.6, K.devices - 1.6);
         g.save(); g.setLineDash([6, 16]); g.lineCap = "round"; g.beginPath(); g.moveTo(790, 450); g.lineTo(1130, 450); stroke(C.line, 6); g.restore();
         tag(L.code, lerp(800, 1120, k), 380, 1, "center");
         text(L.server1, 600, 640, 34, 600, C.fg); text(L.laptop1, 1320, 640, 34, 600, C.fg);
@@ -386,10 +573,10 @@
       tag(L.leaveEmpty, wk.x + wk.w - 10, wk.y - 30, win(t, K.leave, K.never - 0.3, 0.25), "right");
       pointer({ x: 1200, y: 860 }, mid(pb), t, K.never - 1.1, K.never - 0.4);
       const ok = e(t, K.never - 0.3, K.never + 0.1);
-      browser("paired", AGENT, ok, 0);
-      ring(place("paired", "flash"), win(t, K.never + 0.2, K.step5 - 0.3, 0.3), t, 4);
-      tag(L.stays, 944, 868, win(t, K.never + 0.3, K.step5 - 0.3, 0.3), "right", C.priD);
-      tag(L.noKey, 976, 868, win(t, K.noKey, K.step5 - 0.3, 0.3), "left", C.okD);
+      browser("paired" + V, AGENT, ok, 0);
+      ring(place("paired" + V, "flash"), win(t, K.never + 0.2, K.join - 0.3, 0.3), t, 4);
+      tag(L.stays, 944, 868, win(t, K.never + 0.3, K.join - 0.3, 0.3), "right", C.priD);
+      tag(L.noKey, 976, 868, win(t, K.noKey, K.join - 0.3, 0.3), "left", C.okD);
     });
   }
 
@@ -402,7 +589,7 @@
       text("[Join Request] Member: alex", x + 24, y + 134, 30, 500, ink, "left");
       rr(x, y + 196, w, 390, 10); fill("#ffffff"); stroke("#cbd5e1", 2);
       text("## RedundaNet 3 membership", x + 24, y + 240, 26, 700, ink, "left", MONO);
-      [["Member name", "alex"], ["Member key", "abcdefghijklmnopqrstuvwxyz234567abcdefgh..."], ["Contribution GB", "500"], ["Device key", "tsrqponmlkjihgfedcba765432zyxwvutsrqponm..."], ["Device name", "my-server"]]
+      [["Member name", "alex"], ["Member key", "abcdefghijklmnopqrstuvwxyz234567abcdefgh..."], ["Contribution GB", "500"], ["Device key", "tsrqponmlkjihgfedcba765432zyxwvutsrqponm..."], ["Device name", PI ? "redundanet" : "my-server"]]
         .forEach(([k, v], i) => { text("| " + k, x + 24, y + 306 + i * 54, 24, 400, soft, "left", MONO); text("| " + v, x + 330, y + 306 + i * 54, 24, 400, ink, "left", MONO); });
       rr(x + w - 180, y + 620, 180, 66, 10); fill("#1f883d");
       text("Create", x + w - 90, y + 654, 30, 600, "#ffffff");
@@ -410,26 +597,26 @@
   }
   const CREATE = { x: FX + FW - 300, y: FY + CH + 620, w: 180, h: 66 };
 
-  function step5(t) {
-    at(win(t, K.step5 - 0.1, K.wait - 0.1, 0.4), () => {
-      topBar(5, "laptop", 1);
-      const toForm = e(t, K.filled - 0.6, K.filled - 0.1), END = BOX.form.submit.y - 400;
+  function joinStep(t) {
+    at(win(t, K.join - 0.1, K.wait - 0.1, 0.4), () => {
+      topBar(STEPS, "laptop", 1);
+      const toForm = e(t, K.filled - 0.6, K.filled - 0.1), END = BOX["form" + V].submit.y - 400;
       const top = lerp(0, END, e(t, K.accept - 0.5, K.accept + 0.1));
       browser("waiting", AGENT, 1, 0);
       const ov = { x: FX + 24 * SC, y: FY + CH + 93 * SC, w: 190 * SC, h: 44 * SC }, b = place("waiting", "button");
       ring(ov, win(t, K.overview, K.request - 0.6, 0.2), t, 4);
       ring(b, win(t, K.request - 0.3, K.filled - 0.5, 0.2), t);
       pointer({ x: 900, y: 800 }, mid(b), t, K.request - 0.5, K.request + 0.6);
-      browser("form", FORM, toForm, 0);
-      browser("form-name", FORM, e(t, K.name + 0.5, K.name + 0.7), top);
-      browser("form-disk", FORM, e(t, K.disk + 0.5, K.disk + 0.7), top);
-      browser("form-terms", FORM, e(t, K.accept + 0.5, K.accept + 0.6), top);
-      const k = place("form", "key"), n = place("form", "name"), d = place("form", "gb");
+      browser("form" + V, FORM, toForm, 0);
+      browser("form" + V + "-name", FORM, e(t, K.name + 0.5, K.name + 0.7), top);
+      browser("form" + V + "-disk", FORM, e(t, K.disk + 0.5, K.disk + 0.7), top);
+      browser("form" + V + "-terms", FORM, e(t, K.accept + 0.5, K.accept + 0.6), top);
+      const k = place("form" + V, "key"), n = place("form" + V, "name"), d = place("form" + V, "gb");
       ring(k, win(t, K.filled, K.name - 0.2, 0.2), t, 4);
       tag(L.filled, k.x + k.w - 20, k.y - 4, win(t, K.filled, K.name - 0.2, 0.2), "right");
       ring(n, win(t, K.name, K.disk - 0.1, 0.2), t, 4); ring(d, win(t, K.disk, K.accept - 0.5, 0.2), t, 4);
-      tag(L.zero, d.x + d.w - 20, d.y - 4, win(t, K.zero - 0.1, K.accept - 0.5, 0.2), "right");
-      const c = place("form", "terms", END), s = place("form", "submit", END);
+      if (!PI) tag(L.zero, d.x + d.w - 20, d.y - 4, win(t, K.zero - 0.1, K.accept - 0.5, 0.2), "right");
+      const c = place("form" + V, "terms", END), s = place("form" + V, "submit", END);
       ring(c, win(t, K.accept + 0.2, K.github - 0.1, 0.2), t, 6);
       pointer({ x: 1200, y: 840 }, mid(s), t, K.github - 0.3, K.github + 0.4);
       ring(s, win(t, K.github, K.github + 0.7, 0.2), t, 4);
@@ -442,7 +629,7 @@
   function after(t) {
     const end = film(S.recording);
     at(win(t, K.wait - 0.1, end + 0.3, 0.4), () => {
-      topBar(6, t > K.notice - 0.3 ? "laptop" : null, 1);
+      topBar(STEPS + 1, t > K.notice - 0.3 ? "laptop" : null, 1);
       // A day goes by.
       at(win(t, K.wait, K.notice - 0.3, 0.4), () => {
         const k = e(t, K.adds, K.day + 1.2);
@@ -486,7 +673,7 @@
   function draw(t) {
     g.globalAlpha = 1; g.setLineDash([]);
     g.fillStyle = C.bg; g.fillRect(0, 0, 1920, 1080);
-    intro(t); step1(t); step2(t); step3(t); step4(t); step5(t); after(t); endCard(t);
+    intro(t); step1(t); step2(t); if (PI) { cardStep(t); diskStep(t); } else step3(t); pairStep(t); joinStep(t); after(t); endCard(t);
     captions(t);
   }
   // The same captions as a track of the site's player.

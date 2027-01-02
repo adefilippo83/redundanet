@@ -303,7 +303,7 @@
   "ig.step.flash.code": "登录信息里会显示<strong>配对码</strong>。复制它，第 5 步要用。",
   "ig.step.disk.title": "给 Pi 接上磁盘",
   "ig.step.disk.text": "接上用来存放分片的磁盘，找到它的名称：",
-  "ig.step.disk.warn": "然后格式化它。<strong>这会清空那块磁盘。</strong>这里是 <code>/dev/sda</code>：",
+  "ig.step.disk.warn": "然后格式化它。<strong>这会清空那块磁盘。</strong>这里是 <code>/dev/sda</code>；为了确认，命令会要求你再次输入这个名称：",
   "ig.step.disk.done": "Pi 只把分片存放在这块磁盘上，绝不放在 SD 卡上。",
   "ig.alone.intro": "没有别的设备时，机器自己创建身份：十二个单词只在它的终端里显示一次。你需要能在这台机器上用终端，通过 SSH，或者接上键盘和屏幕。",
   "ig.alone.ready.title": "准备好机器",

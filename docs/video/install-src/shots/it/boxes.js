@@ -260,6 +260,15 @@ window.BOXES = {
    "height": 44
   }
  },
+ "paired-pi": {
+  "height": 1000,
+  "flash": {
+   "x": 238.171875,
+   "y": 93,
+   "width": 737.828125,
+   "height": 69
+  }
+ },
  "joined": {
   "height": 607,
   "button": {
@@ -435,6 +444,186 @@ window.BOXES = {
   }
  },
  "form-terms": {
+  "height": 1474,
+  "name": {
+   "x": 190,
+   "y": 189.984375,
+   "width": 620,
+   "height": 46
+  },
+  "key": {
+   "x": 190,
+   "y": 321.96875,
+   "width": 620,
+   "height": 45
+  },
+  "gb": {
+   "x": 190,
+   "y": 452.953125,
+   "width": 620,
+   "height": 46
+  },
+  "device": {
+   "x": 190,
+   "y": 700.3125,
+   "width": 620,
+   "height": 45
+  },
+  "devname": {
+   "x": 190,
+   "y": 853.6875,
+   "width": 298,
+   "height": 46
+  },
+  "terms": {
+   "x": 165,
+   "y": 1199.4375,
+   "width": 13,
+   "height": 13
+  },
+  "submit": {
+   "x": 165,
+   "y": 1270.625,
+   "width": 670,
+   "height": 53
+  }
+ },
+ "form-pi": {
+  "height": 1474,
+  "name": {
+   "x": 190,
+   "y": 189.984375,
+   "width": 620,
+   "height": 46
+  },
+  "key": {
+   "x": 190,
+   "y": 321.96875,
+   "width": 620,
+   "height": 45
+  },
+  "gb": {
+   "x": 190,
+   "y": 452.953125,
+   "width": 620,
+   "height": 46
+  },
+  "device": {
+   "x": 190,
+   "y": 700.3125,
+   "width": 620,
+   "height": 45
+  },
+  "devname": {
+   "x": 190,
+   "y": 853.6875,
+   "width": 298,
+   "height": 46
+  },
+  "terms": {
+   "x": 165,
+   "y": 1199.4375,
+   "width": 13,
+   "height": 13
+  },
+  "submit": {
+   "x": 165,
+   "y": 1270.625,
+   "width": 670,
+   "height": 53
+  }
+ },
+ "form-pi-name": {
+  "height": 1474,
+  "name": {
+   "x": 190,
+   "y": 189.984375,
+   "width": 620,
+   "height": 46
+  },
+  "key": {
+   "x": 190,
+   "y": 321.96875,
+   "width": 620,
+   "height": 45
+  },
+  "gb": {
+   "x": 190,
+   "y": 452.953125,
+   "width": 620,
+   "height": 46
+  },
+  "device": {
+   "x": 190,
+   "y": 700.3125,
+   "width": 620,
+   "height": 45
+  },
+  "devname": {
+   "x": 190,
+   "y": 853.6875,
+   "width": 298,
+   "height": 46
+  },
+  "terms": {
+   "x": 165,
+   "y": 1199.4375,
+   "width": 13,
+   "height": 13
+  },
+  "submit": {
+   "x": 165,
+   "y": 1270.625,
+   "width": 670,
+   "height": 53
+  }
+ },
+ "form-pi-disk": {
+  "height": 1474,
+  "name": {
+   "x": 190,
+   "y": 189.984375,
+   "width": 620,
+   "height": 46
+  },
+  "key": {
+   "x": 190,
+   "y": 321.96875,
+   "width": 620,
+   "height": 45
+  },
+  "gb": {
+   "x": 190,
+   "y": 452.953125,
+   "width": 620,
+   "height": 46
+  },
+  "device": {
+   "x": 190,
+   "y": 700.3125,
+   "width": 620,
+   "height": 45
+  },
+  "devname": {
+   "x": 190,
+   "y": 853.6875,
+   "width": 298,
+   "height": 46
+  },
+  "terms": {
+   "x": 165,
+   "y": 1199.4375,
+   "width": 13,
+   "height": 13
+  },
+  "submit": {
+   "x": 165,
+   "y": 1270.625,
+   "width": 670,
+   "height": 53
+  }
+ },
+ "form-pi-terms": {
   "height": 1474,
   "name": {
    "x": 190,
