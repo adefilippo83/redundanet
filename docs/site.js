@@ -1,8 +1,9 @@
 /*
  * What every page of the RedundaNet website does with a script: the menu's
  * button on a narrow screen, the mark on the menu's link to the page that is
- * open, and the buttons that copy a command. A page works without it: the
- * links wrap under the name and a command is selected by hand.
+ * open, the buttons that copy a command, and the film at the top of the home
+ * page. A page works without it: the links wrap under the name, a command is
+ * selected by hand, and the film is a player with its controls.
  */
 (function () {
   "use strict";
@@ -58,4 +59,50 @@
     }
     navigator.clipboard.writeText(text).then(done, function () { if (code) select(code); });
   });
+
+  // The film at the top of the home page is covered by a few of its scenes,
+  // which move without a sound while they are on the screen. They stand still
+  // for a reader whose system asks for less motion or for less data, and the
+  // small button stops and starts them. The large one opens the film.
+  var frame = document.querySelector(".film-frame");
+  if (frame) {
+    var full = frame.querySelector(".film-full");
+    var scenes = frame.querySelector(".film-cover video");
+    var hold = frame.querySelector(".film-hold");
+    var less = window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      !!(navigator.connection && navigator.connection.saveData);
+    var held = less;
+    var seen = false;
+    var move = function () {
+      var on = seen && !held && !frame.classList.contains("open");
+      if (on && scenes.paused) {
+        var p = scenes.play();
+        if (p) p.catch(function (e) { if (e.name === "NotAllowedError") { held = true; move(); } });
+      } else if (!on && !scenes.paused) {
+        scenes.pause();
+      }
+      hold.setAttribute("aria-pressed", held ? "true" : "false");
+    };
+    hold.addEventListener("click", function () { held = !held; seen = true; move(); });
+    frame.querySelector(".film-play").addEventListener("click", function () {
+      frame.classList.add("open");
+      move();
+      full.focus();
+      full.play();
+    });
+    if (window.IntersectionObserver) {
+      new IntersectionObserver(function (e) { seen = e[e.length - 1].isIntersecting; move(); }, { threshold: 0.25 }).observe(frame);
+    } else {
+      held = true;
+      move();
+    }
+  }
+
+  // One film speaks at a time.
+  document.addEventListener("play", function (e) {
+    if (e.target.muted) return;
+    document.querySelectorAll("video").forEach(function (v) {
+      if (v !== e.target && !v.muted && !v.paused) v.pause();
+    });
+  }, true);
 })();

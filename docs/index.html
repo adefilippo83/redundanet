@@ -66,15 +66,40 @@
     <section class="hero">
         <div class="container">
             <p class="announce"><a href="https://fosdem.org/2027/schedule/event/fosdem-2027-10776-trust-your-friends-not-their-disks-inside-a-community-storage-network/" data-i18n="hero.fosdem"><strong>FOSDEM 2027</strong> We will be in Brussels on Sunday 31 January with the talk &ldquo;Trust your friends, not their disks&rdquo; &#8594;</a></p>
-            <span class="hero-badge" data-i18n="hero.badge">Community encrypted backup, open source</span>
-            <h1 data-i18n="hero.title">Give disk. Get backup.</h1>
-            <p data-i18n="hero.subtitle">Back up to other members' disks instead of a cloud provider. Files are encrypted on your device before they leave. Open source, no subscription.</p>
-            <div class="hero-buttons">
-                <a href="#join" class="btn btn-primary btn-install" data-i18n="hero.installBtn">Install in one line</a>
-                <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="hero.statusBtn">See the live network</a>
-                <a href="#how-it-works" class="btn btn-secondary btn-how" data-i18n="hero.howBtn">How it works</a>
+            <div class="hero-top">
+                <div class="hero-words">
+                    <span class="hero-badge" data-i18n="hero.badge">Community encrypted backup, open source</span>
+                    <h1 data-i18n="hero.title">Give disk. Get backup.</h1>
+                    <p data-i18n="hero.subtitle">Back up to other members' disks instead of a cloud provider. Files are encrypted on your device before they leave. Open source, no subscription.</p>
+                </div>
+                <div class="hero-film">
+                    <div class="film-frame">
+                        <video class="film-full" data-film-langs="it" controls playsinline preload="none" poster="video/neighbours.jpg">
+                            <source src="video/neighbours.mp4" type="video/mp4">
+                        </video>
+                        <div class="film-cover">
+                            <video muted loop playsinline preload="none" poster="video/neighbours.jpg" aria-hidden="true" tabindex="-1">
+                                <source src="video/neighbours-loop.mp4" type="video/mp4">
+                            </video>
+                            <button type="button" class="film-play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span data-i18n="hero.film.play">Watch the film, 48 seconds</span></button>
+                            <button type="button" class="film-hold" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="on" d="M9 6v12M15 6v12"/><path class="off" d="M9 6v12l9-6z"/></svg><span class="sr-only" data-i18n="hero.film.hold">Stop the moving pictures</span></button>
+                        </div>
+                    </div>
+                    <details class="film-words">
+                        <summary data-i18n="how.transcript">The film's words</summary>
+                        <p data-i18n="hero.film.text">Some things exist only once. So he gave his neighbours a piece each. Sealed. Nobody can look inside. Everybody looks after one. Not every envelope survived. Enough did. RedundaNet: backups we keep for each other.</p>
+                        <p data-i18n="hero.film.story">What you see: an old man seals pieces of his only photo in envelopes, and each neighbour keeps one. A flood takes the photo, and one of the envelopes. The neighbours bring back the others, and the picture returns. The images were made with AI.</p>
+                    </details>
+                </div>
+                <div class="hero-do">
+                    <div class="hero-buttons">
+                        <a href="#join" class="btn btn-primary btn-install" data-i18n="hero.installBtn">Install in one line</a>
+                        <a href="https://hub.redundanet.com/" class="btn btn-secondary" data-i18n="hero.statusBtn">See the live network</a>
+                        <a href="#how-it-works" class="btn btn-secondary btn-how" data-i18n="hero.howBtn">How it works</a>
+                    </div>
+                    <p class="hero-later"><button type="button" data-copy="https://redundanet.com/installation.html" data-i18n="hero.later">On a phone? Copy the install link for your computer</button></p>
+                </div>
             </div>
-            <p class="hero-later"><button type="button" data-copy="https://redundanet.com/installation.html" data-i18n="hero.later">On a phone? Copy the install link for your computer</button></p>
             <p class="hero-also"><a href="/kubernetes.html" data-i18n="hero.k8s"><strong>Kubernetes</strong> Back up a cluster with its volumes, and get it back &#8594;</a></p>
             <p class="hero-meta" data-i18n="hero.meta">Peer-to-peer, decentralized, self-hosted by its members &middot; GPL-3.0 &middot; Linux, macOS, Windows, Raspberry Pi, Kubernetes &middot; S3 for restic, rclone and Velero</p>
         </div>
