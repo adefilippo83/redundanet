@@ -1,0 +1,123 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.700
+Here is how to join RedundaNet,
+from start to finish.
+
+00:00:03.800 --> 00:00:08.700
+You need a computer, a sheet of paper,
+and a free GitHub account.
+
+00:00:08.800 --> 00:00:13.300
+To share disk space, you also need
+a Linux server that stays on.
+
+00:00:13.400 --> 00:00:20.850
+Before you start, turn on disk encryption on your computer,
+because it will hold the key to your backups.
+
+00:00:20.950 --> 00:00:28.650
+Step one: install. On your computer, open a terminal,
+paste this line, and press Enter.
+
+00:00:28.750 --> 00:00:32.900
+If it asks for a password,
+it is the one of your computer.
+
+00:00:33.000 --> 00:00:37.750
+On Windows, open PowerShell as administrator,
+and paste this one.
+
+00:00:37.850 --> 00:00:42.650
+When it finishes,
+your browser opens the RedundaNet page.
+
+00:00:42.750 --> 00:00:45.600
+Step two: your twelve words.
+
+00:00:45.700 --> 00:00:50.350
+Choose “I am new here”,
+then “Show my phrase”.
+
+00:00:50.450 --> 00:00:55.150
+Write the twelve words on paper,
+in order, and keep them safe.
+
+00:00:55.250 --> 00:01:00.750
+They are the only key to your backups,
+and nobody can reset them, not even us.
+
+00:01:00.850 --> 00:01:06.350
+Then type back the three words
+the page asks for, and confirm.
+
+00:01:06.450 --> 00:01:11.450
+Step three: the server.
+If you don’t have one, skip to step five.
+
+00:01:11.550 --> 00:01:14.300
+Connect to your server, and paste this line.
+
+00:01:14.400 --> 00:01:17.300
+It ends with the folder
+where your disk is mounted.
+
+00:01:17.400 --> 00:01:22.500
+When it finishes, it shows a pairing code.
+Copy it.
+
+00:01:22.600 --> 00:01:25.150
+Step four: pair the server.
+
+00:01:25.250 --> 00:01:31.300
+Back on your computer, on the RedundaNet page,
+open “Devices and network”.
+
+00:01:31.400 --> 00:01:33.900
+Paste the code, type your twelve words,
+
+00:01:34.000 --> 00:01:39.800
+tick the first box, to say that the server
+shares its disk, and press “Pair”.
+
+00:01:39.900 --> 00:01:41.500
+Leave the second box empty.
+
+00:01:41.600 --> 00:01:47.750
+Your words never leave your computer,
+and the server holds no key to your backups.
+
+00:01:47.850 --> 00:01:53.700
+Step five: ask to join.
+On “Overview”, press “Join request”.
+
+00:01:53.800 --> 00:01:55.500
+The form is already filled in.
+
+00:01:55.600 --> 00:01:59.600
+Add your member name,
+and how much disk you share, or zero.
+
+00:01:59.700 --> 00:02:04.550
+Accept the terms, continue to GitHub,
+and send the request there.
+
+00:02:04.650 --> 00:02:09.250
+Now wait. The maintainer adds you,
+usually within a day.
+
+00:02:09.350 --> 00:02:13.100
+When the waiting notice disappears
+from the page, you are in.
+
+00:02:13.200 --> 00:02:17.100
+Press “Choose a folder”,
+and pick what you want to keep safe.
+
+00:02:17.200 --> 00:02:20.900
+From then on, your backups run every day,
+by themselves,
+
+00:02:21.000 --> 00:02:25.180
+and every week a test checks
+that your files can really come back.

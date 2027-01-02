@@ -1,34 +1,49 @@
 // Renders the film to PNG frames with the Chrome on this machine.
-//   node render.mjs frames            every frame at 30 a second
+//   node render.mjs frames            every frame at 30 a second, and the captions
 //   node render.mjs stills 2 7 12     single stills at those seconds
-import { chromium } from "playwright-core";
-import { mkdirSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
+// FILM_LANG=it takes the words, the voice's timing and the screens of Italian.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { open } from "./chrome.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const lang = process.env.FILM_LANG || "en";
 const [mode, ...rest] = process.argv.slice(2);
 const FPS = 30;
+const out = path.join(here, (mode === "stills" ? "stills-" : "frames-") + lang);
+mkdirSync(out, { recursive: true });
 
-const browser = await chromium.launch({ channel: "chrome" });
-const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
-await page.goto(pathToFileURL(path.join(here, "index.html")).href + "?still");
-await page.evaluate(() => window.ready);
-for (const f of ["600 46px Inter", "700 46px Inter", "500 46px Inter", "400 32px 'JetBrains Mono'", "700 32px 'JetBrains Mono'"]) await page.evaluate((f) => document.fonts.load(f), f);
-const duration = await page.evaluate(() => window.DURATION);
-const canvas = page.locator("#c");
+// Over http: a canvas that drew a picture of a file: address cannot be read.
+const site = path.resolve(here, "../..");
+const types = { ".html": "text/html", ".js": "text/javascript", ".png": "image/png", ".woff2": "font/woff2" };
+const server = createServer((q, a) => {
+  try {
+    const f = path.join(site, path.normalize(decodeURIComponent(new URL(q.url, "http://x").pathname)));
+    a.setHeader("Content-Type", types[path.extname(f)] || "application/octet-stream");
+    a.end(readFileSync(f));
+  } catch { a.statusCode = 404; a.end(); }
+});
+await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 
-async function shot(t, file) {
-  await page.evaluate((t) => window.seek(t), t);
-  await canvas.screenshot({ path: file });
+try {
+  await open(async ({ ev, go }) => {
+    await go(`http://127.0.0.1:${server.address().port}/video/install-src/index.html?still&lang=${lang}`);
+    await ev("window.ready");
+    const fonts = await ev(`Promise.all(["500 46px Inter", "600 46px Inter", "700 46px Inter", "400 32px 'JetBrains Mono'", "700 32px 'JetBrains Mono'"].map((f) => document.fonts.load(f))).then((a) => a.every((x) => x.length))`);
+    if (!fonts) throw new Error("the site's fonts did not load");
+    const duration = await ev("window.DURATION");
+    const shot = async (t, file) => writeFileSync(path.join(out, file),
+      Buffer.from((await ev(`window.seek(${t}), document.getElementById("c").toDataURL("image/png")`)).split(",")[1], "base64"));
+    if (mode === "stills") {
+      for (const s of rest) await shot(parseFloat(s), `t${s.padStart(5, "0")}.png`);
+    } else {
+      for (let i = 0; i < Math.round(duration * FPS); i++) await shot(i / FPS, `f${String(i).padStart(4, "0")}.png`);
+      writeFileSync(path.join(here, `../how-to-install.${lang}.vtt`), await ev("window.VTT"));
+    }
+  });
+} finally {
+  server.close();
 }
-
-if (mode === "stills") {
-  mkdirSync(path.join(here, "stills"), { recursive: true });
-  for (const s of rest) await shot(parseFloat(s), path.join(here, "stills", `t${String(s).padStart(4, "0")}.png`));
-} else {
-  mkdirSync(path.join(here, "frames"), { recursive: true });
-  const n = duration * FPS;
-  for (let i = 0; i < n; i++) await shot(i / FPS, path.join(here, "frames", `f${String(i).padStart(4, "0")}.png`));
-}
-await browser.close();
