@@ -618,7 +618,7 @@
                         <h3 data-i18n="ig.step.disk.title">Give the Pi its disk</h3>
                         <p data-i18n="ig.step.disk.text">Plug in the disk that will hold the shares and find its name:</p>
                         <div class="cmd"><pre><code>lsblk</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
-                        <p data-i18n="ig.step.disk.warn">Then format it. <strong>This erases that disk.</strong> Here it is <code>/dev/sda</code>:</p>
+                        <p data-i18n="ig.step.disk.warn">Then format it. <strong>This erases that disk.</strong> Here it is <code>/dev/sda</code>; to confirm, the command asks you to type that name again:</p>
                         <div class="cmd"><pre><code>sudo redundanet-install disk /dev/sda</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
                         <p data-i18n="ig.step.disk.done">The Pi keeps shares only on this disk, never on the SD card.</p>
                     </li>
@@ -633,6 +633,11 @@
                         <p data-i18n="ig.step.join.text">On <strong>Overview</strong>, press <strong>Join request</strong>. The form is already filled in: add a member name and how much disk you share, then send it. It opens an issue on GitHub.</p>
                     </li>
                 </ol>
+                <p data-i18n="ig.path.film">The same steps as a film:</p>
+                <video class="guide-video" data-film-langs="it" controls playsinline preload="metadata" poster="video/install-pi-poster.jpg">
+                    <source src="video/how-to-install-pi.mp4" type="video/mp4">
+                    <track kind="captions" srclang="en" label="English" src="video/how-to-install-pi.en.vtt">
+                </video>
                 <p class="then"><a href="#after" data-i18n="ig.path.then">Then: wait, and back up</a></p>
             </section>
 
@@ -651,7 +656,7 @@
                             <div class="cmd"><pre><code>ssh redundanet@redundanet.local</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
                             <p data-i18n="ig.step.disk.text">Plug in the disk that will hold the shares and find its name:</p>
                             <div class="cmd"><pre><code>lsblk</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
-                            <p data-i18n="ig.step.disk.warn">Then format it. <strong>This erases that disk.</strong> Here it is <code>/dev/sda</code>:</p>
+                            <p data-i18n="ig.step.disk.warn">Then format it. <strong>This erases that disk.</strong> Here it is <code>/dev/sda</code>; to confirm, the command asks you to type that name again:</p>
                             <div class="cmd"><pre><code>sudo redundanet-install disk /dev/sda</code></pre><button type="button" class="copy" data-i18n="ig.copy">Copy</button></div>
                         </details>
                     </li>

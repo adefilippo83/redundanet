@@ -303,7 +303,7 @@
   "ig.step.flash.code": "ログインメッセージに<strong>ペアリングコード</strong>が表示されます。ステップ 5 のためにコピーしてください。",
   "ig.step.disk.title": "Pi にディスクを用意",
   "ig.step.disk.text": "シェアを保管するディスクをつなぎ、その名前を確認します:",
-  "ig.step.disk.warn": "次にフォーマットします。<strong>そのディスクの内容は消去されます。</strong>ここでは <code>/dev/sda</code> です:",
+  "ig.step.disk.warn": "次にフォーマットします。<strong>そのディスクの内容は消去されます。</strong>ここでは <code>/dev/sda</code> です。確認のため、この名前をもう一度入力するよう求められます:",
   "ig.step.disk.done": "Pi がシェアを置くのはこのディスクだけで、SD カードには置きません。",
   "ig.alone.intro": "ほかのデバイスがない場合、マシンが自分でアイデンティティを作ります。12 語はそのターミナルに一度だけ表示されます。SSH か、キーボードと画面をつないで、そのマシンのターミナルを使える必要があります。",
   "ig.alone.ready.title": "マシンを準備",

@@ -303,7 +303,7 @@
   "ig.step.flash.code": "Die Anmeldemeldung zeigt den <strong>Kopplungscode</strong>. Kopieren Sie ihn für Schritt 5.",
   "ig.step.disk.title": "Dem Pi seine Platte geben",
   "ig.step.disk.text": "Schließen Sie die Platte an, die die Shares aufnehmen soll, und finden Sie ihren Namen:",
-  "ig.step.disk.warn": "Dann formatieren Sie sie. <strong>Das löscht diese Platte.</strong> Hier ist es <code>/dev/sda</code>:",
+  "ig.step.disk.warn": "Dann formatieren Sie sie. <strong>Das löscht diese Platte.</strong> Hier ist es <code>/dev/sda</code>; zur Bestätigung fragt der Befehl noch einmal nach diesem Namen:",
   "ig.step.disk.done": "Der Pi legt Shares nur auf dieser Platte ab, nie auf der SD-Karte.",
   "ig.alone.intro": "Ohne ein anderes Gerät erstellt die Maschine ihre Identität selbst: Die zwölf Wörter werden einmal angezeigt, in ihrem Terminal. Sie brauchen ein Terminal auf der Maschine, über SSH oder mit Tastatur und Bildschirm.",
   "ig.alone.ready.title": "Die Maschine vorbereiten",

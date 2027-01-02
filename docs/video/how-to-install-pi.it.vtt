@@ -1,0 +1,168 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.880
+Ecco come entrare in RedundaNet con un Raspberry Pi,
+dall’inizio alla fine.
+
+00:00:04.980 --> 00:00:11.850
+Ti servono un computer, un Raspberry Pi con la sua scheda SD
+e un cavo di rete, e un disco vuoto da collegargli.
+
+00:00:11.950 --> 00:00:16.270
+Ti servono anche un foglio di carta,
+e un account GitHub gratuito.
+
+00:00:16.370 --> 00:00:23.220
+Prima di iniziare, attiva la cifratura del disco sul tuo
+computer, perché conterrà la chiave dei tuoi backup.
+
+00:00:23.320 --> 00:00:30.100
+Passo uno: installa. Sul tuo computer, apri un terminale,
+incolla questa riga, e premi Invio.
+
+00:00:30.200 --> 00:00:33.420
+Se ti chiede una password,
+è quella del tuo computer.
+
+00:00:33.520 --> 00:00:37.790
+Su Windows, apri PowerShell come amministratore,
+e incolla quest’altra.
+
+00:00:37.890 --> 00:00:42.290
+Quando ha finito, il browser
+apre la pagina di RedundaNet.
+
+00:00:42.390 --> 00:00:44.880
+Passo due: le tue dodici parole.
+
+00:00:44.980 --> 00:00:49.290
+Scegli «È la mia prima volta»,
+poi «Mostra la mia frase».
+
+00:00:49.390 --> 00:00:53.720
+Scrivi le dodici parole su carta,
+in ordine, e conservale al sicuro.
+
+00:00:53.820 --> 00:00:59.860
+Sono l’unica chiave dei tuoi backup,
+e nessuno può reimpostarle, nemmeno noi.
+
+00:00:59.960 --> 00:01:04.860
+Poi riscrivi le tre parole
+che la pagina ti chiede, e conferma.
+
+00:01:04.960 --> 00:01:07.510
+Passo tre: prepara il Raspberry Pi.
+
+00:01:07.610 --> 00:01:11.320
+Scarica l’immagine di RedundaNet
+dall’ultima versione pubblicata.
+
+00:01:11.420 --> 00:01:18.290
+Apri Raspberry Pi Imager, scegli l’immagine personalizzata,
+seleziona il file, e scrivilo sulla scheda SD.
+
+00:01:18.390 --> 00:01:20.790
+Questo cancella la scheda.
+
+00:01:20.890 --> 00:01:24.450
+Metti la scheda nel Pi,
+collega il cavo di rete, e accendilo.
+
+00:01:24.550 --> 00:01:26.520
+Aspetta un minuto.
+
+00:01:26.620 --> 00:01:31.220
+Poi, sul tuo computer,
+incolla questa riga per accedere.
+
+00:01:31.320 --> 00:01:34.450
+La password è «redundanet», tutto minuscolo.
+
+00:01:34.550 --> 00:01:37.620
+Mentre la scrivi non compare nulla: è normale.
+
+00:01:37.720 --> 00:01:43.730
+Un messaggio mostra un codice di abbinamento.
+Copialo, ti servirà al passo cinque.
+
+00:01:43.830 --> 00:01:48.340
+Poi cambia la password, con questo comando.
+
+00:01:48.440 --> 00:01:50.530
+Passo quattro: il disco.
+
+00:01:50.630 --> 00:01:54.950
+Collegalo al Pi, e incolla questa riga
+per vedere il suo nome.
+
+00:01:55.050 --> 00:01:58.600
+Guarda la dimensione,
+per essere sicuro che sia quello giusto.
+
+00:01:58.700 --> 00:02:04.030
+Ora fai attenzione: il prossimo comando
+cancella tutto quello che c’è su quel disco.
+
+00:02:04.130 --> 00:02:08.430
+Metti alla fine il nome del tuo disco,
+e premi Invio.
+
+00:02:08.530 --> 00:02:13.140
+Ti chiede di riscrivere il nome, per conferma.
+
+00:02:13.240 --> 00:02:15.690
+Passo cinque: abbina il Pi.
+
+00:02:15.790 --> 00:02:21.740
+Torna sul tuo computer, e nella pagina
+di RedundaNet apri «Dispositivi e rete».
+
+00:02:21.840 --> 00:02:24.710
+Incolla il codice, scrivi le tue dodici parole,
+
+00:02:24.810 --> 00:02:30.140
+spunta la prima casella, per dire che il Pi
+condivide il suo disco, e premi «Abbina».
+
+00:02:30.240 --> 00:02:31.990
+Lascia vuota la seconda casella.
+
+00:02:32.090 --> 00:02:38.600
+Le tue parole non lasciano mai il tuo computer,
+e il Pi non ha nessuna chiave dei tuoi backup.
+
+00:02:38.700 --> 00:02:44.250
+Passo sei: chiedi di entrare.
+In «Panoramica», premi «Richiesta di adesione».
+
+00:02:44.350 --> 00:02:45.890
+Il modulo è già compilato.
+
+00:02:45.990 --> 00:02:49.080
+Aggiungi il tuo nome di membro,
+e quanto disco condividi.
+
+00:02:49.180 --> 00:02:54.420
+Accetta le condizioni, continua su GitHub,
+e da lì invia la richiesta.
+
+00:02:54.520 --> 00:03:00.920
+Ora aspetta, e lascia il Pi acceso. Il manutentore
+ti aggiunge, di solito entro un giorno.
+
+00:03:01.020 --> 00:03:04.920
+Quando l’avviso di attesa scompare
+dalla pagina, sei dentro.
+
+00:03:05.020 --> 00:03:09.210
+Premi «Scegli una cartella», e scegli
+che cosa vuoi tenere al sicuro.
+
+00:03:09.310 --> 00:03:13.050
+Da quel momento i tuoi backup
+partono ogni giorno, da soli,
+
+00:03:13.150 --> 00:03:18.000
+e ogni settimana un test controlla che i tuoi file
+si possano davvero recuperare.

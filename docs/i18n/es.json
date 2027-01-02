@@ -303,7 +303,7 @@
   "ig.step.flash.code": "El mensaje de inicio de sesión muestra el <strong>código de emparejamiento</strong>. Cópialo para el paso 5.",
   "ig.step.disk.title": "Dale a la Pi su disco",
   "ig.step.disk.text": "Conecta el disco que guardará los shares y busca su nombre:",
-  "ig.step.disk.warn": "Después formatéalo. <strong>Esto borra ese disco.</strong> Aquí es <code>/dev/sda</code>:",
+  "ig.step.disk.warn": "Después formatéalo. <strong>Esto borra ese disco.</strong> Aquí es <code>/dev/sda</code>; para confirmar, el comando pide que escribas ese nombre otra vez:",
   "ig.step.disk.done": "La Pi guarda los shares solo en este disco, nunca en la tarjeta SD.",
   "ig.alone.intro": "Sin otro dispositivo, la máquina crea su propia identidad: las doce palabras se muestran una sola vez, en su terminal. Necesitas una terminal en ella, por SSH o con teclado y pantalla.",
   "ig.alone.ready.title": "Prepara la máquina",

@@ -1,12 +1,15 @@
-# The "How to install" film
+# The "How to install" films
 
-`../how-to-install.mp4` on the install page is made from the files here, and `../how-to-install.it.mp4` in Italian. Nothing in this folder is loaded by the site. The film follows the page's first path, a computer and a Linux server, step by step.
+Two films of the install page are made from the files here, each in English and in Italian. Nothing in this folder is loaded by the site.
 
-- `film.js` draws any moment of the film on a canvas: the film is one function of time, so the video comes out the same every time it is made.
-- `strings.en.js` and `strings.it.js` hold every word on screen, the text the voice reads, and the timing. `cues` says at which second of the recording the voice says what the film shows, and `holds` where the film adds a short silence. The film, the sound and the captions all follow these two.
+- `../how-to-install.mp4` follows the page's first path, a computer and a Linux server.
+- `../how-to-install-pi.mp4` follows the second, a computer and a Raspberry Pi, which has one step more.
+
+- `film.js` draws any moment of the film on a canvas: the film is one function of time, so the video comes out the same every time it is made. It draws both films; what differs is under `PI`.
+- `strings.en.js` and `strings.it.js` are of the first film, `strings.pi.en.js` and `strings.pi.it.js` of the second. They hold every word on screen, the text the voice reads, and the timing. `cues` says at which second of the recording the voice says what the film shows, and `holds` where the film adds a short silence. The film, the sound and the captions all follow these two. No version is named anywhere, so a release does not make a film old.
 - `voice/` has the narrations, generated with ElevenLabs from the `voice` text of each language. In the text the name is written "Redunda Net", for the pronunciation.
-- `shots/` are real screens in each language: the agent's page from its preview with sample data (the recovery phrase there is "alpha bravo charlie ...", not a real one) and the join form of `docs/join.html`. `boxes.js` holds where the buttons the film points at are. GitHub's page is drawn in `film.js`, with the words the form fills in.
-- The terminal text in `film.js` is some of the lines that `install.sh` and `node install` print, not all of them.
+- `shots/` are real screens in each language: the agent's page from its preview with sample data (the recovery phrase there is "alpha bravo charlie ...", not a real one) and the join form of `docs/join.html`. `boxes.js` holds where the buttons the film points at are. GitHub's page is drawn in `film.js`, with the words the form fills in. So are GitHub's page of a release and Raspberry Pi Imager, whose words are those of its own buttons in each language. `form-pi*` and `paired-pi` are the screens that name the storage node, with the name the image gives a Raspberry Pi.
+- The terminal text in `film.js` is some of the lines that `install.sh` and `node install` print, not all of them. Those of the Raspberry Pi are from `rpi-image/firstboot.sh` and the `disk` command of `agent/deploy/node/install.sh`, and were not recorded on a Pi; the disk in `lsblk` is made up.
 
 ## Making the videos again
 
@@ -16,9 +19,11 @@ Needs Node 22 or later, Chrome and ffmpeg. Nothing to install.
 cd docs/video/install-src
 ./build.sh       # ../how-to-install.mp4, ../how-to-install.en.vtt and ../install-poster.jpg
 ./build.sh it    # the same in Italian
+./build.sh en pi # ../how-to-install-pi.mp4, ../how-to-install-pi.en.vtt and ../install-pi-poster.jpg
+./build.sh it pi # the same in Italian
 ```
 
-`FILM_LANG=it node render.mjs stills 30 76` draws single moments into `stills-it/`, to look at before a build.
+`FILM_LANG=it node render.mjs stills 30 76` draws single moments into `stills-it/`, to look at before a build; with `FILM=pi` too, of the second film into `stills-pi-it/`.
 
 ## Taking the screens again
 
@@ -31,8 +36,8 @@ API_TEST=/tmp/api.test node capture.mjs en
 API_TEST=/tmp/api.test node capture.mjs it
 ```
 
-The capture uses the ports 4481 to 4484, and shows the newest version of `releases/index.yaml`. The version the terminals show is `version` in the strings. The numbers of the network on the page are in the states `waiting`, `joined` and `settled` of `agent/internal/api/preview_test.go`.
+The capture uses the ports 4481 to 4485, and takes the version off the page. The numbers of the network on the page are in the states `waiting`, `joined` and `settled` of `agent/internal/api/preview_test.go`.
 
 ## Another language
 
-Copy the strings file, translate it, record its `voice` text, set `recording`, `cues`, `holds` and each caption's `at` to the recording (`ffmpeg -i voice/narration.it.mp3 -af silencedetect=noise=-35dB:d=0.25 -f null -` finds the pauses), take the screens and build. The install page shows a language's own film once the language is in `data-film-langs` of its `<video>`; the others get the English one.
+Copy the strings file, translate it, record its `voice` text, set `recording`, `cues`, `holds` and each caption's `at` to the recording (`ffmpeg -i voice/narration.it.mp3 -af silencedetect=noise=-35dB:d=0.25 -f null -` finds the pauses), take the screens and build. The install page shows a language's own film once the language is in `data-film-langs` of that film's `<video>`; the others get the English one.

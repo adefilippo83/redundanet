@@ -303,7 +303,7 @@
   "ig.step.flash.code": "로그인 메시지에 <strong>페어링 코드</strong>가 표시됩니다. 5단계에 쓰도록 복사해 두세요.",
   "ig.step.disk.title": "Pi에 디스크 연결",
   "ig.step.disk.text": "조각을 보관할 디스크를 연결하고 이름을 확인합니다:",
-  "ig.step.disk.warn": "그다음 포맷합니다. <strong>그 디스크의 내용이 지워집니다.</strong> 여기서는 <code>/dev/sda</code>입니다:",
+  "ig.step.disk.warn": "그다음 포맷합니다. <strong>그 디스크의 내용이 지워집니다.</strong> 여기서는 <code>/dev/sda</code>입니다. 확인을 위해 이 이름을 다시 입력하라고 묻습니다:",
   "ig.step.disk.done": "Pi는 조각을 이 디스크에만 보관하고 SD 카드에는 두지 않습니다.",
   "ig.alone.intro": "다른 기기가 없으면 기기가 스스로 신원을 만듭니다. 열두 단어는 그 기기의 터미널에 한 번만 표시됩니다. SSH로든 키보드와 화면으로든 그 기기의 터미널을 쓸 수 있어야 합니다.",
   "ig.alone.ready.title": "기기 준비",
